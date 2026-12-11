@@ -364,13 +364,18 @@ async def _try_solve_yandex_captcha(tab: dict) -> bool:
                         {"type": "mouseReleased", "x": x, "y": y,
                          "button": "left", "clickCount": 1},
                         session_id=tab["session_id"], timeout=15)
-        await asyncio.sleep(7)
-        r2 = await _cdp.send("Runtime.evaluate",
-                             {"expression": "document.title",
-                              "returnByValue": True},
-                             session_id=tab["session_id"], timeout=15)
-        title = str(r2.get("result", {}).get("value") or "")
-        return "робот" not in title.lower()
+        # Не фиксированное ожидание: опрашиваем титул до 10 с (обычно
+        # отпускает за 2–4 с; медленный путь — редирект после проверки).
+        for _ in range(5):
+            await asyncio.sleep(2)
+            r2 = await _cdp.send("Runtime.evaluate",
+                                 {"expression": "document.title",
+                                  "returnByValue": True},
+                                 session_id=tab["session_id"], timeout=15)
+            title = str(r2.get("result", {}).get("value") or "")
+            if "робот" not in title.lower():
+                return True
+        return False
     except Exception as e:
         log.warning("yandex captcha: %s", e)
         return False
@@ -380,7 +385,9 @@ async def dom_site(site: str, url: str, js: str, wait_ms: int) -> dict:
     """Навигация вкладки на url + выполнение JS в отрисованном DOM.
 
     Для Яндекса: вкладка создаётся лениво сразу с нужным URL; при SmartCaptcha
-    пробуем один раз решить чекбокс кликом (низкорисковые сессии проходят).
+    пробуем решить чекбокс кликом (низкорисковые сессии проходят); если капча
+    осталась — второй заход с перенавигацией (прогретые куки сессии часто
+    отпускают со второго раза).
     """
     async with _tab_lock:
         for attempt in (1, 2):
@@ -427,6 +434,14 @@ async def dom_site(site: str, url: str, js: str, wait_ms: int) -> dict:
                          "returnByValue": True},
                         session_id=tab["session_id"], timeout=30)
                     val = r.get("result", {}).get("value")
+                if val and '"captcha":true' in str(val):
+                    # Чекбокс не помог — не возвращаем отказ сразу: второй
+                    # заход делает перенавигацию, с прогретыми куки сессии
+                    # SmartCaptcha часто отпускает со второго раза.
+                    log.info("yandex: капча осталась — второй заход "
+                             "с перенавигацией")
+                    await asyncio.sleep(3)
+                    continue
             if val is not None:
                 return {"ok": True, "value": val}
             await asyncio.sleep(3)

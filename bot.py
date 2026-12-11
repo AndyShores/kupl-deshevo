@@ -655,6 +655,12 @@ async def scenario_avito_item(message: Message, url: str) -> None:
         head.append(seller_line)
     if price_u:
         head.append(f"💰 Цена: <b>{money(price_u)}</b>")
+        old_u = it.get("old_price_u")
+        if old_u and old_u > price_u:
+            pct = it.get("discount_pct") or max(
+                1, round((1 - price_u / old_u) * 100))
+            head.append(f"📉 Продавец снизил цену: было {money(old_u)} "
+                        f"(−{pct}%).")
     else:
         head.append("💰 Цену не видно (или «договорная»).")
     if med:

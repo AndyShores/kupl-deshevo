@@ -39,6 +39,11 @@ ITEM_JS = r"""(function(){
   // галереи с живым src (img бывают ленивыми, без src) → любой img →
   // URL img.avito.st/image/… в HTML (стейт SPA) → og:image без иконки.
   var photo=null;
+  // Старая цена и бейдж скидки: Авито показывает их при снижении цены
+  // продавцом. ВАЖНО: маркер старой цены у Авито с опечаткой — «old-ptrice»
+  // (проверено живьём 12.12.2026); на всякий случай проверяем оба написания.
+  var od=q('[data-marker="old-ptrice"]')||q('[data-marker="old-price"]');
+  var sd=q('[data-marker="sale-discount"]');
   var pick=function(list){
     for(var i=0;i<list.length;i++){
       var s=list[i].src||'';
@@ -62,6 +67,8 @@ ITEM_JS = r"""(function(){
     title: ((q('[data-marker="item-view/title-info"]')||{}).innerText||'').trim(),
     photo: photo,
     price_text: g('item-view/item-price'),
+    old_price: od ? od.innerText.trim() : null,
+    discount_text: sd ? sd.innerText.trim() : null,
     id_text: g('item-view/item-id'),
     date_text: g('item-view/item-date'),
     views_text: g('item-view/total-views'),
@@ -109,6 +116,14 @@ def _to_float(value) -> float | None:
         return float(str(value).replace(",", "."))
     except (TypeError, ValueError):
         return None
+
+
+def _discount_pct(text) -> int | None:
+    """«–45%» / «-45 %» → 45."""
+    if text is None:
+        return None
+    m = re.search(r"(\d{1,3})\s*%", str(text))
+    return int(m.group(1)) if m else None
 
 
 def _to_int(value) -> int | None:
@@ -307,6 +322,8 @@ async def item(url: str, force: bool = False) -> dict:
     data = {
         "title": title,
         "price_u": _rub_to_u(raw.get("price_text")),
+        "old_price_u": _rub_to_u(raw.get("old_price")),
+        "discount_pct": _discount_pct(raw.get("discount_text")),
         "photo": re.sub(r"\s+", "", str(raw.get("photo") or "")) or None,
         "id": re.sub(r"\D", "", raw.get("id_text") or ""),
         "date": (raw.get("date_text") or "").strip(" ·"),

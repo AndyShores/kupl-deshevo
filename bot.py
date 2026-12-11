@@ -530,9 +530,9 @@ async def main() -> None:
         lambda q: q.answer(), F.data == "w_done")  # кнопка «✅ В подписке»
     await bot.set_my_commands([
         BotCommand(command="start", description="Начать"),
-        BotCommand(command="цена", description="Следить за ценой артикула"),
-        BotCommand(command="мои_подписки", description="Мои подписки"),
-        BotCommand(command="отписаться", description="Отписаться (артикул или все)"),
+        BotCommand(command="price", description="Следить за ценой артикула"),
+        BotCommand(command="subs", description="Мои подписки"),
+        BotCommand(command="unsub", description="Отписаться (артикул или все)"),
         BotCommand(command="help", description="Помощь"),
     ])
     task = asyncio.create_task(watch_loop(bot))

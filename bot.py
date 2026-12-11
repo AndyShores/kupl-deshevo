@@ -13,6 +13,7 @@ from __future__ import annotations
 import asyncio
 import html
 import logging
+import socket
 import os
 import re
 import time
@@ -1612,6 +1613,13 @@ class RetryingSession(AiohttpSession):
 
 def make_bot() -> Bot:
     session = RetryingSession(proxy=(config.SOCKS5_PROXY,))
+    # Туннель до нерусского VPS (srv, деплой 12.12.2026): назначения ходят
+    # ТОЛЬКО через локальный DNS и IPv4 — rdns/IPv6 на этом туннеле виснут
+    # (замерено: curl --socks5-hostname=000, curl -4 --socks5=404).
+    try:
+        session._connector_init.update(rdns=False, family=socket.AF_INET)
+    except AttributeError:  # другая версия aiogram — оставим дефолт
+        log.warning("aiogram connector_init недоступен, proxy по умолчанию")
     return Bot(token=config.get_bot_token(), session=session,
                default=DefaultBotProperties(parse_mode=ParseMode.HTML))
 

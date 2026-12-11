@@ -366,11 +366,17 @@ async def scenario_ozon_item(message: Message, sku: int) -> None:
     await message.answer("🔎 Смотрю товар на Ozon…")
     try:
         card_data = await ozon_api.card(sku)
-    except ozon_api.OzonError as e:
-        await message.answer(
-            f"😕 Ozon сейчас не отвечает ({esc(str(e)[:100])}). "
-            "Попробуй через пару минут.")
-        return
+    except ozon_api.OzonError as first_err:
+        # Транзиент: релей мог перезапускать Edge (тяжёлая страница/зависший
+        # рендерер). Даём ему 4 секунды и пробуем ещё раз — обычно проходит.
+        await asyncio.sleep(4)
+        try:
+            card_data = await ozon_api.card(sku, force=True)
+        except ozon_api.OzonError:
+            await message.answer(
+                f"😕 Ozon сейчас не отвечает ({esc(str(first_err)[:100])}). "
+                "Попробуй через пару минут.")
+            return
 
     name = card_data.get("name") or f"Товар {sku}"
     brand = card_data.get("brand") or ""
@@ -1006,13 +1012,18 @@ async def on_text(message: Message) -> None:
         if not u.lower().startswith("http"):
             u = "https://" + u
         await message.answer("🔎 Открываю короткую ссылку Ozon…")
+        sku = None
         try:
             sku = await ozon_api.resolve_short(u)
-        except ozon_api.OzonError as e:
-            await message.answer(
-                f"😕 Ozon не открылся ({esc(str(e)[:100])}). "
-                "Попробуй прислать полную ссылку на товар.")
-            return
+        except ozon_api.OzonError:
+            await asyncio.sleep(3)
+            try:
+                sku = await ozon_api.resolve_short(u)
+            except ozon_api.OzonError as e:
+                await message.answer(
+                    f"😕 Ozon не открылся ({esc(str(e)[:100])}). "
+                    "Попробуй прислать полную ссылку на товар.")
+                return
         if not sku:
             await message.answer(
                 "По этой короткой ссылке не нашёл товар Ozon. Пришли "

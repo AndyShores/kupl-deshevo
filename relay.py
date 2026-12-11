@@ -179,6 +179,7 @@ async def _ensure_ready(force: bool = False) -> None:
     global _cdp
     async with _ready_lock:
         if force:
+            _tabs.clear()  # после рестарта Edge все сессии вкладок мертвы
             await _drop_cdp()
             _kill_edge_tree()
         if _cdp is not None:
@@ -188,6 +189,7 @@ async def _ensure_ready(force: bool = False) -> None:
             except Exception as e:
                 log.warning("CDP не отвечает (%s) — перезапускаю Edge",
                             type(e).__name__)
+                _tabs.clear()
                 await _drop_cdp()
                 _kill_edge_tree()
         config.ensure_dirs()
@@ -385,11 +387,14 @@ async def dom_site(site: str, url: str, js: str, wait_ms: int) -> dict:
             await _ensure_ready()
             tab = _tabs.get(site)
             fresh = False
-            if not tab and site == "yandex":
+            if site == "yandex":
+                # Вкладка ленивая; после любого рестарта Edge её сессия мертва.
+                # Перепривязываемся каждый раз (getTargets → attach), чтобы не
+                # ловить «Session with given id not found» и не рестартить Edge.
                 try:
                     fresh = await _ensure_tab("yandex", url)
                 except Exception as e:
-                    log.warning("lazy yandex tab: %s", e)
+                    log.warning("yandex tab: %s", e)
                 tab = _tabs.get("yandex")
                 if fresh and tab:
                     await asyncio.sleep(max(3.0, wait_ms / 1000.0))

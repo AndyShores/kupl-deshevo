@@ -25,7 +25,8 @@ from aiogram.enums import ParseMode
 from aiogram.exceptions import TelegramNetworkError
 from aiogram.filters import Command, CommandObject
 from aiogram.types import (BotCommand, CallbackQuery, InlineKeyboardButton,
-                           InlineKeyboardMarkup, Message)
+                           InlineKeyboardMarkup, LabeledPrice, Message,
+                           PreCheckoutQuery)
 
 import avito_api
 import yandex_api
@@ -722,6 +723,10 @@ async def cmd_price(message: Message, command: CommandObject) -> None:
             f"Не вижу сейчас цену артикула {nm} — не могу взять её за базу. "
             "Попробуй через пару минут или сначала пришли ссылку на товар.")
         return
+    ok_add, used, limit = _tariff_gate(message.from_user.id)
+    if not ok_add:
+        await _tariff_blocked_message(message, used, limit)
+        return
     store.watch_add(message.from_user.id, nm, price_u)
     name = (card_data or {}).get("name") or f"Товар {nm}"
     await message.answer(
@@ -756,6 +761,10 @@ async def on_watch_cb(query: CallbackQuery) -> None:
     if not price_u:
         await query.answer("Сейчас не вижу цену — попробуй через пару минут")
         return
+    ok_add, used, limit = _tariff_gate(query.from_user.id)
+    if not ok_add:
+        await _tariff_blocked_cb(query, used, limit)
+        return
     added = store.watch_add(query.from_user.id, nm, price_u)
     await query.answer("Уже в подписке" if not added else "Готово — сообщу при падении цены")
     title = (card_data or {}).get("name") or f"Товар {nm}"
@@ -775,6 +784,10 @@ async def on_ozon_watch_cb(query: CallbackQuery) -> None:
                or (card_data or {}).get("card_price_u"))
     if not price_u:
         await query.answer("Сейчас не вижу цену — попробуй через пару минут")
+        return
+    ok_add, used, limit = _tariff_gate(query.from_user.id)
+    if not ok_add:
+        await _tariff_blocked_cb(query, used, limit)
         return
     added = store.ozon_watch_add(query.from_user.id, sku, price_u)
     await query.answer("Уже в подписке" if not added else "Готово — сообщу при падении цены")
@@ -799,6 +812,10 @@ async def on_avito_watch_cb(query: CallbackQuery) -> None:
     if not price_u:
         await query.answer("Сейчас не вижу цену — попробуй через пару минут")
         return
+    ok_add, used, limit = _tariff_gate(query.from_user.id)
+    if not ok_add:
+        await _tariff_blocked_cb(query, used, limit)
+        return
     added = store.avito_watch_add(query.from_user.id, item_id, url, price_u)
     await query.answer("Уже в подписке" if not added else "Готово — сообщу при падении цены")
     title = (it or {}).get("title") or f"Авито {item_id}"
@@ -821,6 +838,10 @@ async def on_yandex_watch_cb(query: CallbackQuery) -> None:
     price_u = (it or {}).get("price_u")
     if not price_u:
         await query.answer("Сейчас не вижу цену — попробуй через пару минут")
+        return
+    ok_add, used, limit = _tariff_gate(query.from_user.id)
+    if not ok_add:
+        await _tariff_blocked_cb(query, used, limit)
         return
     added = store.yandex_watch_add(query.from_user.id, item_id, url, price_u)
     await query.answer("Уже в подписке" if not added else "Готово — сообщу при падении цены")
@@ -938,6 +959,184 @@ async def cmd_compare(message: Message, command: CommandObject) -> None:
     await _send_compare(message, arg[:120])
 
 
+# ---------------- тарифы отслеживания ----------------
+
+TARIFF_LABELS = {"pro5": "5 отслеживаний", "unlim": "Безлимит"}
+
+
+def _tariff_gate(uid: int) -> tuple[bool, int, int]:
+    """(можно_добавить, занято, лимит). Админам — безлимит. Лимит 0 = безлимит."""
+    used = store.tariff_watch_count(uid)
+    if uid in config.get_admin_ids():
+        return True, used, 0
+    if store.tariff_limit(uid) == 0:
+        return True, used, 0
+    ok_limit, limit = store.tariff_can_watch(uid)
+    if limit is None:
+        return True, used, store.tariff_limit(uid)
+    return False, used, limit
+
+
+async def _tariff_invoice_links(bot: Bot) -> dict[str, str]:
+    """Ссылки на счета Telegram Stars для тарифов (кешировать не нужно)."""
+    out: dict[str, str] = {}
+    plans = (
+        ("pro5", f"Тариф «{TARIFF_LABELS['pro5']}»",
+         "5 отслеживаний цены на 30 дней: WB, Ozon, Авито и Яндекс Маркет "
+         "с уведомлениями о падении цены.",
+         "tariff:pro5", config.TARIFF_PRO5_STARS, "5 отслеживаний"),
+        ("unlim", f"Тариф «{TARIFF_LABELS['unlim']}»",
+         "Безлимит отслеживаний цены на 30 дней: WB, Ozon, Авито и Яндекс "
+         "Маркет с уведомлениями о падении цены.",
+         "tariff:unlim", config.TARIFF_UNLIM_STARS, "Безлимит"),
+    )
+    for plan, title, desc, payload, stars, label in plans:
+        url = await bot.create_invoice_link(
+            title=title, description=desc, payload=payload,
+            currency="XTR", prices=[LabeledPrice(label=label, amount=stars)])
+        out[plan] = url
+    return out
+
+
+def tariff_kb(urls: dict[str, str]) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(
+            text=f"⭐ {TARIFF_LABELS['pro5']} — {config.TARIFF_PRO5_STARS}",
+            url=urls["pro5"])],
+        [InlineKeyboardButton(
+            text=f"⭐ {TARIFF_LABELS['unlim']} — {config.TARIFF_UNLIM_STARS}",
+            url=urls["unlim"])],
+    ])
+
+
+def _tariff_status_line(uid: int) -> str:
+    """Строка статуса тарифа для /subs и /tariff."""
+    used = store.tariff_watch_count(uid)
+    if uid in config.get_admin_ids():
+        return f"Тариф: админ (безлимит) · занято {used}"
+    row = store.tariff_get(uid)
+    if row:
+        till = datetime.fromtimestamp(
+            row["expires_ts"]).strftime("%d.%m.%Y")
+        days = max(0, round((row["expires_ts"] - time.time()) / 86400))
+        label = TARIFF_LABELS.get(row["plan"], row["plan"])
+        return f"Тариф: {label} до {till} ({days} дн.) · занято {used}"
+    return (f"Тариф: бесплатный (лимит {config.TARIFF_FREE_LIMIT}) · "
+            f"занято {used}")
+
+
+async def cmd_tariff(message: Message) -> None:
+    urls = await _tariff_invoice_links(message.bot)
+    head = [
+        "<b>Тарифы отслеживания цены</b>",
+        f"• Бесплатно — {config.TARIFF_FREE_LIMIT} отслеживание",
+        f"• {TARIFF_LABELS['pro5']} — {config.TARIFF_PRO5_STARS} ⭐ "
+        f"(≈ {config.TARIFF_PRO5_PRICE_K // 100} ₽) на {config.TARIFF_DAYS} дней",
+        f"• {TARIFF_LABELS['unlim']} — {config.TARIFF_UNLIM_STARS} ⭐ "
+        f"(≈ {config.TARIFF_UNLIM_PRICE_K // 100} ₽) на {config.TARIFF_DAYS} дней",
+        "",
+        _tariff_status_line(message.from_user.id),
+        "",
+        "Повторная оплата продлевает тариф ещё на "
+        f"{config.TARIFF_DAYS} дней.",
+    ]
+    if config.YOOKASSA_PROVIDER_TOKEN:
+        head.append("Оплата: звёзды Telegram или карта/СБП (счета ниже).")
+    else:
+        head.append("Оплата: звёзды Telegram, прямо в чате.")
+    await message.answer("\n".join(head), parse_mode=ParseMode.HTML,
+                         reply_markup=tariff_kb(urls))
+    if config.YOOKASSA_PROVIDER_TOKEN:
+        await _send_rub_invoices(message)
+
+
+async def _send_rub_invoices(message: Message) -> None:
+    """Счета в рублях (ЮKassa: карты и СБП) — только при заданном токене."""
+    try:
+        await message.bot.send_invoice(
+            chat_id=message.chat.id,
+            title=f"Тариф «{TARIFF_LABELS['pro5']}»",
+            description="5 отслеживаний цены на 30 дней: WB, Ozon, Авито и "
+                        "Яндекс Маркет с уведомлениями о падении цены.",
+            payload="tariff:rub:pro5",
+            provider_token=config.YOOKASSA_PROVIDER_TOKEN,
+            currency="RUB",
+            prices=[LabeledPrice(label="5 отслеживаний",
+                                 amount=config.TARIFF_PRO5_PRICE_K)])
+    except Exception as e:  # noqa: BLE001 — не роняем /tariff из-за счёта
+        log.warning("RUB invoice pro5: %s", e)
+    try:
+        await message.bot.send_invoice(
+            chat_id=message.chat.id,
+            title=f"Тариф «{TARIFF_LABELS['unlim']}»",
+            description="Безлимит отслеживаний цены на 30 дней: WB, Ozon, "
+                        "Авито и Яндекс Маркет с уведомлениями.",
+            payload="tariff:rub:unlim",
+            provider_token=config.YOOKASSA_PROVIDER_TOKEN,
+            currency="RUB",
+            prices=[LabeledPrice(label="Безлимит",
+                                 amount=config.TARIFF_UNLIM_PRICE_K)])
+    except Exception as e:  # noqa: BLE001
+        log.warning("RUB invoice unlim: %s", e)
+
+
+async def _tariff_blocked_message(message: Message, used: int,
+                                  limit: int) -> None:
+    urls = await _tariff_invoice_links(message.bot)
+    extra = ("\nОплата рублями (карта/СБП) — в /tariff."
+             if config.YOOKASSA_PROVIDER_TOKEN
+             else "\nОплата — звёздами Telegram.")
+    await message.answer(
+        f"🚫 Лимит твоего тарифа — {limit} отслеживаний, занято {used}. "
+        f"Чтобы добавить ещё, расширь тариф.{extra}",
+        parse_mode=ParseMode.HTML, reply_markup=tariff_kb(urls))
+
+
+async def _tariff_blocked_cb(query: CallbackQuery, used: int,
+                             limit: int) -> None:
+    await query.answer(f"Лимит тарифа {limit} — занято {used}",
+                       show_alert=True)
+    urls = await _tariff_invoice_links(query.bot)
+    await query.message.answer(
+        f"🚫 Лимит твоего тарифа — {limit} отслеживаний, занято {used}. "
+        "Расширь тариф (оплата звёздами Telegram):",
+        parse_mode=ParseMode.HTML, reply_markup=tariff_kb(urls))
+
+
+async def on_pre_checkout(pq: "PreCheckoutQuery") -> None:
+    if (pq.invoice_payload or "").startswith("tariff:"):
+        await pq.answer(ok=True)
+    else:
+        await pq.answer(ok=False, error_message="Неизвестный товар")
+
+
+async def on_successful_payment(message: Message) -> None:
+    pay = message.successful_payment  # type: ignore[attr-defined]
+    plan = None
+    if (pay.invoice_payload == "tariff:pro5"
+            and pay.total_amount == config.TARIFF_PRO5_STARS):
+        plan = "pro5"
+    elif (pay.invoice_payload == "tariff:unlim"
+            and pay.total_amount == config.TARIFF_UNLIM_STARS):
+        plan = "unlim"
+    elif (pay.currency == "RUB" and pay.invoice_payload == "tariff:rub:pro5"
+            and pay.total_amount == config.TARIFF_PRO5_PRICE_K):
+        plan = "pro5"
+    elif (pay.currency == "RUB" and pay.invoice_payload == "tariff:rub:unlim"
+            and pay.total_amount == config.TARIFF_UNLIM_PRICE_K):
+        plan = "unlim"
+    if not plan:
+        await message.answer("Платёж получил, но тариф не распознал — "
+                             "напиши владельцу, разберёмся.")
+        return
+    row = store.tariff_apply(message.from_user.id, plan, pay.total_amount)
+    days = max(1, round((row["expires_ts"] - time.time()) / 86400))
+    till = datetime.fromtimestamp(row["expires_ts"]).strftime("%d.%m.%Y")
+    await message.answer(
+        f"✅ Тариф «{TARIFF_LABELS[plan]}» активирован до {till} "
+        f"({days} дн.) — теперь можно добавить ещё отслеживания.")
+
+
 async def cmd_mysubs(message: Message) -> None:
     uid = message.from_user.id
     wb_rows = [w for w in store.watch_list() if w["user_id"] == uid]
@@ -945,9 +1144,11 @@ async def cmd_mysubs(message: Message) -> None:
     av_rows = [w for w in store.avito_watch_list() if w["user_id"] == uid]
     ym_rows = [w for w in store.yandex_watch_list() if w["user_id"] == uid]
     if not wb_rows and not oz_rows and not av_rows and not ym_rows:
-        await message.answer("Подписок нет. Добавь: /цена <артикул> или кнопкой на карточке.")
+        await message.answer(
+            _tariff_status_line(uid) + "\n\nПодписок нет. Добавь: "
+            "/цена <артикул> или кнопкой на карточке.")
         return
-    lines = ["<b>Мои подписки:</b>"]
+    lines = [_tariff_status_line(uid), "", "<b>Мои подписки:</b>"]
     for w in wb_rows:
         base = money(w["base_price_u"])
         last = money(w["last_price_u"]) if w["last_price_u"] else "—"
@@ -1256,6 +1457,9 @@ async def main() -> None:
     dp.message.register(cmd_mysubs, Command("мои_подписки", "subs"))
     dp.message.register(cmd_unsub, Command("отписаться", "unsub"))
     dp.message.register(cmd_compare, Command("сравнить", "compare"))
+    dp.message.register(cmd_tariff, Command("tariff", "тариф"))
+    dp.message.register(on_successful_payment, F.successful_payment)
+    dp.pre_checkout_query.register(on_pre_checkout)
     dp.message.register(on_text, F.text)
     dp.message.register(lambda m: m.answer("Пришли текст или ссылку 🙂"), ~F.text)
     dp.callback_query.register(on_watch_cb, F.data.startswith("w:"))
@@ -1271,6 +1475,7 @@ async def main() -> None:
         BotCommand(command="subs", description="Мои подписки"),
         BotCommand(command="unsub", description="Отписаться (артикул или все)"),
         BotCommand(command="compare", description="Сравнить цены на площадках"),
+        BotCommand(command="tariff", description="Тарифы отслеживания"),
         BotCommand(command="help", description="Помощь"),
     ])
     task = asyncio.create_task(watch_loop(bot))

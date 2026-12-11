@@ -142,6 +142,15 @@ CREATE TABLE IF NOT EXISTS yandex_watches(
     updated_ts REAL NOT NULL,
     UNIQUE(user_id, item_id)
 );
+-- Тарифы отслеживания (12.12.2026, решение владельца):
+-- бесплатно 1 подписка, 99 ₽/30 дн — 5 (pro5), 199 ₽/30 дн — безлимит (unlim).
+CREATE TABLE IF NOT EXISTS tariffs(
+    user_id INTEGER PRIMARY KEY,
+    plan TEXT NOT NULL,
+    stars INTEGER NOT NULL,
+    paid_ts REAL NOT NULL,
+    expires_ts REAL NOT NULL
+);
 """
 
 
@@ -655,3 +664,79 @@ def yandex_watch_remove(user_id: int, item_id: str | None = None) -> int:
         return cur.rowcount
     finally:
         con.close()
+
+
+# ---------------- тарифы отслеживания ----------------
+
+def tariff_get(user_id: int) -> dict | None:
+    """Активный тариф пользователя или None (бесплатный)."""
+    con = db()
+    try:
+        row = con.execute(
+            "SELECT plan, stars, paid_ts, expires_ts FROM tariffs WHERE user_id=?",
+            (user_id,)).fetchone()
+    finally:
+        con.close()
+    if not row or row[3] < time.time():
+        return None
+    return {"plan": row[0], "stars": row[1],
+            "paid_ts": row[2], "expires_ts": row[3]}
+
+
+def tariff_limit(user_id: int) -> int:
+    """Лимит отслеживаний: 0 — безлимит, иначе число. Без тарифа — free-лимит."""
+    row = tariff_get(user_id)
+    if not row:
+        return config.TARIFF_FREE_LIMIT
+    if row["plan"] == "unlim":
+        return 0
+    if row["plan"] == "pro5":
+        return config.TARIFF_PRO5_LIMIT
+    return config.TARIFF_FREE_LIMIT
+
+
+def tariff_watch_count(user_id: int) -> int:
+    """Сколько всего отслеживаний у пользователя (все площадки вместе)."""
+    con = db()
+    try:
+        n = 0
+        for table in ("watches", "ozon_watches", "avito_watches",
+                      "yandex_watches"):
+            n += con.execute(
+                f"SELECT COUNT(*) FROM {table} WHERE user_id=?",
+                (user_id,)).fetchone()[0]
+    finally:
+        con.close()
+    return n
+
+
+def tariff_can_watch(user_id: int) -> tuple[int, int | None]:
+    """(занято, лимит). Лимит None или занято < лимит — можно добавлять;
+    лимит 0 (безлимит) тоже можно."""
+    used = tariff_watch_count(user_id)
+    limit = tariff_limit(user_id)
+    if limit == 0 or used < limit:
+        return used, None
+    return used, limit
+
+
+def tariff_apply(user_id: int, plan: str, stars: int,
+                 days: int | None = None) -> dict:
+    """Активировать/продлить тариф (+days дней к текущему сроку или от сейчас)."""
+    days = config.TARIFF_DAYS if days is None else days
+    now = time.time()
+    cur = tariff_get(user_id)
+    base = max(now, float(cur["expires_ts"])) if cur else now
+    expires = base + days * 86400
+    con = db()
+    try:
+        con.execute(
+            "INSERT INTO tariffs(user_id, plan, stars, paid_ts, expires_ts) "
+            "VALUES(?,?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET "
+            "plan=excluded.plan, stars=excluded.stars, paid_ts=excluded.paid_ts, "
+            "expires_ts=excluded.expires_ts",
+            (user_id, plan, stars, now, expires))
+        con.commit()
+    finally:
+        con.close()
+    return {"plan": plan, "stars": stars, "paid_ts": now, "expires_ts": expires}

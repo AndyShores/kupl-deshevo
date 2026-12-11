@@ -134,6 +134,23 @@ REVIEWS_TTL = 24 * 3600
 WATCH_INTERVAL_SEC = int(os.getenv("WATCH_INTERVAL_SEC", "1800"))  # 30 мин
 WATCH_DROP_PCT = float(os.getenv("WATCH_DROP_PCT", "10"))
 
+# --- тарифы отслеживания (решения владельца 11.12.2026) ---
+# Бесплатно 1 отслеживание; 99 ₽/мес — 5; 299 ₽/мес — безлимит.
+# Оплата 1) Telegram Stars (XTR) — работает сразу, без внешних аккаунтов;
+#        2) ЮKassa (карты + СБП) через токен платёжного провайдера от BotFather —
+#           кнопки «в рублях» появляются, только когда токен задан в .env.
+TARIFF_FREE_LIMIT = int(os.getenv("TARIFF_FREE_LIMIT", "1"))
+TARIFF_PRO5_LIMIT = int(os.getenv("TARIFF_PRO5_LIMIT", "5"))
+TARIFF_PRO5_STARS = int(os.getenv("TARIFF_PRO5_STARS", "99"))
+TARIFF_UNLIM_STARS = int(os.getenv("TARIFF_UNLIM_STARS", "299"))
+TARIFF_DAYS = int(os.getenv("TARIFF_DAYS", "30"))
+# Рублёвые цены в копейках (для счетов ЮKassa, currency RUB)
+TARIFF_PRO5_PRICE_K = int(os.getenv("TARIFF_PRO5_PRICE_K", "9900"))
+TARIFF_UNLIM_PRICE_K = int(os.getenv("TARIFF_UNLIM_PRICE_K", "29900"))
+# Токен платёжного провайдера ЮKassa (выдаётся в @BotFather → Payments).
+# Пустая строка = рублёвые счета скрыты, работают только звёзды.
+YOOKASSA_PROVIDER_TOKEN = os.getenv("YOOKASSA_PROVIDER_TOKEN", "")
+
 
 def ensure_dirs() -> None:
     EDGE_PROFILE_DIR.mkdir(exist_ok=True)

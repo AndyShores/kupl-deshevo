@@ -133,9 +133,17 @@ def avito_kb(url: str, item_id: int | None = None,
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
-def yandex_kb(url: str, item_id: str | None = None) -> InlineKeyboardMarkup:
+def yandex_kb(url: str, item_id: str | None = None,
+              subscribed: bool = False) -> InlineKeyboardMarkup:
     """Кнопки карточки Яндекс Маркета."""
-    rows = [[InlineKeyboardButton(text="🛒 Открыть на Яндекс Маркете", url=url)]]
+    rows = []
+    if item_id:
+        watch_btn = (InlineKeyboardButton(text="✅ В подписке", callback_data="w_done")
+                     if subscribed else
+                     InlineKeyboardButton(text="🔔 Следить за ценой",
+                                          callback_data=f"ym:{item_id}"))
+        rows.append([watch_btn])
+    rows.append([InlineKeyboardButton(text="🛒 Открыть на Яндекс Маркете", url=url)])
     if item_id:
         rows.append([InlineKeyboardButton(text="🔀 Где ещё дешевле",
                                           callback_data=f"cmp:ym:{item_id}")])
@@ -440,6 +448,9 @@ async def scenario_yandex_item(message: Message, url: str) -> None:
     name = it["title"]
     if it.get("id"):
         store.yandex_link_remember(it["id"], it["url"])
+    subscribed = bool(it.get("id")
+                      and store.yandex_watch_get(message.from_user.id,
+                                                 it["id"]))
     brand = it.get("brand") or ""
     rating = it.get("rating")
     rating_count = it.get("rating_count")
@@ -473,7 +484,8 @@ async def scenario_yandex_item(message: Message, url: str) -> None:
     head.append(md_safe(text))
 
     await message.answer("\n".join(head), parse_mode=ParseMode.HTML,
-                         reply_markup=yandex_kb(it["url"], it.get("id")))
+                         reply_markup=yandex_kb(it["url"], it.get("id"),
+                                                subscribed))
 
 
 # ---------------- сценарий «карточка Авито» ----------------
@@ -785,6 +797,29 @@ async def on_avito_watch_cb(query: CallbackQuery) -> None:
         f"🔔 Слежу за «{esc(title[:60])}» на Авито, база {money(price_u)}.")
 
 
+async def on_yandex_watch_cb(query: CallbackQuery) -> None:
+    """Кнопка «🔔 Следить за ценой» на карточке Яндекс Маркета."""
+    item_id = query.data.split(":", 1)[1]
+    url = store.yandex_link_get(item_id)
+    if not url:
+        await query.answer("Не нашёл ссылку — пришли карточку ещё раз")
+        return
+    it = None
+    try:
+        it = await yandex_api.item(url, force=True)
+    except yandex_api.YandexError:
+        pass
+    price_u = (it or {}).get("price_u")
+    if not price_u:
+        await query.answer("Сейчас не вижу цену — попробуй через пару минут")
+        return
+    added = store.yandex_watch_add(query.from_user.id, item_id, url, price_u)
+    await query.answer("Уже в подписке" if not added else "Готово — сообщу при падении цены")
+    title = (it or {}).get("title") or f"Яндекс {item_id}"
+    await query.message.answer(
+        f"🔔 Слежу за «{esc(title[:60])}» на Яндекс Маркете, база {money(price_u)}.")
+
+
 # ---------------- кросс-платформенное сравнение ----------------
 
 async def _resolve_compare(platform: str, pid: str) -> str | None:
@@ -871,7 +906,8 @@ async def cmd_mysubs(message: Message) -> None:
     wb_rows = [w for w in store.watch_list() if w["user_id"] == uid]
     oz_rows = [w for w in store.ozon_watch_list() if w["user_id"] == uid]
     av_rows = [w for w in store.avito_watch_list() if w["user_id"] == uid]
-    if not wb_rows and not oz_rows and not av_rows:
+    ym_rows = [w for w in store.yandex_watch_list() if w["user_id"] == uid]
+    if not wb_rows and not oz_rows and not av_rows and not ym_rows:
         await message.answer("Подписок нет. Добавь: /цена <артикул> или кнопкой на карточке.")
         return
     lines = ["<b>Мои подписки:</b>"]
@@ -894,6 +930,13 @@ async def cmd_mysubs(message: Message) -> None:
             last = money(w["last_price_u"]) if w["last_price_u"] else "—"
             lines.append(f"• <a href=\"{w['url']}\"><code>{w['item_id']}</code></a>: "
                          f"база {base}, последняя {last}")
+    if ym_rows:
+        lines.append("\n<b>Яндекс Маркет:</b>")
+        for w in ym_rows:
+            base = money(w["base_price_u"])
+            last = money(w["last_price_u"]) if w["last_price_u"] else "—"
+            lines.append(f"• <a href=\"{w['url']}\"><code>{w['item_id']}</code></a>: "
+                         f"база {base}, последняя {last}")
     await message.answer("\n".join(lines), parse_mode=ParseMode.HTML)
 
 
@@ -905,12 +948,14 @@ async def cmd_unsub(message: Message, command: CommandObject) -> None:
     if arg.lower() in ("все", "all"):
         n = (store.watch_remove(message.from_user.id)
              + store.ozon_watch_remove(message.from_user.id)
-             + store.avito_watch_remove(message.from_user.id))
+             + store.avito_watch_remove(message.from_user.id)
+             + store.yandex_watch_remove(message.from_user.id))
     elif arg.isdigit():
         nm = int(arg)
         n = (store.watch_remove(message.from_user.id, nm)
              + store.ozon_watch_remove(message.from_user.id, nm)
-             + store.avito_watch_remove(message.from_user.id, nm))
+             + store.avito_watch_remove(message.from_user.id, nm)
+             + store.yandex_watch_remove(message.from_user.id, str(nm)))
     else:
         await message.answer("Нужен артикул или слово «все».")
         return
@@ -1060,6 +1105,36 @@ async def watch_loop(bot: Bot) -> None:
                                     w["user_id"], e)
                 store.avito_watch_update(w["user_id"], w["item_id"], price_u)
                 await asyncio.sleep(2)
+
+            # Яндекс-подписки: карточки Маркета
+            for w in store.yandex_watch_list():
+                try:
+                    it = await yandex_api.item(w["url"], force=True)
+                except yandex_api.YandexError:
+                    continue
+                price_u = it.get("price_u")
+                if not price_u:
+                    continue
+                base = w["base_price_u"] or price_u
+                if price_u <= base * (1 - config.WATCH_DROP_PCT / 100):
+                    diff = round((1 - price_u / base) * 100)
+                    try:
+                        await bot.send_message(
+                            w["user_id"],
+                            f"📉 Дешевле на {diff}% на Яндекс Маркете!\n"
+                            f"{esc((it.get('title') or 'Товар')[:60])}\n"
+                            f"Было (твоя база): {money(base)} → стало: "
+                            f"<b>{money(price_u)}</b>",
+                            parse_mode=ParseMode.HTML,
+                            reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+                                InlineKeyboardButton(
+                                    text="🛒 Открыть на Яндекс Маркете",
+                                    url=w["url"])]]))
+                    except Exception as e:
+                        log.warning("yandex watch notify %s: %s",
+                                    w["user_id"], e)
+                store.yandex_watch_update(w["user_id"], w["item_id"], price_u)
+                await asyncio.sleep(2)
         except Exception as e:
             log.error("watch_loop: %s", e)
         await asyncio.sleep(config.WATCH_INTERVAL_SEC)
@@ -1126,6 +1201,7 @@ async def main() -> None:
         lambda q: q.answer(), F.data == "w_done")  # кнопка «✅ В подписке»
     dp.callback_query.register(on_ozon_watch_cb, F.data.startswith("oz:"))
     dp.callback_query.register(on_avito_watch_cb, F.data.startswith("av:"))
+    dp.callback_query.register(on_yandex_watch_cb, F.data.startswith("ym:"))
     dp.callback_query.register(on_compare_cb, F.data.startswith("cmp:"))
     await bot.set_my_commands([
         BotCommand(command="start", description="Начать"),

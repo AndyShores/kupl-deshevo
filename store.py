@@ -131,6 +131,17 @@ CREATE TABLE IF NOT EXISTS avito_watches(
     updated_ts REAL NOT NULL,
     UNIQUE(user_id, item_id)
 );
+CREATE TABLE IF NOT EXISTS yandex_watches(
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL,
+    item_id TEXT NOT NULL,
+    url TEXT NOT NULL,
+    base_price_u INTEGER NOT NULL,
+    last_price_u INTEGER,
+    created_ts REAL NOT NULL,
+    updated_ts REAL NOT NULL,
+    UNIQUE(user_id, item_id)
+);
 """
 
 
@@ -564,6 +575,82 @@ def avito_watch_remove(user_id: int, item_id: int | None = None) -> int:
             cur = con.execute(
                 "DELETE FROM avito_watches WHERE user_id=? AND item_id=?",
                 (user_id, item_id))
+        con.commit()
+        return cur.rowcount
+    finally:
+        con.close()
+
+
+# ---------------- подписки Яндекс Маркета ----------------
+
+def yandex_watch_add(user_id: int, item_id: str, url: str,
+                     base_price_u: int) -> bool:
+    now = time.time()
+    con = db()
+    try:
+        cur = con.execute(
+            "INSERT INTO yandex_watches(user_id, item_id, url, base_price_u, "
+            "last_price_u, created_ts, updated_ts) VALUES(?,?,?,?,?,?,?) "
+            "ON CONFLICT(user_id, item_id) DO UPDATE SET url=excluded.url, "
+            "base_price_u=excluded.base_price_u, last_price_u=excluded.last_price_u, "
+            "updated_ts=excluded.updated_ts",
+            (user_id, str(item_id), url, base_price_u, base_price_u, now, now))
+        con.commit()
+        return cur.lastrowid is not None
+    finally:
+        con.close()
+
+
+def yandex_watch_list() -> list[dict]:
+    con = db()
+    try:
+        rows = con.execute(
+            "SELECT user_id, item_id, url, base_price_u, last_price_u "
+            "FROM yandex_watches").fetchall()
+    finally:
+        con.close()
+    keys = ("user_id", "item_id", "url", "base_price_u", "last_price_u")
+    return [dict(zip(keys, r)) for r in rows]
+
+
+def yandex_watch_get(user_id: int, item_id: str) -> dict | None:
+    con = db()
+    try:
+        row = con.execute(
+            "SELECT user_id, item_id, url, base_price_u, last_price_u "
+            "FROM yandex_watches WHERE user_id=? AND item_id=?",
+            (user_id, str(item_id))).fetchone()
+    finally:
+        con.close()
+    if not row:
+        return None
+    keys = ("user_id", "item_id", "url", "base_price_u", "last_price_u")
+    return dict(zip(keys, row))
+
+
+def yandex_watch_update(user_id: int, item_id: str,
+                        last_price_u: int) -> None:
+    con = db()
+    try:
+        con.execute(
+            "UPDATE yandex_watches SET last_price_u=?, updated_ts=? "
+            "WHERE user_id=? AND item_id=?",
+            (last_price_u, time.time(), user_id, str(item_id)))
+        con.commit()
+    finally:
+        con.close()
+
+
+def yandex_watch_remove(user_id: int, item_id: str | None = None) -> int:
+    con = db()
+    try:
+        if item_id is None:
+            cur = con.execute("DELETE FROM yandex_watches WHERE user_id=?",
+                              (user_id,))
+        else:
+            cur = con.execute(
+                "DELETE FROM yandex_watches WHERE user_id=? AND item_id=?",
+                (user_id, str(item_id)))
         con.commit()
         return cur.rowcount
     finally:

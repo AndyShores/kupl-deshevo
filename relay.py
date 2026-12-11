@@ -37,88 +37,6 @@ OZON_HOME = config.OZON_BASE + "/"
 AVITO_HOME = config.AVITO_BASE + "/"
 AVITO_JAR_INTERVAL = 600
 
-# Извлекатели DOM для вкладки Авито: страницы — SPA, данные появляются только
-# после гидратации, поэтому снимаем их из живого документа, а не из HTML-строки.
-AVITO_ITEM_JS = r"""
-(() => {
-  const txt = el => el ? el.textContent.replace(/\s+/g, ' ').trim() : null;
-  if (!document.body) return {ok: false, reason: 'loading'};
-  const body = document.body.innerText || '';
-  if (/Доступ ограничен|проблема с IP|Подтвердите, что вы не робот|Необычный трафик/i
-      .test(body.slice(0, 1200))) return {ok: false, blocked: true};
-  const h1 = document.querySelector('[data-marker="item-view/title-info"]');
-  if (!h1) {
-    if (/Объявление (снято|удалено)|Такого объявления нет|Автор закрыл объявление|объявление не найдено/i
-        .test(body)) return {ok: false, removed: true};
-    return {ok: false, reason: 'no-title'};
-  }
-  const sellerRoot = document.querySelector('[data-marker="item-view/seller-info"]');
-  const sname = document.querySelector('[data-marker="seller-info/name"]');
-  const slink = document.querySelector('[data-marker="seller-link/link"]');
-  const rateMeta = document.querySelector('[itemprop="reviewRating"] meta[itemprop="ratingValue"]');
-  const rateSpan = document.querySelector('.seller-info-rating span');
-  const stext = sellerRoot ? sellerRoot.innerText.replace(/\s+/g, ' ').trim() : '';
-  const rev = stext.match(/(\d[\d\s\u00a0]*)\s*отзыв/i);
-  const since = stext.match(/На Авито с ([^·|,]+)/i);
-  const idEl = document.querySelector('[data-marker="item-view/item-id"]');
-  const viewsEl = document.querySelector('[data-marker="item-view/total-views"]');
-  const dateEl = document.querySelector('[data-marker="item-view/item-date"]');
-  const descEl = document.querySelector('[data-marker="item-view/item-description"]');
-  const params = [...document.querySelectorAll('[data-marker="item-view/item-params"] li')]
-      .map(txt).filter(Boolean);
-  const href = slink ? slink.getAttribute('href') : '';
-  return {ok: true, item: {
-    id: (idEl && (idEl.innerText.match(/\d{6,}/) || [])[0]) ||
-        (location.pathname.match(/_(\d{6,})/) || [])[1] || null,
-    title: txt(h1),
-    price: txt(document.querySelector('[data-marker="item-view/item-price"]')),
-    seller: txt(sname),
-    seller_url: href ? new URL(href, location.origin).href : null,
-    seller_shop: /\/brands\//.test(href),
-    seller_rating: rateMeta ? rateMeta.getAttribute('content') : (rateSpan ? txt(rateSpan) : null),
-    seller_reviews: rev ? rev[1].replace(/\s/g, '') : null,
-    seller_since: since ? since[1].trim() : null,
-    seller_text: stext.slice(0, 600),
-    delivery: !!document.querySelector('[data-marker="safedeal-item-card"]') ||
-              !!document.querySelector('[data-marker="delivery-item-button-main"]'),
-    date: dateEl ? txt(dateEl).replace(/^·\s*/, '') : null,
-    views: viewsEl ? txt(viewsEl) : null,
-    description: descEl ? txt(descEl) : null,
-    params: params,
-    city: location.pathname.split('/')[1] || null,
-    url: location.href
-  }};
-})()
-"""
-
-AVITO_SEARCH_JS = r"""
-(() => {
-  const txt = el => el ? el.textContent.replace(/\s+/g, ' ').trim() : null;
-  if (!document.body) return {ok: false, reason: 'loading'};
-  const body = document.body.innerText || '';
-  if (/Доступ ограничен|проблема с IP|Подтвердите, что вы не робот|Необычный трафик/i
-      .test(body.slice(0, 1200))) return {ok: false, blocked: true};
-  const items = [...document.querySelectorAll('[data-marker="item"]')].map(it => {
-    const a = it.querySelector('[data-marker="item-title"]');
-    const href = a ? a.getAttribute('href') : null;
-    const m = href ? href.match(/_(\d{6,})(?:\?|$)/) : null;
-    return {
-      id: m ? m[1] : null,
-      title: txt(a),
-      url: href ? new URL(href, location.origin).href : null,
-      price: txt(it.querySelector('[data-marker="item-price"]')),
-      location: txt(it.querySelector('[data-marker="item-location"]'))
-    };
-  }).filter(x => x.title);
-  if (!items.length) {
-    if (/ничего не найдено|нет объявлений/i.test(body))
-      return {ok: true, count: 0, empty: true, items: []};
-    return {ok: false, reason: 'no-items'};
-  }
-  return {ok: true, count: items.length, empty: false, items: items.slice(0, 60)};
-})()
-"""
-
 _proc = None
 _cdp = None
 _client = None
@@ -356,72 +274,6 @@ async def _fetch_site_locked(site: str, path: str) -> dict:
     return {"ok": False, "error": "blocked"}
 
 
-# ---------------- Авито: навигация вкладки + извлечение DOM ----------------
-
-_avito_nav_lock = asyncio.Lock()
-
-
-async def _eval_js(tab: dict, expr: str, timeout: float = 25.0):
-    r = await _cdp.send(
-        "Runtime.evaluate",
-        {"expression": expr, "returnByValue": True, "awaitPromise": True},
-        session_id=tab["session_id"], timeout=timeout,
-    )
-    res = r.get("result", {})
-    if res.get("exceptionDetails"):
-        raise RuntimeError("JS: " + str(res["exceptionDetails"])[:200])
-    return res.get("result", {}).get("value")
-
-
-async def _navigate_extract(tab: dict, url: str, expr: str,
-                            timeout: float = 50.0) -> dict:
-    """Перейти на url и опрашивать извлекатель, пока страница не догрузится."""
-    await _cdp.send("Page.navigate", {"url": url},
-                    session_id=tab["session_id"], timeout=30)
-    deadline = time.time() + timeout
-    last = None
-    while time.time() < deadline:
-        try:
-            val = await _eval_js(tab, expr)
-        except Exception:
-            val = None  # контекст уничтожен навигацией — нормально
-        if isinstance(val, dict):
-            last = val
-            if val.get("ok") or val.get("blocked") or val.get("removed"):
-                return val
-        await asyncio.sleep(1)
-    return last or {"ok": False, "error": "timeout"}
-
-
-async def avito_page(kind: str, path: str, timeout: float = 50.0) -> dict:
-    """kind=item|search — навигация вкладки Авито и снятие данных из DOM."""
-    expr = AVITO_ITEM_JS if kind == "item" else AVITO_SEARCH_JS
-    async with _avito_nav_lock:
-        for attempt in (1, 2):
-            await _ensure_ready()
-            tab = _tabs.get("avito")
-            if not tab:
-                await _ensure_ready(force=True)
-                tab = _tabs.get("avito")
-            try:
-                res = await _navigate_extract(tab, config.AVITO_BASE + path,
-                                              expr, timeout)
-            except Exception as e:
-                log.warning("avito %s %s…: %s — перезапуск Edge",
-                            kind, path[:60], e)
-                await _ensure_ready(force=True)
-                continue
-            if res.get("ok") or res.get("removed"):
-                return res
-            if res.get("blocked"):
-                log.info("avito blocked (%s) — re-navigate", kind)
-                await _renavigate("avito")
-                await asyncio.sleep(6)
-                continue
-            log.info("avito %s: %s", kind, res)
-        return {"ok": False, "error": "не удалось прочитать страницу Авито"}
-
-
 # ---------------- куки Авито для curl_cffi ----------------
 
 async def refresh_avito_jar() -> None:
@@ -441,6 +293,19 @@ async def refresh_avito_jar() -> None:
 
 # ---------------- HTTP-фасад ----------------
 
+async def _edge_alive() -> bool:
+    """Живой ли браузер: /json/version отвечает. Не зависит от WS-локов CDP."""
+    try:
+        async with aiohttp.ClientSession() as c:
+            async with c.get(
+                f"http://127.0.0.1:{config.RELAY_CDP_PORT}/json/version",
+                timeout=aiohttp.ClientTimeout(total=3),
+            ) as r:
+                return r.status == 200
+    except Exception:
+        return False
+
+
 async def handle_health(request: web.Request) -> web.Response:
     ok = False
     try:
@@ -449,7 +314,8 @@ async def handle_health(request: web.Request) -> web.Response:
             ok = True
     except Exception:
         ok = False
-    return web.json_response({"ok": ok, "tabs": sorted(_tabs)})
+    return web.json_response({"ok": ok, "edge": await _edge_alive(),
+                              "tabs": sorted(_tabs)})
 
 
 async def dom_site(site: str, url: str, js: str, wait_ms: int) -> dict:
@@ -525,7 +391,11 @@ async def _supervisor() -> None:
     last_jar = 0.0
     while True:
         try:
-            await _ensure_ready()
+            if _cdp is not None and not await _edge_alive():
+                log.warning("Edge-релей не отвечает — перезапуск")
+                await _ensure_ready(force=True)
+            else:
+                await _ensure_ready()
             if time.time() - last_jar > AVITO_JAR_INTERVAL:
                 await refresh_avito_jar()
                 last_jar = time.time()

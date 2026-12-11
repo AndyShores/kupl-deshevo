@@ -27,17 +27,27 @@ class AvitoError(Exception):
 
 ITEM_JS = r"""(function(){
   var g=function(m){var e=document.querySelector('[data-marker="'+m+'"]');return e?e.innerText.trim():null;};
-  var body=(document.body?document.body.innerText:'');
+  var q=function(s){return document.querySelector(s);};
+  var sellerRoot=q('[data-marker="item-view/seller-info"]');
+  var stext=sellerRoot?sellerRoot.innerText.replace(/\s+/g,' ').trim():'';
+  var rev=stext.match(/(\d[\d\s\u00a0]*)\s*отзыв/i);
+  var since=stext.match(/На Авито с ([^·|,]+)/i);
+  var rateMeta=q('[itemprop="reviewRating"] meta[itemprop="ratingValue"]');
+  var rateSpan=q('.seller-info-rating span');
   return JSON.stringify({
-    title: ((document.querySelector('h1')||{}).innerText||g('item-view/title-info')||'').trim(),
+    title: ((q('[data-marker="item-view/title-info"]')||{}).innerText||'').trim(),
     price_text: g('item-view/item-price'),
     id_text: g('item-view/item-id'),
     date_text: g('item-view/item-date'),
     views_text: g('item-view/total-views'),
     seller: g('seller-info/name'),
+    seller_rating: rateMeta ? rateMeta.getAttribute('content') : (rateSpan ? rateSpan.innerText.trim() : null),
+    seller_reviews: rev ? rev[1].replace(/\s/g,'') : null,
+    seller_since: since ? since[1].trim() : null,
     params: (g('item-view/item-params')||'').slice(0,600),
     desc: (g('item-view/item-description')||'').slice(0,1500),
-    has_delivery: body.indexOf('\u0410\u0432\u0438\u0442\u043e \u0414\u043e\u0441\u0442\u0430\u0432\u043a\u0430')>=0,
+    has_delivery: !!q('[data-marker="safedeal-item-card"]') ||
+                  !!q('[data-marker="delivery-item-button-main"]'),
     url: location.href
   });})()"""
 
@@ -67,6 +77,101 @@ def _rub_to_u(text) -> int | None:
     if digits and len(digits) <= 8:
         return int(digits) * 100
     return None
+
+
+def _to_float(value) -> float | None:
+    try:
+        return float(str(value).replace(",", "."))
+    except (TypeError, ValueError):
+        return None
+
+
+def _to_int(value) -> int | None:
+    digits = re.sub(r"\D", "", str(value or ""))
+    return int(digits) if digits else None
+
+
+def region_from_url(url: str) -> str:
+    """Город из ссылки Авито: /moskva/... → moskva."""
+    m = re.search(r"avito\.ru/([a-z0-9_-]{2,40})(?:/|$)", (url or "").lower())
+    return m.group(1) if m else "moskva"
+
+
+_QUERY_STOP = {
+    "новый", "новая", "новое", "новые", "оригинал", "оригинальный",
+    "копия", "реплика", "люкс", "premium", "премиум", "гарантия",
+    "гарантией", "доставка", "срочно", "торг", "бу", "и", "с", "в",
+    "на", "по", "для", "от", "до", "год", "года", "году",
+}
+
+_ACCESSORY = {
+    "чехол", "кейс", "накладка", "пленка", "плёнка", "стекло", "кабель",
+    "переходник", "адаптер", "крепление", "держатель", "подставка", "зарядка",
+}
+
+_PARTS = {"левый", "правый", "один", "одна", "ухо"}
+
+
+def clean_query(title: str, limit: int = 6) -> str:
+    """Название → короткий поисковый запрос без маркетингового шума."""
+    text = re.sub(r"[«»\"'()\[\]]", " ", title or "")
+    text = re.sub(r"\b\d+\s*(?:год|года|году|шт|пара|пар)\b", " ", text.lower())
+    words = []
+    for w in re.findall(r"[a-zа-яё0-9]+", text):
+        if w in _QUERY_STOP:
+            continue
+        if len(w) == 1 and not w.isdigit():
+            continue
+        if len(w) == 4 and w.isdigit() and w.startswith("20"):
+            continue  # год выпуска — не часть модели
+        words.append(w)
+    return " ".join(words[:limit])
+
+
+def _tokens(text: str) -> set[str]:
+    out = set()
+    for w in re.findall(r"[a-zа-яё0-9]+", (text or "").lower()):
+        if w.isdigit() or len(w) >= 2:
+            out.add(w)
+    return out
+
+
+def is_similar(title: str, cand_title: str) -> bool:
+    """Похоже ли объявление на исходное: та же модель, не аксессуар/деталь."""
+    base = _tokens(clean_query(title))
+    base_digits = {t for t in base if t.isdigit()}
+    base_words = base - base_digits
+    need = 1 if len(base_words) <= 2 else 2
+    toks = _tokens(cand_title or "")
+    cand_digits = {t for t in toks if t.isdigit()}
+    if base_digits and not (base_digits & cand_digits):
+        return False
+    if len(base_words & (toks - cand_digits)) < need:
+        return False
+    if (_ACCESSORY & toks) and not (_ACCESSORY & base):
+        return False
+    if (_PARTS & toks) and not (_PARTS & base):
+        return False
+    if "наушник" in toks and "наушник" not in base:
+        return False
+    return True
+
+
+def similar_prices(title: str, items: list[dict],
+                   self_url: str | None = None) -> list[int]:
+    """Цены объявлений, похожих по названию (совпадение слов и модели)."""
+    out = []
+    for it in items:
+        url = _clean_url(it.get("url") or "")
+        if self_url and url == _clean_url(self_url):
+            continue
+        price_u = it.get("price_u")
+        if not price_u:
+            continue
+        if not is_similar(title, it.get("title") or ""):
+            continue
+        out.append(int(price_u))
+    return out
 
 
 async def _relay_dom(url: str, js: str, wait_ms: int = 8000) -> str:
@@ -115,6 +220,9 @@ async def item(url: str, force: bool = False) -> dict:
         "date": (raw.get("date_text") or "").strip(" ·"),
         "views": raw.get("views_text") or "",
         "seller": (raw.get("seller") or "").strip(),
+        "seller_rating": _to_float(raw.get("seller_rating")),
+        "seller_reviews": _to_int(raw.get("seller_reviews")),
+        "seller_since": (raw.get("seller_since") or "").strip(),
         "params": raw.get("params") or "",
         "desc": raw.get("desc") or "",
         "has_delivery": bool(raw.get("has_delivery")),
@@ -124,18 +232,22 @@ async def item(url: str, force: bool = False) -> dict:
     return data
 
 
-async def search(query: str, limit: int = 30, force: bool = False) -> list[dict]:
+async def search(query: str, limit: int = 30, force: bool = False,
+                 region: str = "moskva") -> list[dict]:
     """Поиск похожих объявлений по тексту. Возвращает [{title, price_u, url}]."""
     query = (query or "").strip()[:80]
     if not query:
         return []
-    key = hashlib.md5(query.lower().encode("utf-8")).hexdigest()
+    region = (region or "moskva").strip().lower()
+    if not re.fullmatch(r"[a-z0-9_-]{2,40}", region):
+        region = "moskva"
+    key = hashlib.md5(f"{region}|{query.lower()}".encode("utf-8")).hexdigest()
     if not force:
         hit = store.cache_get("avito_search_cache", "key", key,
                               config.AVITO_SEARCH_TTL)
         if hit:
             return hit[1].get("items", [])[:limit]
-    url = f"{config.AVITO_BASE}/moskva?q={quote(query)}"
+    url = f"{config.AVITO_BASE}/{region}?q={quote(query)}"
     val = await _relay_dom(url, SEARCH_JS, 8000)
     try:
         arr = json.loads(val)

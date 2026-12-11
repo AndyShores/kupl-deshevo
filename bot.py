@@ -380,9 +380,11 @@ async def scenario_avito_item(message: Message, url: str) -> None:
     price_u = it.get("price_u")
     prices, med, mn, cnt = [], None, None, 0
     try:
-        comps = await avito_api.search(it["title"][:80], 30)
-        prices = [c["price_u"] for c in comps
-                  if c["url"] != it["url"] and c.get("price_u")]
+        region = avito_api.region_from_url(it["url"])
+        query = avito_api.clean_query(it["title"]) or it["title"][:80]
+        comps = await avito_api.search(query, 40, region=region)
+        prices = avito_api.similar_prices(it["title"], comps,
+                                          self_url=it["url"])
         cnt = len(prices)
         if prices:
             sp = sorted(prices)
@@ -396,7 +398,15 @@ async def scenario_avito_item(message: Message, url: str) -> None:
             "Авито" + (f" · № {esc(it['id'])}" if it.get("id") else "")
             + (f" · {esc(it['date'])}" if it.get("date") else "")]
     if it.get("seller"):
-        head.append(f"👤 Продавец: {esc(it['seller'])}")
+        seller_line = f"👤 Продавец: {esc(it['seller'])}"
+        if it.get("seller_rating"):
+            rating_txt = str(it["seller_rating"]).replace(".", ",")
+            seller_line += f" · ⭐ {esc(rating_txt)}"
+        if it.get("seller_reviews"):
+            seller_line += f", отзывов {esc(it['seller_reviews'])}"
+        if it.get("seller_since"):
+            seller_line += f" · на Авито с {esc(it['seller_since'])}"
+        head.append(seller_line)
     if price_u:
         head.append(f"💰 Цена: <b>{money(price_u)}</b>")
     else:
@@ -404,11 +414,22 @@ async def scenario_avito_item(message: Message, url: str) -> None:
     if med:
         head.append(f"📊 Похожих объявлений: {cnt}, медиана {money(med)}, "
                     f"минимум {money(mn)}.")
-        if price_u and price_u * 100 < med * 70:
-            head.append(
-                f"⚠️ Цена на {round((1 - price_u / med) * 100)}% ниже медианы — "
-                "типичный маркер подделки/скама.")
-    if not it.get("has_delivery"):
+        if price_u:
+            if price_u * 100 < med * 70:
+                head.append(
+                    f"⚠️ Цена на {round((1 - price_u / med) * 100)}% ниже медианы "
+                    "похожих — проверь оригинальность товара и продавца.")
+            elif price_u > med * 130 // 100:
+                head.append(
+                    f"💬 Цена выше медианы на {round((price_u / med - 1) * 100)}% — "
+                    "есть смысл торговаться.")
+            else:
+                head.append("✅ Цена в рынке — медиана похожих рядом.")
+    elif cnt == 0:
+        head.append("📊 Похожих объявлений не нашлось — сравнивать не с чем.")
+    if it.get("has_delivery"):
+        head.append("🚚 Авито Доставка доступна — оплата с защитой.")
+    else:
         head.append("⚠️ Авито Доставки не видно — безопасной оплаты через сервис нет.")
 
     flags = []

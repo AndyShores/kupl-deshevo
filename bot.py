@@ -1612,7 +1612,9 @@ class RetryingSession(AiohttpSession):
 
 
 def make_bot() -> Bot:
-    session = RetryingSession(proxy=(config.SOCKS5_PROXY,))
+    # proxy — строкой: кортеж из одного элемента aiogram трактует как
+    # ЦЕПОЧКУ прокси (ChainProxyConnector), у которого нет rdns/family.
+    session = RetryingSession(proxy=config.SOCKS5_PROXY)
     # Туннель до нерусского VPS (srv, деплой 12.12.2026): назначения ходят
     # ТОЛЬКО через локальный DNS и IPv4 — rdns/IPv6 на этом туннеле виснут
     # (замерено: curl --socks5-hostname=000, curl -4 --socks5=404).

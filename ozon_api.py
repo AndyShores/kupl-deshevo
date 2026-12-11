@@ -89,6 +89,50 @@ async def _page(site_path: str) -> dict:
         raise OzonError("Ozon вернул не JSON") from e
 
 
+# ---------------- короткие ссылки ----------------
+
+SHORT_JS = r"""(function(){
+  return JSON.stringify({url: location.href, title: document.title});
+})()"""
+
+
+async def _dom(url: str, js: str, wait_ms: int = 7000) -> str:
+    """Навигация вкладки Ozon в релее + JS в отрисованном DOM."""
+    try:
+        async with aiohttp.ClientSession() as s:
+            async with s.post(
+                config.RELAY_URL + "/dom",
+                json={"url": url, "js": js, "wait_ms": wait_ms},
+                timeout=aiohttp.ClientTimeout(
+                    total=config.OZON_FETCH_TIMEOUT + wait_ms / 1000),
+            ) as r:
+                data = await r.json()
+    except aiohttp.ClientError as e:
+        raise OzonError(f"релей недоступен ({type(e).__name__})") from e
+    if not data.get("ok"):
+        raise OzonError(str(data.get("error") or "релей вернул ошибку")[:120])
+    return str(data.get("value") or "")
+
+
+async def resolve_short(url: str) -> int | None:
+    """Короткая ссылка ozon.ru/t/… → SKU товара (по редиректу в живом релее)."""
+    url = (url or "").strip()
+    if not re.search(r"ozon\.(?:ru|by|kz)/t/", url, re.I):
+        return None
+    url = re.sub(r"^https?://(?:www\.)?ozon\.(?:ru|by|kz)/",
+                 "https://www.ozon.ru/", url, flags=re.I)
+    val = await _dom(url, SHORT_JS, 7000)
+    try:
+        final = str((json.loads(val) or {}).get("url") or "")
+    except ValueError:
+        return None
+    m = re.search(r"/product/(?:[^/?#]*-)?(\d{6,})", final)
+    if m:
+        return int(m.group(1))
+    m = re.search(r"[?&]product_id=(\d{6,})", final)
+    return int(m.group(1)) if m else None
+
+
 # ---------------- парсинг виджетов ----------------
 
 def _widgets(page: dict) -> dict:

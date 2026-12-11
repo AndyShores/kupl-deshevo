@@ -44,6 +44,7 @@ TEST = os.getenv("TEST") == "1"
 NM_RE = re.compile(r"wildberries\.ru/catalog/(\d+)", re.I)
 ART_RE = re.compile(r"^\d{6,12}$")
 OZON_RE = re.compile(r"ozon\.(?:ru|by|kz)/product/(\d+)", re.I)
+OZON_SHORT_RE = re.compile(r"ozon\.(?:ru|by|kz)/t/[A-Za-z0-9_-]+", re.I)
 AVITO_RE = re.compile(r"(?:https?://)?(?:www\.)?avito\.ru/[^\s]+", re.I)
 YANDEX_RE = re.compile(
     r"(?:https?://)?(?:www\.)?market\.yandex\.ru/(?:card|product--)[^\s]+", re.I)
@@ -998,6 +999,26 @@ async def on_text(message: Message) -> None:
     om = OZON_RE.search(text)
     if om:
         await scenario_ozon_item(message, int(om.group(1)))
+        return
+    osm = OZON_SHORT_RE.search(text)
+    if osm:
+        u = osm.group(0)
+        if not u.lower().startswith("http"):
+            u = "https://" + u
+        await message.answer("🔎 Открываю короткую ссылку Ozon…")
+        try:
+            sku = await ozon_api.resolve_short(u)
+        except ozon_api.OzonError as e:
+            await message.answer(
+                f"😕 Ozon не открылся ({esc(str(e)[:100])}). "
+                "Попробуй прислать полную ссылку на товар.")
+            return
+        if not sku:
+            await message.answer(
+                "По этой короткой ссылке не нашёл товар Ozon. Пришли "
+                "полную ссылку вида ozon.ru/product/… — разберу карточку.")
+            return
+        await scenario_ozon_item(message, sku)
         return
     ym = YANDEX_RE.search(text)
     if ym:

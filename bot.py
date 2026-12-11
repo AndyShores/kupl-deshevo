@@ -100,9 +100,7 @@ def buy_watch_kb(nm, subscribed: bool = False) -> InlineKeyboardMarkup:
                                       callback_data=f"w:{nm}"))
     return InlineKeyboardMarkup(inline_keyboard=[
         [watch_btn,
-         InlineKeyboardButton(text="🛒 Купить на WB", url=catalog_url(nm))],
-        [InlineKeyboardButton(text="🔀 Где ещё дешевле",
-                              callback_data=f"cmp:wb:{nm}")]])
+         InlineKeyboardButton(text="🛒 Купить на WB", url=catalog_url(nm))]])
 
 
 def ozon_url(sku) -> str:
@@ -117,9 +115,7 @@ def ozon_kb(sku, subscribed: bool = False) -> InlineKeyboardMarkup:
                                       callback_data=f"oz:{sku}"))
     return InlineKeyboardMarkup(inline_keyboard=[
         [watch_btn,
-         InlineKeyboardButton(text="🛒 Купить на Ozon", url=ozon_url(sku))],
-        [InlineKeyboardButton(text="🔀 Где ещё дешевле",
-                              callback_data=f"cmp:oz:{sku}")]])
+         InlineKeyboardButton(text="🛒 Купить на Ozon", url=ozon_url(sku))]])
 
 
 def avito_kb(url: str, item_id: int | None = None,
@@ -133,9 +129,6 @@ def avito_kb(url: str, item_id: int | None = None,
                                           callback_data=f"av:{item_id}"))
         rows.append([watch_btn])
     rows.append([InlineKeyboardButton(text="🛒 Открыть на Авито", url=url)])
-    if item_id:
-        rows.append([InlineKeyboardButton(text="🔀 Где ещё дешевле",
-                                          callback_data=f"cmp:av:{item_id}")])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
@@ -150,9 +143,6 @@ def yandex_kb(url: str, item_id: str | None = None,
                                           callback_data=f"ym:{item_id}"))
         rows.append([watch_btn])
     rows.append([InlineKeyboardButton(text="🛒 Открыть на Яндекс Маркете", url=url)])
-    if item_id:
-        rows.append([InlineKeyboardButton(text="🔀 Где ещё дешевле",
-                                          callback_data=f"cmp:ym:{item_id}")])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
@@ -810,8 +800,8 @@ START_TEXT = (
     "Ссылку на объявление <b>Авито</b> разберу отдельно: сравню с похожими и "
     "проверю на признаки скама. Ссылку с <b>Яндекс Маркета</b> — покажу цену, "
     "скидку, продавца и доставку.\n"
-    "Кнопка <b>«🔀 Где ещё дешевле»</b> или <code>/сравнить &lt;название&gt;</code> — "
-    "найду тот же товар на всех четырёх площадках и покажу, где дешевле.\n"
+    "После каждой карточки я <b>сам сравниваю</b> тот же товар на всех четырёх "
+    "площадках и показываю, где дешевле. Вручную — <code>/сравнить &lt;название&gt;</code>.\n"
     "Кнопка <b>«🔔 Следить за ценой»</b> или <code>/цена &lt;артикул&gt;</code> — сообщу, "
     "когда цена упадёт больше чем на 10%.\n"
     "Команда <code>/city</code> — город для сравнения доставки и сроков.\n\n"
@@ -1014,41 +1004,10 @@ async def on_yandex_watch_cb(query: CallbackQuery) -> None:
 
 # ---------------- кросс-платформенное сравнение ----------------
 
-# Коды площадок в callback-кнопках «Где ещё дешевле» (cmp:oz:…, cmp:ym:…)
-# → ключи cross.offers и _resolve_compare. Без нормализации кнопка Ozon
-# («cmp:oz») не находила обработчика и молча гасла (баг 11.12.2026).
+# Нормализация кодов площадок → ключи cross.offers: исходная карточка
+# приходит в сравнение под ключом wb/ozon/yandex/avito (исторические коды
+# «oz»/«ym»/«av» из старых кнопок «Где ещё дешевле»).
 CMP_PLATFORMS = {"wb": "wb", "oz": "ozon", "ym": "yandex", "av": "avito"}
-
-
-async def _resolve_compare(platform: str, pid: str) -> tuple[str, int | None, str] | None:
-    """Название, цена и ссылка товара по платформе+id (кнопка «Где ещё дешевле»).
-
-    platform — нормализованный ключ: wb / ozon / yandex / avito.
-    """
-    try:
-        if platform == "wb":
-            card_data, _ = await wb_api.card(int(pid))
-            return ((card_data or {}).get("name"),
-                    (card_data or {}).get("salePriceU"),
-                    f"https://www.wildberries.ru/catalog/{pid}/detail.aspx")
-        if platform == "ozon":
-            card = await ozon_api.card(int(pid))
-            return (card.get("name"), card.get("price_u"),
-                    f"https://www.ozon.ru/product/{pid}/")
-        if platform == "yandex":
-            url = store.yandex_link_get(pid)
-            if url:
-                it = await yandex_api.item(url)
-                return it.get("title"), it.get("price_u"), url
-        if platform == "avito":
-            url = store.avito_link_get(int(pid))
-            if url:
-                it = await avito_api.item(url)
-                return it.get("title"), it.get("price_u"), url
-    except (wb_api.WbError, ozon_api.OzonError, yandex_api.YandexError,
-            avito_api.AvitoError):
-        pass
-    return None
 
 
 async def _send_compare(message, name: str,
@@ -1168,22 +1127,6 @@ async def _auto_compare(message: Message, name: str, platform: str,
         await _send_compare(message, name, platform, price_u, url)
     except Exception as e:  # noqa: BLE001
         log.warning("auto-compare %s %s: %s", platform, url[:60], e)
-
-
-async def on_compare_cb(query: CallbackQuery) -> None:
-    parts = (query.data or "").split(":")
-    if len(parts) < 3:
-        await query.answer("Не понял, что сравнивать")
-        return
-    platform = CMP_PLATFORMS.get(parts[1], parts[1])
-    pid = parts[2]
-    resolved = await _resolve_compare(platform, pid)
-    if not resolved:
-        await query.answer("Не нашёл товар — пришли ссылку ещё раз")
-        return
-    name, price_u, url = resolved
-    await query.answer("Сравниваю цены…")
-    await _send_compare(query.message, name, platform, price_u, url)
 
 
 async def cmd_compare(message: Message, command: CommandObject) -> None:
@@ -1734,7 +1677,6 @@ async def main() -> None:
     dp.callback_query.register(on_ozon_watch_cb, F.data.startswith("oz:"))
     dp.callback_query.register(on_avito_watch_cb, F.data.startswith("av:"))
     dp.callback_query.register(on_yandex_watch_cb, F.data.startswith("ym:"))
-    dp.callback_query.register(on_compare_cb, F.data.startswith("cmp:"))
     await bot.set_my_commands([
         BotCommand(command="start", description="Начать"),
         BotCommand(command="price", description="Следить за ценой артикула"),

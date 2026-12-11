@@ -101,6 +101,7 @@ OZON_FETCH_TIMEOUT = float(os.getenv("OZON_FETCH_TIMEOUT", "60"))
 OZON_CARD_TTL = int(os.getenv("OZON_CARD_TTL", "10800"))
 OZON_SELLERS_TTL = int(os.getenv("OZON_SELLERS_TTL", "3600"))
 OZON_REVIEWS_TTL = int(os.getenv("OZON_REVIEWS_TTL", "86400"))
+OZON_SEARCH_TTL = int(os.getenv("OZON_SEARCH_TTL", "1800"))
 
 # --- кеш Авито (секунды) ---
 AVITO_ITEM_TTL = int(os.getenv("AVITO_ITEM_TTL", "3600"))

@@ -75,6 +75,11 @@ CREATE TABLE IF NOT EXISTS ozon_reviews_cache(
     ts REAL NOT NULL,
     payload_json TEXT
 );
+CREATE TABLE IF NOT EXISTS ozon_search_cache(
+    key TEXT PRIMARY KEY,
+    ts REAL NOT NULL,
+    payload_json TEXT
+);
 CREATE TABLE IF NOT EXISTS ozon_watches(
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     user_id INTEGER NOT NULL,
@@ -107,6 +112,11 @@ CREATE TABLE IF NOT EXISTS yandex_search_cache(
 );
 CREATE TABLE IF NOT EXISTS avito_links(
     item_id INTEGER PRIMARY KEY,
+    url TEXT NOT NULL,
+    ts REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS yandex_links(
+    item_id TEXT PRIMARY KEY,
     url TEXT NOT NULL,
     ts REAL NOT NULL
 );
@@ -459,6 +469,29 @@ def avito_link_get(item_id: int) -> str | None:
     try:
         row = con.execute("SELECT url FROM avito_links WHERE item_id=?",
                           (item_id,)).fetchone()
+    finally:
+        con.close()
+    return row[0] if row else None
+
+
+def yandex_link_remember(item_id: str, url: str) -> None:
+    """Запомнить ссылку карточки Яндекса: callback кнопки несёт только id."""
+    con = db()
+    try:
+        con.execute(
+            "INSERT INTO yandex_links(item_id, url, ts) VALUES(?,?,?) "
+            "ON CONFLICT(item_id) DO UPDATE SET url=excluded.url, ts=excluded.ts",
+            (str(item_id), url, time.time()))
+        con.commit()
+    finally:
+        con.close()
+
+
+def yandex_link_get(item_id: str) -> str | None:
+    con = db()
+    try:
+        row = con.execute("SELECT url FROM yandex_links WHERE item_id=?",
+                          (str(item_id),)).fetchone()
     finally:
         con.close()
     return row[0] if row else None

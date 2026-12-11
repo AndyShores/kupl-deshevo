@@ -220,3 +220,44 @@ async def avito_verdict(title: str, price_u, median_u, min_u, cnt: int,
     if text:
         return text
     return fallback_avito_verdict(title, price_u, median_u, min_u, cnt, flags)
+
+
+# ---------------- вердикт «где дешевле» (кросс-платформенный) ----------------
+
+def fallback_compare_verdict(name: str, offers: list[dict]) -> str:
+    if not offers:
+        return ("Похожих предложений на других площадках не нашлось — "
+                "возможно, товар там называется иначе. Проверь вручную.")
+    safe = [o for o in offers if not o.get("suspicious")] or offers
+    best = min(safe, key=lambda o: o["price_u"])
+    parts = [f"Дешевле всего без подозрительных лотов — {best['label']}: "
+             f"{money(best['price_u'])}."]
+    susp = [o for o in offers if o.get("suspicious")]
+    if susp:
+        parts.append("Подозрительно дешёвые: " + ", ".join(
+            f"{o['label']} {money(o['price_u'])}" for o in susp)
+            + " — вероятно копии, проверь продавца.")
+    worst = max(safe, key=lambda o: o["price_u"])
+    if worst["price_u"] > best["price_u"]:
+        diff = round((1 - best["price_u"] / worst["price_u"]) * 100)
+        parts.append(f"Разброс без флагов — до {diff}%.")
+    return " ".join(parts)
+
+
+async def compare_verdict(name: str, offers: list[dict]) -> str:
+    if not offers:
+        return fallback_compare_verdict(name, offers)
+    rows = "\n".join(
+        f"- {o['label']}: минимум {money(o['price_u'])}, "
+        f"медиана {money(o['median_u']) if o.get('median_u') else '—'}"
+        f"{' (подозрительно дешево, похоже на копию)' if o.get('suspicious') else ''}"
+        f" ({o.get('title', '')[:70]})"
+        for o in sorted(offers, key=lambda x: x["price_u"]))
+    prompt = (f"Товар: {name}\nЦены на площадках (живые данные):\n{rows}\n"
+              "Скажи, где покупать и почему — 2–4 предложения. Учитывай цену, "
+              "медиану, риски площадки и подозрительно низкие цены. "
+              "Не выдумывай других цен.")
+    text = await llm_chat(prompt)
+    if text:
+        return text
+    return fallback_compare_verdict(name, offers)

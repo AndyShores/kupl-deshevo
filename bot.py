@@ -29,6 +29,7 @@ from aiogram.types import (BotCommand, CallbackQuery, InlineKeyboardButton,
 
 import avito_api
 import yandex_api
+import cross
 import config
 import ozon_api
 import store
@@ -91,9 +92,11 @@ def buy_watch_kb(nm, subscribed: bool = False) -> InlineKeyboardMarkup:
                  if subscribed else
                  InlineKeyboardButton(text="🔔 Следить за ценой",
                                       callback_data=f"w:{nm}"))
-    return InlineKeyboardMarkup(inline_keyboard=[[
-        watch_btn,
-        InlineKeyboardButton(text="🛒 Купить на WB", url=catalog_url(nm))]])
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [watch_btn,
+         InlineKeyboardButton(text="🛒 Купить на WB", url=catalog_url(nm))],
+        [InlineKeyboardButton(text="🔀 Где ещё дешевле",
+                              callback_data=f"cmp:wb:{nm}")]])
 
 
 def ozon_url(sku) -> str:
@@ -106,9 +109,11 @@ def ozon_kb(sku, subscribed: bool = False) -> InlineKeyboardMarkup:
                  if subscribed else
                  InlineKeyboardButton(text="🔔 Следить за ценой",
                                       callback_data=f"oz:{sku}"))
-    return InlineKeyboardMarkup(inline_keyboard=[[
-        watch_btn,
-        InlineKeyboardButton(text="🛒 Купить на Ozon", url=ozon_url(sku))]])
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [watch_btn,
+         InlineKeyboardButton(text="🛒 Купить на Ozon", url=ozon_url(sku))],
+        [InlineKeyboardButton(text="🔀 Где ещё дешевле",
+                              callback_data=f"cmp:oz:{sku}")]])
 
 
 def avito_kb(url: str, item_id: int | None = None,
@@ -122,13 +127,19 @@ def avito_kb(url: str, item_id: int | None = None,
                                           callback_data=f"av:{item_id}"))
         rows.append([watch_btn])
     rows.append([InlineKeyboardButton(text="🛒 Открыть на Авито", url=url)])
+    if item_id:
+        rows.append([InlineKeyboardButton(text="🔀 Где ещё дешевле",
+                                          callback_data=f"cmp:av:{item_id}")])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
-def yandex_kb(url: str) -> InlineKeyboardMarkup:
-    """Кнопка карточки Яндекс Маркета."""
-    return InlineKeyboardMarkup(inline_keyboard=[[
-        InlineKeyboardButton(text="🛒 Открыть на Яндекс Маркете", url=url)]])
+def yandex_kb(url: str, item_id: str | None = None) -> InlineKeyboardMarkup:
+    """Кнопки карточки Яндекс Маркета."""
+    rows = [[InlineKeyboardButton(text="🛒 Открыть на Яндекс Маркете", url=url)]]
+    if item_id:
+        rows.append([InlineKeyboardButton(text="🔀 Где ещё дешевле",
+                                          callback_data=f"cmp:ym:{item_id}")])
+    return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
 def risk_flags(brand, rating, feedbacks) -> list[str]:
@@ -427,6 +438,8 @@ async def scenario_yandex_item(message: Message, url: str) -> None:
         return
 
     name = it["title"]
+    if it.get("id"):
+        store.yandex_link_remember(it["id"], it["url"])
     brand = it.get("brand") or ""
     rating = it.get("rating")
     rating_count = it.get("rating_count")
@@ -460,7 +473,7 @@ async def scenario_yandex_item(message: Message, url: str) -> None:
     head.append(md_safe(text))
 
     await message.answer("\n".join(head), parse_mode=ParseMode.HTML,
-                         reply_markup=yandex_kb(it["url"]))
+                         reply_markup=yandex_kb(it["url"], it.get("id")))
 
 
 # ---------------- сценарий «карточка Авито» ----------------
@@ -641,6 +654,8 @@ START_TEXT = (
     "Ссылку на объявление <b>Авито</b> разберу отдельно: сравню с похожими и "
     "проверю на признаки скама. Ссылку с <b>Яндекс Маркета</b> — покажу цену, "
     "скидку, продавца и доставку.\n"
+    "Кнопка <b>«🔀 Где ещё дешевле»</b> или <code>/сравнить &lt;название&gt;</code> — "
+    "найду тот же товар на всех четырёх площадках и покажу, где дешевле.\n"
     "Кнопка <b>«🔔 Следить за ценой»</b> или <code>/цена &lt;артикул&gt;</code> — сообщу, "
     "когда цена упадёт больше чем на 10%.\n\n"
     "⚙️ Вердикты считаю по живым ценам, отзывам и нашей истории наблюдений."
@@ -768,6 +783,87 @@ async def on_avito_watch_cb(query: CallbackQuery) -> None:
     title = (it or {}).get("title") or f"Авито {item_id}"
     await query.message.answer(
         f"🔔 Слежу за «{esc(title[:60])}» на Авито, база {money(price_u)}.")
+
+
+# ---------------- кросс-платформенное сравнение ----------------
+
+async def _resolve_compare(platform: str, pid: str) -> str | None:
+    """Название товара по платформе+id (для кнопки «Где ещё дешевле»)."""
+    try:
+        if platform == "wb":
+            card_data, _ = await wb_api.card(int(pid))
+            return (card_data or {}).get("name")
+        if platform == "ozon":
+            card = await ozon_api.card(int(pid))
+            return card.get("name")
+        if platform == "ym":
+            url = store.yandex_link_get(pid)
+            if url:
+                return (await yandex_api.item(url)).get("title")
+        if platform == "av":
+            url = store.avito_link_get(int(pid))
+            if url:
+                return (await avito_api.item(url)).get("title")
+    except (wb_api.WbError, ozon_api.OzonError, yandex_api.YandexError,
+            avito_api.AvitoError):
+        pass
+    return None
+
+
+async def _send_compare(message, name: str,
+                        source_platform: str | None = None) -> None:
+    await message.answer(
+        f"🔀 Ищу «{esc(name[:70])}» на WB, Ozon, Авито и Яндекс Маркете. "
+        "Это займёт до минуты…")
+    offers = await cross.offers(name)
+    head = [f"🔀 <b>{esc(name[:90])}</b>"]
+    if offers:
+        offers = sorted(offers, key=lambda o: o["price_u"])
+        best = next((o for o in offers if not o.get("suspicious")), offers[0])
+        head.append("Где дешевле (минимум по похожим; 🏆 — лучший без флага):")
+        for o in offers:
+            mark = " 🏆" if o is best else ""
+            src = (" · исходная карточка"
+                   if o["platform"] == source_platform else "")
+            extra = ""
+            if o.get("suspicious"):
+                med = o.get("median_u")
+                extra = (" ⚠️ подозрительно дешево"
+                         + (f" (медиана {money(med)})" if med else ""))
+            elif o.get("median_u") and o["median_u"] != o["price_u"]:
+                extra = f" (медиана {money(o['median_u'])})"
+            head.append(f"• {o['label']}: <b>{money(o['price_u'])}</b>{mark} — "
+                        f"<a href=\"{o['url']}\">открыть</a> "
+                        f"(найдено {o.get('count', 0)}){extra}{src}")
+        text = await verdict.compare_verdict(name, offers)
+        head.append("\n📋 <b>Вердикт</b>")
+        head.append(md_safe(text))
+    else:
+        head.append("Похожих предложений не нашлось — возможно, товар "
+                    "на других площадках называется иначе.")
+    await message.answer("\n".join(head), parse_mode=ParseMode.HTML)
+
+
+async def on_compare_cb(query: CallbackQuery) -> None:
+    parts = (query.data or "").split(":")
+    if len(parts) < 3:
+        await query.answer("Не понял, что сравнивать")
+        return
+    platform, pid = parts[1], parts[2]
+    name = await _resolve_compare(platform, pid)
+    if not name:
+        await query.answer("Не нашёл товар — пришли ссылку ещё раз")
+        return
+    await query.answer("Сравниваю цены…")
+    await _send_compare(query.message, name, platform)
+
+
+async def cmd_compare(message: Message, command: CommandObject) -> None:
+    arg = (command.args or "").strip()
+    if not arg:
+        await message.answer("Так: /сравнить наушники AirPods Pro 3")
+        return
+    await _send_compare(message, arg[:120])
 
 
 async def cmd_mysubs(message: Message) -> None:
@@ -1022,6 +1118,7 @@ async def main() -> None:
     dp.message.register(cmd_price, Command("цена", "price"))
     dp.message.register(cmd_mysubs, Command("мои_подписки", "subs"))
     dp.message.register(cmd_unsub, Command("отписаться", "unsub"))
+    dp.message.register(cmd_compare, Command("сравнить", "compare"))
     dp.message.register(on_text, F.text)
     dp.message.register(lambda m: m.answer("Пришли текст или ссылку 🙂"), ~F.text)
     dp.callback_query.register(on_watch_cb, F.data.startswith("w:"))
@@ -1029,11 +1126,13 @@ async def main() -> None:
         lambda q: q.answer(), F.data == "w_done")  # кнопка «✅ В подписке»
     dp.callback_query.register(on_ozon_watch_cb, F.data.startswith("oz:"))
     dp.callback_query.register(on_avito_watch_cb, F.data.startswith("av:"))
+    dp.callback_query.register(on_compare_cb, F.data.startswith("cmp:"))
     await bot.set_my_commands([
         BotCommand(command="start", description="Начать"),
         BotCommand(command="price", description="Следить за ценой артикула"),
         BotCommand(command="subs", description="Мои подписки"),
         BotCommand(command="unsub", description="Отписаться (артикул или все)"),
+        BotCommand(command="compare", description="Сравнить цены на площадках"),
         BotCommand(command="help", description="Помощь"),
     ])
     task = asyncio.create_task(watch_loop(bot))

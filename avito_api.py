@@ -117,6 +117,18 @@ _ACCESSORY = {
 
 _PARTS = {"левый", "правый", "один", "одна", "ухо"}
 
+# Слова, которые не определяют модель (общие категории/совместимость).
+_GENERIC = {
+    "наушники", "наушник", "беспроводные", "проводные", "гарнитура",
+    "bluetooth", "bt", "tws", "для", "телефона", "смартфона", "iphone",
+    "android", "оригинал", "оригинальные", "копия", "реплика", "новый",
+    "новые", "новое", "качество", "премиум", "premium",
+}
+
+# Модификаторы модели: если они есть в исходном названии, должны быть и в кандидате.
+_MODEL_CRITICAL = {"pro", "max", "plus", "ultra", "mini", "se", "lite",
+                   "neo", "gen"}
+
 
 def clean_query(title: str, limit: int = 6) -> str:
     """Название → короткий поисковый запрос без маркетингового шума."""
@@ -145,20 +157,27 @@ def _tokens(text: str) -> set[str]:
 def is_similar(title: str, cand_title: str) -> bool:
     """Похоже ли объявление на исходное: та же модель, не аксессуар/деталь."""
     base = _tokens(clean_query(title))
-    base_digits = {t for t in base if t.isdigit()}
-    base_words = base - base_digits
-    need = 1 if len(base_words) <= 2 else 2
-    toks = _tokens(cand_title or "")
-    cand_digits = {t for t in toks if t.isdigit()}
+    cand = _tokens(cand_title or "")
+    base_digits = {t for t in base if t.isdigit()
+                   and not (len(t) == 4 and t.startswith("20"))}
+    cand_digits = {t for t in cand if t.isdigit()
+                   and not (len(t) == 4 and t.startswith("20"))}
     if base_digits and not (base_digits & cand_digits):
         return False
-    if len(base_words & (toks - cand_digits)) < need:
+    # Критичные модификаторы модели (pro/max/anc/…) должны совпадать.
+    if (base & _MODEL_CRITICAL) - cand:
         return False
-    if (_ACCESSORY & toks) and not (_ACCESSORY & base):
+    # Значимые слова модели: минимум 1–2 должны найтись в кандидате.
+    base_words = {t for t in base
+                  if not t.isdigit() and t not in _GENERIC and len(t) >= 2}
+    need = 1 if len(base_words) <= 2 else 2
+    if len(base_words & cand) < need:
         return False
-    if (_PARTS & toks) and not (_PARTS & base):
+    if (_ACCESSORY & cand) and not (_ACCESSORY & base):
         return False
-    if "наушник" in toks and "наушник" not in base:
+    if (_PARTS & cand) and not (_PARTS & base):
+        return False
+    if "наушник" in cand and "наушник" not in base:
         return False
     return True
 

@@ -8,6 +8,7 @@ research/ozon-api-factsheet-2026-12.md §5.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import re
@@ -288,3 +289,61 @@ async def reviews(sku: int, force: bool = False) -> dict:
     if out_items:
         store.cache_set("ozon_reviews_cache", "sku", sku, out)
     return out
+
+
+# ---------------- поиск ----------------
+
+def _tile_offer(item: dict) -> dict | None:
+    """Товар из плитки поиска Ozon: sku, название, цена, ссылка."""
+    if not isinstance(item, dict):
+        return None
+    sku = item.get("sku") or item.get("id")
+    if not sku:
+        return None
+    link = ((item.get("action") or {}).get("link") or f"/product/{sku}/")
+    if link.startswith("/"):
+        link = config.OZON_BASE + link
+    title, price_u = "", None
+    for st in item.get("mainState") or []:
+        if not isinstance(st, dict):
+            continue
+        t = st.get("type")
+        if t == "textDS" and st.get("id") == "name":
+            title = ((st.get("textDS") or {}).get("text") or "").strip()
+        elif t == "priceV2":
+            for p in ((st.get("priceV2") or {}).get("price") or []):
+                if isinstance(p, dict) and p.get("textStyle") == "PRICE":
+                    price_u = _price_to_u(p.get("text"))
+                    break
+    if not title or not price_u:
+        return None
+    return {"sku": str(sku), "title": title[:160], "price_u": price_u,
+            "url": link.split("?")[0]}
+
+
+async def search(query: str, limit: int = 30,
+                 force: bool = False) -> list[dict]:
+    """Поиск товаров Ozon по тексту. Возвращает [{sku,title,price_u,url}]."""
+    query = (query or "").strip()[:120]
+    if not query:
+        return []
+    key = hashlib.md5(f"ozon|{query.lower()}".encode("utf-8")).hexdigest()
+    if not force:
+        hit = store.cache_get("ozon_search_cache", "key", key,
+                              config.OZON_SEARCH_TTL)
+        if hit:
+            return hit[1].get("items", [])[:limit]
+    page = await _page("/search/?text=" + quote(query) + "&from_global=true")
+    w = _widgets(page)
+    grid = None
+    for k, v in w.items():
+        if k.startswith("tileGridDesktop") and isinstance(v, dict):
+            grid = v
+            break
+    items = []
+    for it in (grid or {}).get("items") or []:
+        offer = _tile_offer(it)
+        if offer:
+            items.append(offer)
+    store.cache_set("ozon_search_cache", "key", key, {"items": items})
+    return items[:limit]

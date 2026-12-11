@@ -2,9 +2,14 @@
 """Кросс-платформенный арбитраж: один товар — цены на WB, Ozon, Авито, Яндексе.
 
 Матчинг — по очищенному названию (модель + цифры) через avito_api.is_similar:
-отсекаем другие модели и аксессуары. Для каждой площадки берём минимальное
-похожее предложение, медиану похожих и флаг «подозрительно дешево»
-(минимум ниже половины медианы — обычно копия/перекупщик).
+отсекаем другие модели и аксессуары. Для брендовых запросов (латинский бренд
+в названии) кандидат обязан содержать тот же бренд — в названии или в поле
+brand площадки (названия WB часто без бренда): no-name/чужие бренды
+отсекаются детерминированно, до LLM-проверки мэтчинга.
+Для каждой площадки берём минимальное похожее предложение, медиану похожих,
+флаг «подозрительно дешево» (минимум ниже половины медианы — обычно
+копия/перекупщик) и top — до TOP_PER_PLATFORM лучших предложений (дедуп по
+номеру в URL и паре цена+название).
 
 Если сравнение запущено с карточки, её цена принудительно участвует в
 сравнении своей площадки (source): иначе поиск может не найти именно это
@@ -28,11 +33,44 @@ def query_for(title: str) -> str:
     return q or (title or "")[:80]
 
 
-def _similar(title: str, cand: str) -> bool:
+# Брендовый фильтр: латинские слова 4+ букв из названия считаем брендовыми
+# (suitbase, airpods, xiaomi), кроме модификаторов модели и технических
+# терминов. Технические/цветовые слова — не признак бренда (pcie, oculink…).
+_LATIN_WORD_RE = re.compile(r"[a-z]{4,}")
+
+_TECH_NOT_BRAND = {"pcie", "egpu", "oculink", "wifi", "smart", "oled",
+                   "nvme", "hdmi", "type", "size", "color", "black",
+                   "white", "grey", "gray", "blue", "red", "green"}
+
+
+def brand_tokens(text: str) -> set[str]:
+    """Латинские брендовые токены текста (без модификаторов/техтерминов)."""
+    stop = avito_api._MODEL_CRITICAL | avito_api._GENERIC | _TECH_NOT_BRAND
+    return {w for w in _LATIN_WORD_RE.findall((text or "").lower())
+            if w not in stop}
+
+
+def _similar(title: str, cand: str, cand_brand: str = "") -> bool:
+    """Похож ли кандидат: модель (is_similar) + бренд для брендовых запросов.
+
+    Детерминированное брендовое правило (12.12.2026): если в исходном
+    названии есть латинский брендовый токен (SUITBASE, Nike…), кандидат
+    без него — другой товар (no-name «просто поло» за 350 ₽ не может быть
+    SUITBASE за 4 114 ₽). Раньше это решал только LLM match_check и
+    недетерминированно: безымянные лоты то флаговались, то становились 🏆
+    с «экономией −91%». Бренд из поля brand площадки тоже считается
+    (названия WB часто без бренда). Кириллические бренды не трогаем —
+    для них остаётся LLM.
+    """
     try:
-        return avito_api.is_similar(title, cand)
+        if not avito_api.is_similar(title, cand):
+            return False
     except Exception:
         return False
+    bt = brand_tokens(title)
+    if not bt:
+        return True
+    return bool(bt & brand_tokens(cand)) or bool(bt & brand_tokens(cand_brand))
 
 
 def _median(prices: list[int]) -> int | None:
@@ -149,7 +187,8 @@ def _mark_source(item: dict | None, source: dict | None,
 
 
 async def offers(title: str, source: dict | None = None) -> list[dict]:
-    """Лучшие цены по площадкам: [{platform,label,price_u,median_u,url,count,suspicious}].
+    """Лучшие цены по площадкам: [{platform,label,price_u,median_u,url,count,
+    suspicious,top:[{price_u,title,url,suspicious,is_source}]}].
 
     source — исходная карточка {"platform": wb|ozon|avito|yandex,
     "price_u": int, "url": str, "title": str}; её цена участвует в
@@ -166,7 +205,7 @@ async def offers(title: str, source: dict | None = None) -> list[dict]:
         for p in prods:
             price = p.get("salePriceU")
             name = p.get("name") or ""
-            if not price or not _similar(title, name):
+            if not price or not _similar(title, name, p.get("brand") or ""):
                 continue
             matches.append((int(price), {
                 "title": name,

@@ -218,6 +218,23 @@ async def _download_photo(url: str) -> tuple[bytes, str] | None:
     return data, _image_ext(data)
 
 
+def avito_new_account_flag(seller_since, now_year: int | None = None) -> str | None:
+    """Риск-флаг «свежий аккаунт» для Авито: регистрация в текущем году.
+
+    seller_since — текст вида «2019», «2019 года», «мая 2023»; берём год.
+    """
+    m = re.search(r"(20\d{2})", str(seller_since or ""))
+    if not m:
+        return None
+    year = int(m.group(1))
+    if now_year is None:
+        now_year = datetime.now().year
+    if year >= now_year:
+        return (f"продавец на Авито с {year} года — аккаунт совсем новый, "
+                "особая осторожность с предоплатой")
+    return None
+
+
 async def _answer_card_photo(message, photo_url: str | None, name: str,
                              download_first: bool = False) -> None:
     """Фото товара отдельным сообщением перед текстом карточки.
@@ -675,6 +692,9 @@ async def scenario_avito_item(message: Message, url: str) -> None:
         flags.append("в тексте уводят в мессенджер/на предоплату — красный флаг")
     if re.search(r"копия|реплика|люкс|premium|1[:\s]1", blob):
         flags.append("признаки копии/реплики в названии или описании")
+    new_acc = avito_new_account_flag(it.get("seller_since"))
+    if new_acc:
+        flags.append(new_acc)
     for f in flags:
         head.append("⚠️ " + esc(f))
 

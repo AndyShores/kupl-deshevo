@@ -150,6 +150,13 @@ TARIFF_UNLIM_PRICE_K = int(os.getenv("TARIFF_UNLIM_PRICE_K", "29900"))
 # Токен платёжного провайдера ЮKassa (выдаётся в @BotFather → Payments).
 # Пустая строка = рублёвые счета скрыты, работают только звёзды.
 YOOKASSA_PROVIDER_TOKEN = os.getenv("YOOKASSA_PROVIDER_TOKEN", "")
+# Эквайринг Т-Банка (Тинькофф): карты и СБП через платёжную страницу банка
+# (tbank_api.py: Init → PaymentURL → poll GetState). Пустые значения =
+# рублёвые кнопки скрыты. Тестовый терминал оканчивается на DEMO.
+TBANK_TERMINAL_KEY = os.getenv("TBANK_TERMINAL_KEY", "")
+TBANK_PASSWORD = os.getenv("TBANK_PASSWORD", "")
+# Сколько минут фоновая задача ждёт подтверждения платежа Т-Банка
+TBANK_POLL_MIN = int(os.getenv("TBANK_POLL_MIN", "10"))
 
 
 def ensure_dirs() -> None:

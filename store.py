@@ -159,6 +159,17 @@ CREATE TABLE IF NOT EXISTS wb_photo_hosts(
     host INTEGER NOT NULL,
     ts REAL NOT NULL
 );
+-- Платежи эквайринга Т-Банка (12.12.2026): счёт живёт на стороне банка,
+-- здесь — привязка PaymentId к пользователю/тарифу и последний статус,
+-- чтобы пережить рестарт бота между Init и CONFIRMED.
+CREATE TABLE IF NOT EXISTS tbank_payments(
+    payment_id INTEGER PRIMARY KEY,
+    user_id INTEGER NOT NULL,
+    plan TEXT NOT NULL,
+    amount_k INTEGER NOT NULL,
+    status TEXT NOT NULL,
+    ts REAL NOT NULL
+);
 """
 
 
@@ -784,3 +795,45 @@ def tariff_apply(user_id: int, plan: str, stars: int,
     finally:
         con.close()
     return {"plan": plan, "stars": stars, "paid_ts": now, "expires_ts": expires}
+
+
+# ---------------- платежи Т-Банка ----------------
+
+def tbank_pay_add(payment_id: int, user_id: int, plan: str,
+                  amount_k: int) -> None:
+    con = db()
+    try:
+        con.execute(
+            "INSERT OR REPLACE INTO tbank_payments"
+            "(payment_id, user_id, plan, amount_k, status, ts) "
+            "VALUES(?,?,?,?,?,?)",
+            (int(payment_id), user_id, plan, int(amount_k), "NEW",
+             time.time()))
+        con.commit()
+    finally:
+        con.close()
+
+
+def tbank_pay_get(payment_id: int) -> dict | None:
+    con = db()
+    try:
+        row = con.execute(
+            "SELECT payment_id, user_id, plan, amount_k, status, ts "
+            "FROM tbank_payments WHERE payment_id=?",
+            (int(payment_id),)).fetchone()
+    finally:
+        con.close()
+    if not row:
+        return None
+    return {"payment_id": row[0], "user_id": row[1], "plan": row[2],
+            "amount_k": row[3], "status": row[4], "ts": row[5]}
+
+
+def tbank_pay_set_status(payment_id: int, status: str) -> None:
+    con = db()
+    try:
+        con.execute("UPDATE tbank_payments SET status=? WHERE payment_id=?",
+                    (status, int(payment_id)))
+        con.commit()
+    finally:
+        con.close()

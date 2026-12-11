@@ -1,0 +1,86 @@
+# -*- coding: utf-8 -*-
+"""Эквайринг Т-Банка (Тинькофф) API v2: Init / GetState / Cancel.
+
+Тестовый и боевой терминалы отличаются только данными из .env
+(TBANK_TERMINAL_KEY / TBANK_PASSWORD) — ничего не хардкодим.
+Подпись запроса по документации банка: значения всех полей запроса, кроме
+Token, сортируются по алфавиту ключей, конкатенируются без разделителей,
+в конец добавляется пароль терминала, берётся SHA-256 (hex).
+Платёж проходит на платёжной странице банка (PaymentURL из Init): карты и
+СБП; боту остаётся poll'ить GetState до CONFIRMED.
+"""
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import logging
+
+import aiohttp
+
+import config
+
+log = logging.getLogger("tbank")
+
+BASE = "https://securepay.tinkoff.ru/v2"
+
+# Статусы платежа (API v2)
+ST_CONFIRMED = "CONFIRMED"
+ST_FAILED = ("REJECTED", "CANCELED", "DEADLINE_EXPIRED", "REVERSED",
+             "REFUNDED", "PARTIAL_REFUNDED")
+
+
+class TbankError(Exception):
+    """Т-Банк недоступен / ответил ошибкой."""
+
+
+def enabled() -> bool:
+    """Рублёвые кнопки показываем только при заданных данных терминала."""
+    return bool(config.TBANK_TERMINAL_KEY and config.TBANK_PASSWORD)
+
+
+def _sign(params: dict, password: str) -> str:
+    parts = [str(params[k]) for k in sorted(params) if k != "Token"]
+    return hashlib.sha256(
+        ("".join(parts) + password).encode("utf-8")).hexdigest()
+
+
+async def _post(method: str, params: dict) -> dict:
+    p = dict(params)
+    p["TerminalKey"] = config.TBANK_TERMINAL_KEY
+    p["Token"] = _sign(p, config.TBANK_PASSWORD)
+    try:
+        async with aiohttp.ClientSession() as s:
+            async with s.post(f"{BASE}/{method}", json=p,
+                              timeout=aiohttp.ClientTimeout(total=30)) as r:
+                data = await r.json()
+    except (aiohttp.ClientError, asyncio.TimeoutError) as e:
+        raise TbankError(f"сеть: {type(e).__name__}") from e
+    if not isinstance(data, dict) or not data.get("Success"):
+        raise TbankError(str((data or {}).get("Message")
+                             or (data or {}).get("ErrorCode")
+                             or "ответ без Success")[:120])
+    return data
+
+
+async def init(order_id: str, amount_k: int, description: str = "") -> dict:
+    """Создать платёж на amount_k копеек. Возвращает {PaymentId, PaymentURL}."""
+    p: dict = {"OrderId": str(order_id)[:64], "Amount": int(amount_k),
+               "Language": "ru"}
+    if description:
+        p["Description"] = description[:120]
+    return await _post("Init", p)
+
+
+async def get_state(payment_id: int) -> str:
+    """Текущий статус платежа: NEW/…/CONFIRMED/REJECTED/REVERSED/…"""
+    data = await _post("GetState", {"PaymentId": int(payment_id)})
+    return str(data.get("Status") or "")
+
+
+async def cancel(payment_id: int, amount_k: int | None = None) -> str:
+    """Отмена/возврат (полный или частичный). Возвращает новый статус."""
+    p: dict = {"PaymentId": int(payment_id)}
+    if amount_k:
+        p["Amount"] = int(amount_k)
+    data = await _post("Cancel", p)
+    return str(data.get("Status") or "")

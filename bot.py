@@ -28,6 +28,7 @@ from aiogram.types import (BotCommand, CallbackQuery, InlineKeyboardButton,
                            InlineKeyboardMarkup, Message)
 
 import avito_api
+import yandex_api
 import config
 import ozon_api
 import store
@@ -43,6 +44,8 @@ NM_RE = re.compile(r"wildberries\.ru/catalog/(\d+)", re.I)
 ART_RE = re.compile(r"^\d{6,12}$")
 OZON_RE = re.compile(r"ozon\.(?:ru|by|kz)/product/(\d+)", re.I)
 AVITO_RE = re.compile(r"(?:https?://)?(?:www\.)?avito\.ru/[^\s]+", re.I)
+YANDEX_RE = re.compile(
+    r"(?:https?://)?(?:www\.)?market\.yandex\.ru/(?:card|product--)[^\s]+", re.I)
 URL_RE = re.compile(r"https?://\S+", re.I)
 
 CACHE_NOTE = "🕒 Данные на {t} (кеш), точность может отставать."
@@ -112,6 +115,12 @@ def avito_kb(url: str) -> InlineKeyboardMarkup:
     """Кнопка карточки Авито."""
     return InlineKeyboardMarkup(inline_keyboard=[[
         InlineKeyboardButton(text="🛒 Открыть на Авито", url=url)]])
+
+
+def yandex_kb(url: str) -> InlineKeyboardMarkup:
+    """Кнопка карточки Яндекс Маркета."""
+    return InlineKeyboardMarkup(inline_keyboard=[[
+        InlineKeyboardButton(text="🛒 Открыть на Яндекс Маркете", url=url)]])
 
 
 def risk_flags(brand, rating, feedbacks) -> list[str]:
@@ -391,6 +400,61 @@ async def scenario_ozon_item(message: Message, sku: int) -> None:
                          reply_markup=ozon_kb(sku))
 
 
+# ---------------- сценарий «карточка Яндекс Маркета» ----------------
+
+async def scenario_yandex_item(message: Message, url: str) -> None:
+    await message.answer("🔎 Смотрю товар на Яндекс Маркете…")
+    try:
+        it = await yandex_api.item(url)
+    except yandex_api.YandexError as e:
+        err = str(e)
+        if "капча" in err.lower():
+            await message.answer(
+                "😕 Яндекс Маркет сейчас просит подтвердить, что я не робот. "
+                "Пришли ссылку чуть позже — попробую снова.")
+        else:
+            await message.answer(
+                f"😕 Не смог разобрать карточку Яндекс Маркета ({esc(err[:100])}). "
+                "Попробуй позже или пришли ссылку ещё раз.")
+        return
+
+    name = it["title"]
+    brand = it.get("brand") or ""
+    rating = it.get("rating")
+    rating_count = it.get("rating_count")
+    price_u = it.get("price_u")
+    old_u = it.get("old_price_u")
+
+    head = [f"🛍 <b>{esc(name)}</b>",
+            f"Яндекс Маркет · артикул <code>{esc(it.get('id') or '—')}</code> · "
+            f"⭐ {esc(rating or '—')}, оценок {esc(rating_count or '—')}"]
+    line = f"💰 Цена сейчас: <b>{money(price_u)}</b>"
+    if old_u:
+        diff = round((1 - price_u / old_u) * 100)
+        line += f" · было {money(old_u)} (−{diff}%)"
+    head.append(line)
+    if not it.get("buy_now"):
+        head.append("⚠️ Кнопки «Купить сейчас» не видно — уточни наличие у продавца.")
+    if it.get("seller"):
+        s = f"👤 Продавец: {esc(it['seller'])}"
+        if it.get("seller_rating"):
+            s += f" · {esc(it['seller_rating'])}"
+        head.append(s)
+    if it.get("delivery"):
+        head.append(f"🚚 {esc(it['delivery'])}")
+    flags = risk_flags(brand, rating, rating_count)
+    for f in flags:
+        head.append("⚠️ " + esc(f))
+
+    text = await verdict.item_verdict(name, brand, rating, rating_count,
+                                      price_u, None, [], [], flags)
+    head.append("\n📋 <b>Стоит ли брать сейчас</b>")
+    head.append(md_safe(text))
+
+    await message.answer("\n".join(head), parse_mode=ParseMode.HTML,
+                         reply_markup=yandex_kb(it["url"]))
+
+
 # ---------------- сценарий «карточка Авито» ----------------
 
 async def scenario_avito_item(message: Message, url: str) -> None:
@@ -555,12 +619,13 @@ async def scenario_search(message: Message, query: str) -> None:
 
 START_TEXT = (
     "👋 Привет! Я «Купи дешевле» — твой помощник, который не даёт переплачивать "
-    "на Wildberries, Ozon и Авито.\n\n"
+    "на Wildberries, Ozon, Авито и Яндекс Маркете.\n\n"
     "Пришли <b>ссылку на товар</b> или артикул — сравню цены всех продавцов этого же "
     "товара, проверю отзывы на накрутки и скажу, брать сейчас или подождать.\n"
     "Напиши, <b>что ищешь</b> («наушники до 3000») — соберу лучшее по цене и рейтингу.\n"
     "Ссылку на объявление <b>Авито</b> разберу отдельно: сравню с похожими и "
-    "проверю на признаки скама.\n"
+    "проверю на признаки скама. Ссылку с <b>Яндекс Маркета</b> — покажу цену, "
+    "скидку, продавца и доставку.\n"
     "Кнопка <b>«🔔 Следить за ценой»</b> или <code>/цена &lt;артикул&gt;</code> — сообщу, "
     "когда цена упадёт больше чем на 10%.\n\n"
     "⚙️ Вердикты считаю по живым ценам, отзывам и нашей истории наблюдений."
@@ -723,6 +788,18 @@ async def on_text(message: Message) -> None:
     if om:
         await scenario_ozon_item(message, int(om.group(1)))
         return
+    ym = YANDEX_RE.search(text)
+    if ym:
+        u = ym.group(0)
+        if not u.lower().startswith("http"):
+            u = "https://" + u
+        if not yandex_api.url_id(u):
+            await message.answer(
+                "Это ссылка Яндекс Маркета, но не на товар. Пришли ссылку "
+                "вида market.yandex.ru/card/…/<id> — разберу цену и продавца.")
+            return
+        await scenario_yandex_item(message, u)
+        return
     am = AVITO_RE.search(text)
     if am:
         u = am.group(0)
@@ -737,8 +814,8 @@ async def on_text(message: Message) -> None:
         return
     if URL_RE.search(text):
         await message.answer(
-            "Ссылки я понимаю только с Wildberries — пришли ссылку вида "
-            "wildberries.ru/catalog/… или артикул из карточки WB.")
+            "Ссылки я понимаю с Wildberries, Ozon, Авито и Яндекс Маркета — "
+            "пришли ссылку на товар или объявление (или артикул WB).")
         return
     await scenario_search(message, text[:120])
 

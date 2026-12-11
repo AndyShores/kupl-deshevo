@@ -93,6 +93,7 @@ EDGE_RELAY_PROFILE_DIR = PROJECT_DIR / "edge-relay-profile"
 RELAY_URL = f"http://127.0.0.1:{RELAY_PORT}"
 OZON_BASE = "https://www.ozon.ru"
 AVITO_BASE = "https://www.avito.ru"
+YANDEX_BASE = "https://market.yandex.ru"
 AVITO_COOKIES_FILE = PROJECT_DIR / "avito-cookies.json"
 OZON_FETCH_TIMEOUT = float(os.getenv("OZON_FETCH_TIMEOUT", "60"))
 
@@ -104,6 +105,10 @@ OZON_REVIEWS_TTL = int(os.getenv("OZON_REVIEWS_TTL", "86400"))
 # --- кеш Авито (секунды) ---
 AVITO_ITEM_TTL = int(os.getenv("AVITO_ITEM_TTL", "3600"))
 AVITO_SEARCH_TTL = int(os.getenv("AVITO_SEARCH_TTL", "1800"))
+
+# --- кеш Яндекс Маркета (секунды) ---
+YANDEX_ITEM_TTL = int(os.getenv("YANDEX_ITEM_TTL", "10800"))
+YANDEX_SEARCH_TTL = int(os.getenv("YANDEX_SEARCH_TTL", "1800"))
 
 # TTL куки-токена (фактическая жизнь 25–35 мин; берём консервативно)
 TOKEN_TTL_SEC = int(os.getenv("TOKEN_TTL_SEC", "1200"))

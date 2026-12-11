@@ -95,6 +95,16 @@ CREATE TABLE IF NOT EXISTS avito_search_cache(
     ts REAL NOT NULL,
     payload_json TEXT
 );
+CREATE TABLE IF NOT EXISTS yandex_item_cache(
+    key TEXT PRIMARY KEY,
+    ts REAL NOT NULL,
+    payload_json TEXT
+);
+CREATE TABLE IF NOT EXISTS yandex_search_cache(
+    key TEXT PRIMARY KEY,
+    ts REAL NOT NULL,
+    payload_json TEXT
+);
 """
 
 

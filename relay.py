@@ -35,6 +35,7 @@ PID_FILE = config.PROJECT_DIR / "relay.pid"
 EDGE_PID_FILE = config.PROJECT_DIR / "edge-relay.pid"
 OZON_HOME = config.OZON_BASE + "/"
 AVITO_HOME = config.AVITO_BASE + "/"
+YANDEX_HOME = config.YANDEX_BASE + "/"
 AVITO_JAR_INTERVAL = 600
 
 _proc = None
@@ -150,6 +151,9 @@ async def _ensure_tab(site: str, home: str) -> bool:
         if site == "avito" and "avito.ru" in u:
             tid = t["targetId"]
             break
+        if site == "yandex" and "market.yandex.ru" in u:
+            tid = t["targetId"]
+            break
     fresh = False
     if not tid:
         tid = (await _cdp.send("Target.createTarget", {"url": home}))["targetId"]
@@ -235,7 +239,8 @@ async def _evaluate_fetch(tab: dict, site: str, path: str) -> dict:
 
 async def _renavigate(site: str) -> None:
     tab = _tabs.get(site)
-    home = OZON_HOME if site == "ozon" else AVITO_HOME
+    home = {"ozon": OZON_HOME, "avito": AVITO_HOME,
+            "yandex": YANDEX_HOME}.get(site, OZON_HOME)
     if not tab:
         return
     try:
@@ -319,25 +324,34 @@ async def handle_health(request: web.Request) -> web.Response:
 
 
 async def dom_site(site: str, url: str, js: str, wait_ms: int) -> dict:
-    """Навигация вкладки на url + выполнение JS в отрисованном DOM."""
+    """Навигация вкладки на url + выполнение JS в отрисованном DOM.
+
+    Для Яндекса вкладка создаётся лениво и сразу с нужным URL: лишняя
+    загрузка главной/поиска повышает шанс поймать SmartCaptcha.
+    """
     async with _tab_lock:
         for attempt in (1, 2):
             await _ensure_ready()
             tab = _tabs.get(site)
+            fresh = False
+            if not tab and site == "yandex":
+                try:
+                    fresh = await _ensure_tab("yandex", url)
+                except Exception as e:
+                    log.warning("lazy yandex tab: %s", e)
+                tab = _tabs.get("yandex")
+                if fresh and tab:
+                    await asyncio.sleep(max(3.0, wait_ms / 1000.0))
             if not tab:
                 await _ensure_ready(force=True)
                 tab = _tabs.get(site)
                 if not tab:
                     return {"ok": False, "error": "no tab"}
             try:
-                await _cdp.send("Page.navigate", {"url": url},
-                                session_id=tab["session_id"], timeout=45)
-            except Exception as e:
-                log.warning("nav %s: %s — рестарт Edge", site, e)
-                await _ensure_ready(force=True)
-                continue
-            await asyncio.sleep(max(1.0, wait_ms / 1000.0))
-            try:
+                if not fresh:
+                    await _cdp.send("Page.navigate", {"url": url},
+                                    session_id=tab["session_id"], timeout=45)
+                    await asyncio.sleep(max(1.0, wait_ms / 1000.0))
                 r = await _cdp.send(
                     "Runtime.evaluate",
                     {"expression": js, "awaitPromise": True,
@@ -366,10 +380,16 @@ async def handle_dom(request: web.Request) -> web.Response:
     except (TypeError, ValueError):
         wait_ms = 8000
     allowed = (url.startswith("https://www.avito.ru/")
-               or url.startswith("https://www.ozon.ru/"))
+               or url.startswith("https://www.ozon.ru/")
+               or url.startswith("https://market.yandex.ru/"))
     if not allowed or not js:
         return web.json_response({"ok": False, "error": "bad args"}, status=400)
-    site = "avito" if "avito.ru" in url else "ozon"
+    if "avito.ru" in url:
+        site = "avito"
+    elif "market.yandex.ru" in url:
+        site = "yandex"
+    else:
+        site = "ozon"
     res = await dom_site(site, url, js, wait_ms)
     return web.json_response(res)
 

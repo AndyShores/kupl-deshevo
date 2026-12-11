@@ -457,14 +457,14 @@ async def scenario_item(message: Message, nm: int) -> None:
         if sample:
             head.append(f"💬 Отзыв покупателей: «{esc(sample[:200])}»")
 
-    # вердикт LLM (фолбэк — шаблонный) — встраиваем в это же сообщение
-    text = await verdict.item_verdict(name, brand, rating, feedbacks, price_u,
-                                      min_price_u, history, rv_list, flags)
-    head.append("\n📋 <b>Стоит ли брать сейчас</b>")
-    head.append(md_safe(text))
-
+    # Карточка — сразу (с кнопками); вердикт отдельным сообщением: LLM может
+    # думать десятки секунд, пользователь не должен ждать ради него карточку.
     await message.answer("\n".join(head), parse_mode=ParseMode.HTML,
                          reply_markup=buy_watch_kb(nm))
+    text = await verdict.item_verdict(name, brand, rating, feedbacks, price_u,
+                                      min_price_u, history, rv_list, flags)
+    await message.answer("📋 <b>Стоит ли брать сейчас</b>\n" + md_safe(text),
+                         parse_mode=ParseMode.HTML)
 
 
 # ---------------- сценарий «карточка Ozon» ----------------
@@ -496,16 +496,20 @@ async def scenario_ozon_item(message: Message, sku: int) -> None:
 
     sellers = None
     try:
-        sellers = await ozon_api.sellers(sku)
-    except ozon_api.OzonError:
+        # Ограничение 15 с: «другие продавцы» — украшение карточки, а релей
+        # мог зависнуть на минуту на зависшем рендерере (кейс 12.12 01:10 —
+        # карточка пришла только через 73 с).
+        sellers = await asyncio.wait_for(ozon_api.sellers(sku), 15)
+    except (ozon_api.OzonError, asyncio.TimeoutError):
         pass
     min_u = (sellers or {}).get("min_price_u")
     cnt = (sellers or {}).get("count") or 0
 
     rv = []
     try:
-        rv = (await ozon_api.reviews(sku)).get("reviews") or []
-    except ozon_api.OzonError:
+        rv = (await asyncio.wait_for(ozon_api.reviews(sku), 15)
+              ).get("reviews") or []
+    except (ozon_api.OzonError, asyncio.TimeoutError):
         pass
 
     head = [f"🛍 <b>{esc(name)}</b>",
@@ -534,13 +538,12 @@ async def scenario_ozon_item(message: Message, sku: int) -> None:
         if sample:
             head.append(f"💬 Отзыв покупателя: «{esc(sample)}»")
 
-    text = await verdict.item_verdict(name, brand, rating, feedbacks, price_u,
-                                      min_u, [], rv, flags)
-    head.append("\n📋 <b>Стоит ли брать сейчас</b>")
-    head.append(md_safe(text))
-
     await message.answer("\n".join(head), parse_mode=ParseMode.HTML,
                          reply_markup=ozon_kb(sku))
+    text = await verdict.item_verdict(name, brand, rating, feedbacks, price_u,
+                                      min_u, [], rv, flags)
+    await message.answer("📋 <b>Стоит ли брать сейчас</b>\n" + md_safe(text),
+                         parse_mode=ParseMode.HTML)
 
 
 # ---------------- сценарий «карточка Яндекс Маркета» ----------------
@@ -598,14 +601,13 @@ async def scenario_yandex_item(message: Message, url: str) -> None:
     for f in flags:
         head.append("⚠️ " + esc(f))
 
-    text = await verdict.item_verdict(name, brand, rating, rating_count,
-                                      price_u, None, [], [], flags)
-    head.append("\n📋 <b>Стоит ли брать сейчас</b>")
-    head.append(md_safe(text))
-
     await message.answer("\n".join(head), parse_mode=ParseMode.HTML,
                          reply_markup=yandex_kb(it["url"], it.get("id"),
                                                 subscribed))
+    text = await verdict.item_verdict(name, brand, rating, rating_count,
+                                      price_u, None, [], [], flags)
+    await message.answer("📋 <b>Стоит ли брать сейчас</b>\n" + md_safe(text),
+                         parse_mode=ParseMode.HTML)
 
 
 # ---------------- сценарий «карточка Авито» ----------------
@@ -706,15 +708,14 @@ async def scenario_avito_item(message: Message, url: str) -> None:
 
     verdict_flags = flags + ([] if it.get("has_delivery")
                              else ["нет Авито Доставки"])
+    await message.answer("\n".join(head), parse_mode=ParseMode.HTML,
+                         reply_markup=avito_kb(it["url"], aid, subscribed))
     text = await verdict.avito_verdict(it["title"], price_u, med, mn, cnt,
                                        verdict_flags,
                                        it.get("params") or "",
                                        it.get("desc") or "")
-    head.append("\n📋 <b>Стоит ли брать</b>")
-    head.append(md_safe(text))
-
-    await message.answer("\n".join(head), parse_mode=ParseMode.HTML,
-                         reply_markup=avito_kb(it["url"], aid, subscribed))
+    await message.answer("📋 <b>Стоит ли брать</b>\n" + md_safe(text),
+                         parse_mode=ParseMode.HTML)
 
 
 # ---------------- сценарий «подбор» ----------------

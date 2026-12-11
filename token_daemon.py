@@ -86,6 +86,9 @@ def start_edge() -> None:
         "--window-position=-32000,-32000",
         SEARCH_URL,
     ]
+    if os.name != "nt":
+        # chromium под root в контейнере без этого не стартует (zygote)
+        cmd.insert(1, "--no-sandbox")
     _proc = subprocess.Popen(cmd)
     EDGE_PID_FILE.write_text(str(_proc.pid), encoding="ascii")
     log.info("Edge запущен, PID %s", _proc.pid)

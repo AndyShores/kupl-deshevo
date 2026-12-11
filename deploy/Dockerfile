@@ -15,7 +15,10 @@ RUN pip install --no-cache-dir -r requirements.txt
 COPY . .
 RUN chmod +x deploy/entrypoint.sh
 
-# виртуальный экран для chromium
+# виртуальный экран для chromium; логи в московском времени как у владельца
 ENV DISPLAY=:99
+ENV TZ=Europe/Moscow
 
-CMD ["./deploy/entrypoint.sh"]
+# sh — потому что /app приходит bind-mount'ом с хоста и бит exec у файла
+# может не сохраниться (Windows-разработка, git-чекауты).
+CMD ["sh", "./deploy/entrypoint.sh"]

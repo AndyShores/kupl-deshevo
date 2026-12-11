@@ -39,9 +39,15 @@ def enabled() -> bool:
 
 
 def _sign(params: dict, password: str) -> str:
-    parts = [str(params[k]) for k in sorted(params) if k != "Token"]
+    # Алгоритм v2: в словарь добавляется Password, ключи сортируются по
+    # алфавиту СОВМЕСТНО (Password встаёт перед TerminalKey), значения
+    # конкатенируются, берётся SHA-256. ВАЖНО: пароль НЕ дописывается в
+    # конец строки — старый вариант v1 даёт другой хэш и ошибку 204
+    # (пара владельца из ЛК была верной, 12.12.2026).
+    data = {k: params[k] for k in params if k != "Token"}
+    data["Password"] = password
     return hashlib.sha256(
-        ("".join(parts) + password).encode("utf-8")).hexdigest()
+        "".join(str(data[k]) for k in sorted(data)).encode("utf-8")).hexdigest()
 
 
 async def _post(method: str, params: dict) -> dict:

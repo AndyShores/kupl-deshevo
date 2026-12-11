@@ -1001,7 +1001,19 @@ async def _send_compare(message, name: str,
     head = [f"🔀 <b>{esc(name[:90])}</b>"]
     if offers:
         offers = sorted(offers, key=lambda o: o["price_u"])
-        best = next((o for o in offers if not o.get("suspicious")), offers[0])
+        # LLM-проверка лучших предложений: действительно ли это тот же товар
+        # (не аксессуар/другая модель/реплика). Исходную карточку не проверяем.
+        to_check = [i for i, o in enumerate(offers)
+                    if not o.get("is_source") and o.get("title")]
+        if to_check:
+            checked = await verdict.match_check(
+                name, [offers[i] for i in to_check])
+            for j, i in enumerate(to_check):
+                if checked[j] is False:
+                    offers[i]["mismatch"] = True
+        best = next((o for o in offers
+                     if not o.get("suspicious") and not o.get("mismatch")),
+                    offers[0])
         head.append("Где дешевле (минимум по похожим; 🏆 — лучший без флага):")
         for o in offers:
             mark = " 🏆" if o is best else ""
@@ -1017,12 +1029,14 @@ async def _send_compare(message, name: str,
                          + (f" (медиана {money(med)})" if med else ""))
             elif o.get("median_u") and o["median_u"] != o["price_u"]:
                 extra = f" (медиана {money(o['median_u'])})"
+            if o.get("mismatch"):
+                extra += " ⚠️ возможно, другой товар"
             link = (f"<a href=\"{o['url']}\">открыть</a> "
                     if o.get("url") else "")
             head.append(f"• {o['label']}: <b>{money(o['price_u'])}</b>{mark} — "
                         f"{link}(найдено {o.get('count', 0)}){extra}{src}")
         if source_price_u and best:
-            if best.get("suspicious"):
+            if best.get("suspicious") or best.get("mismatch"):
                 head.append("💡 Надёжных предложений дешевле не нашлось — "
                             "самые низкие цены выглядят подозрительно.")
             elif best["price_u"] < source_price_u:

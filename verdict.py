@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import re
 
 import aiohttp
 
@@ -222,13 +223,60 @@ async def avito_verdict(title: str, price_u, median_u, min_u, cnt: int,
     return fallback_avito_verdict(title, price_u, median_u, min_u, cnt, flags)
 
 
+# ---------------- проверка мэтчинга «тот ли это товар» ----------------
+
+def _parse_bool_list(text: str, n: int) -> list[bool | None]:
+    """Из ответа LLM — список true/false/null нужной длины (устойчиво к мусору)."""
+    out: list[bool | None] = [None] * n
+    if not text:
+        return out
+    m = re.search(r"\[[^\[\]]*\]", text, re.S)
+    if not m:
+        return out
+    toks = [t.strip().lower() for t in m.group(0)[1:-1].split(",")]
+    for i, t in enumerate(toks[:n]):
+        if t.startswith("true"):
+            out[i] = True
+        elif t.startswith("false"):
+            out[i] = False
+    return out
+
+
+async def match_check(name: str, candidates: list[dict]) -> list[bool | None]:
+    """Тот ли товар в каждом кандидате: [{label,title},…] → [True/False/None].
+
+    None — LLM недоступна или не смогла определить по названию (маркер
+    «возможно, другой товар» в этом случае не ставим).
+    """
+    n = len(candidates)
+    if not n or not config.GPT_API_KEY:
+        return [None] * n
+    lines = [f"{i}. [{c.get('label') or ''}] «{str(c.get('title') or '')[:120]}»"
+             for i, c in enumerate(candidates, 1)]
+    prompt = (
+        f"Исходный товар: «{str(name)[:150]}».\n"
+        "Кандидаты из поиска на маркетплейсах:\n" + "\n".join(lines) + "\n"
+        "Для каждого кандидата ответь: это ТОТ ЖЕ товар (та же модель и "
+        "поколение; не аксессуар, не запчасть, не реплика/копия, не другая "
+        "модель линейки)?\n"
+        "true — тот же товар, false — другой товар/аксессуар/копия, "
+        "null — по названию нельзя определить.\n"
+        f"Ответь ТОЛЬКО JSON-массивом длиной {n} из true/false/null, "
+        "без пояснений. Пример: [true,false,null]")
+    # max_tokens с запасом: gptoss20b — reasoning-модель, на коротком бюджете
+    # всё уходит в внутренние размышления и контент приходит пустым (проверено).
+    text = await llm_chat(prompt, temperature=0.0, max_tokens=500)
+    return _parse_bool_list(text, n)
+
+
 # ---------------- вердикт «где дешевле» (кросс-платформенный) ----------------
 
 def fallback_compare_verdict(name: str, offers: list[dict]) -> str:
     if not offers:
         return ("Похожих предложений на других площадках не нашлось — "
                 "возможно, товар там называется иначе. Проверь вручную.")
-    safe = [o for o in offers if not o.get("suspicious")] or offers
+    safe = [o for o in offers
+            if not o.get("suspicious") and not o.get("mismatch")] or offers
     best = min(safe, key=lambda o: o["price_u"])
     parts = [f"Дешевле всего без подозрительных лотов — {best['label']}: "
              f"{money(best['price_u'])}."]
@@ -237,6 +285,10 @@ def fallback_compare_verdict(name: str, offers: list[dict]) -> str:
         parts.append("Подозрительно дешёвые: " + ", ".join(
             f"{o['label']} {money(o['price_u'])}" for o in susp)
             + " — вероятно копии, проверь продавца.")
+    mism = [o for o in offers if o.get("mismatch")]
+    if mism:
+        parts.append("Возможно, другой товар: " + ", ".join(
+            o["label"] for o in mism) + " — сверь название перед покупкой.")
     worst = max(safe, key=lambda o: o["price_u"])
     if worst["price_u"] > best["price_u"]:
         diff = round((1 - best["price_u"] / worst["price_u"]) * 100)
@@ -251,12 +303,13 @@ async def compare_verdict(name: str, offers: list[dict]) -> str:
         f"- {o['label']}: минимум {money(o['price_u'])}, "
         f"медиана {money(o['median_u']) if o.get('median_u') else '—'}"
         f"{' (подозрительно дешево, похоже на копию)' if o.get('suspicious') else ''}"
+        f"{' (возможно, другой товар)' if o.get('mismatch') else ''}"
         f" ({o.get('title', '')[:70]})"
         for o in sorted(offers, key=lambda x: x["price_u"]))
     prompt = (f"Товар: {name}\nЦены на площадках (живые данные):\n{rows}\n"
               "Скажи, где покупать и почему — 2–4 предложения. Учитывай цену, "
-              "медиану, риски площадки и подозрительно низкие цены. "
-              "Не выдумывай других цен.")
+              "медиану, риски площадки, подозрительно низкие цены и пометки "
+              "«возможно, другой товар». Не выдумывай других цен.")
     text = await llm_chat(prompt)
     if text:
         return text

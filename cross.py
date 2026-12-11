@@ -43,14 +43,46 @@ def _median(prices: list[int]) -> int | None:
     return sp[n // 2] if n % 2 else (sp[n // 2 - 1] + sp[n // 2]) // 2
 
 
+# Сколько лучших предложений площадки показывать в сравнении (топ-1 + строки
+# «ещё варианты»). Не хардкод в сценариях — bot.py берёт top из результата.
+TOP_PER_PLATFORM = 3
+
+
 def _finish(platform: str, label: str, matches: list[tuple[int, dict]],
             title_key: str = "title") -> dict | None:
-    """Собрать лучшее предложение площадки из (цена, объект)-пар."""
+    """Собрать лучшее предложение площадки из (цена, объект)-пар.
+
+    Кроме минимума возвращает top — до TOP_PER_PLATFORM лучших предложений
+    (без дублей по номеру в URL и по паре цена+название), каждое со своим
+    флагом suspicious (цена ниже половины медианы похожих).
+    """
     if not matches:
         return None
     matches.sort(key=lambda x: x[0])
     price_u, best = matches[0]
     med = _median([p for p, _ in matches])
+    top: list[dict] = []
+    seen_num: set[str] = set()
+    seen_pt: set[tuple[int, str]] = set()
+    for p, obj in matches:
+        t = str(obj.get(title_key) or "").strip()
+        u = obj.get("url") or ""
+        num = _url_num(u)
+        if num and num in seen_num:
+            continue
+        if (p, t) in seen_pt:
+            continue
+        if num:
+            seen_num.add(num)
+        seen_pt.add((p, t))
+        top.append({
+            "price_u": p,
+            "title": t,
+            "url": u,
+            "suspicious": bool(med and p * 2 < med),
+        })
+        if len(top) >= TOP_PER_PLATFORM:
+            break
     return {
         "platform": platform,
         "label": label,
@@ -60,6 +92,7 @@ def _finish(platform: str, label: str, matches: list[tuple[int, dict]],
         "suspicious": bool(med and price_u * 2 < med),
         "title": best.get(title_key) or "",
         "url": best.get("url") or "",
+        "top": top,
     }
 
 
@@ -104,6 +137,17 @@ def _is_source(item: dict, source: dict | None, platform: str) -> bool:
                 and item.get("price_u") == source["price_u"])
 
 
+def _mark_source(item: dict | None, source: dict | None,
+                 platform: str) -> dict | None:
+    """Пометить is_source на уровне площадки и на каждом предложении топа."""
+    if not item:
+        return None
+    item["is_source"] = _is_source(item, source, platform)
+    for t in item.get("top") or []:
+        t["is_source"] = _is_source(t, source, platform)
+    return item
+
+
 async def offers(title: str, source: dict | None = None) -> list[dict]:
     """Лучшие цены по площадкам: [{platform,label,price_u,median_u,url,count,suspicious}].
 
@@ -130,9 +174,10 @@ async def offers(title: str, source: dict | None = None) -> list[dict]:
             }))
     except wb_api.WbError as e:
         log.info("cross wb: %s", e)
-    item = _finish("wb", label["wb"], _inject_source(matches, source, "wb"))
+    item = _mark_source(
+        _finish("wb", label["wb"], _inject_source(matches, source, "wb")),
+        source, "wb")
     if item:
-        item["is_source"] = _is_source(item, source, "wb")
         out.append(item)
 
     matches = []
@@ -142,9 +187,10 @@ async def offers(title: str, source: dict | None = None) -> list[dict]:
                    if it.get("price_u") and _similar(title, it.get("title") or "")]
     except ozon_api.OzonError as e:
         log.info("cross ozon: %s", e)
-    item = _finish("ozon", label["ozon"], _inject_source(matches, source, "ozon"))
+    item = _mark_source(
+        _finish("ozon", label["ozon"], _inject_source(matches, source, "ozon")),
+        source, "ozon")
     if item:
-        item["is_source"] = _is_source(item, source, "ozon")
         out.append(item)
 
     matches = []
@@ -154,10 +200,11 @@ async def offers(title: str, source: dict | None = None) -> list[dict]:
                    if it.get("price_u") and _similar(title, it.get("title") or "")]
     except avito_api.AvitoError as e:
         log.info("cross avito: %s", e)
-    item = _finish("avito", label["avito"],
-                   _inject_source(matches, source, "avito"))
+    item = _mark_source(
+        _finish("avito", label["avito"],
+                _inject_source(matches, source, "avito")),
+        source, "avito")
     if item:
-        item["is_source"] = _is_source(item, source, "avito")
         out.append(item)
 
     matches = []
@@ -167,10 +214,11 @@ async def offers(title: str, source: dict | None = None) -> list[dict]:
                    if it.get("price_u") and _similar(title, it.get("title") or "")]
     except yandex_api.YandexError as e:
         log.info("cross yandex: %s", e)
-    item = _finish("yandex", label["yandex"],
-                   _inject_source(matches, source, "yandex"))
+    item = _mark_source(
+        _finish("yandex", label["yandex"],
+                _inject_source(matches, source, "yandex")),
+        source, "yandex")
     if item:
-        item["is_source"] = _is_source(item, source, "yandex")
         out.append(item)
 
     return out

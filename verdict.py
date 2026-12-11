@@ -265,7 +265,9 @@ async def match_check(name: str, candidates: list[dict]) -> list[bool | None]:
         "без пояснений. Пример: [true,false,null]")
     # max_tokens с запасом: gptoss20b — reasoning-модель, на коротком бюджете
     # всё уходит в внутренние размышления и контент приходит пустым (проверено).
-    text = await llm_chat(prompt, temperature=0.0, max_tokens=500)
+    # На большой батч (топы площадок — до 12 кандидатов) бюджет растёт.
+    mt = max(500, min(1600, 300 + 100 * n))
+    text = await llm_chat(prompt, temperature=0.0, max_tokens=mt)
     return _parse_bool_list(text, n)
 
 
@@ -296,6 +298,23 @@ def fallback_compare_verdict(name: str, offers: list[dict]) -> str:
     return " ".join(parts)
 
 
+def _tops_text(o: dict) -> str:
+    """Остальные топ-предложения площадки — строка для промпта LLM-вердикта."""
+    parts = []
+    for t in (o.get("top") or [])[1:]:
+        s = money(t.get("price_u"))
+        if t.get("suspicious"):
+            s += " (подозрительно дешево)"
+        if t.get("mismatch"):
+            s += " (возможно, другой товар)"
+        if t.get("is_source"):
+            s += " (исходная карточка)"
+        parts.append(s)
+    if not parts:
+        return ""
+    return ", ещё варианты: " + ", ".join(parts)
+
+
 async def compare_verdict(name: str, offers: list[dict]) -> str:
     if not offers:
         return fallback_compare_verdict(name, offers)
@@ -305,6 +324,7 @@ async def compare_verdict(name: str, offers: list[dict]) -> str:
         f"{' (подозрительно дешево, похоже на копию)' if o.get('suspicious') else ''}"
         f"{' (возможно, другой товар)' if o.get('mismatch') else ''}"
         f" ({o.get('title', '')[:70]})"
+        f"{_tops_text(o)}"
         for o in sorted(offers, key=lambda x: x["price_u"]))
     prompt = (f"Товар: {name}\nЦены на площадках (живые данные):\n{rows}\n"
               "Скажи, где покупать и почему — 2–4 предложения. Учитывай цену, "

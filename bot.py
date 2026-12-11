@@ -1021,20 +1021,38 @@ async def _send_compare(message, name: str,
     head = [f"🔀 <b>{esc(name[:90])}</b>"]
     if offers:
         offers = sorted(offers, key=lambda o: o["price_u"])
-        # LLM-проверка лучших предложений: действительно ли это тот же товар
-        # (не аксессуар/другая модель/реплика). Исходную карточку не проверяем.
-        to_check = [i for i, o in enumerate(offers)
-                    if not o.get("is_source") and o.get("title")]
-        if to_check:
-            checked = await verdict.match_check(
-                name, [offers[i] for i in to_check])
-            for j, i in enumerate(to_check):
-                if checked[j] is False:
-                    offers[i]["mismatch"] = True
+        # LLM-проверка ВСЕХ выводимых предложений (топ по площадкам, кроме
+        # исходной карточки): действительно ли это тот же товар (не
+        # аксессуар/другая модель/реплика). По-прежнему один батч-запрос.
+        to_check: list[tuple[int, int]] = []
+        cands: list[dict] = []
+        for i, o in enumerate(offers):
+            top = o.get("top") or []
+            if top:
+                for j, t in enumerate(top):
+                    if not t.get("is_source") and t.get("title"):
+                        to_check.append((i, j))
+                        cands.append({**t, "label": o["label"]})
+            elif not o.get("is_source") and o.get("title"):
+                to_check.append((i, -1))
+                cands.append(o)
+        if cands:
+            checked = await verdict.match_check(name, cands)
+            for k, (i, j) in enumerate(to_check):
+                if checked[k] is False:
+                    if j >= 0:
+                        offers[i]["top"][j]["mismatch"] = True
+                    else:
+                        offers[i]["mismatch"] = True
+        # Флаг площадки — по её лучшему предложению: влияет на 🏆 и экономию.
+        for o in offers:
+            top = o.get("top") or []
+            if top and top[0].get("mismatch"):
+                o["mismatch"] = True
         best = next((o for o in offers
                      if not o.get("suspicious") and not o.get("mismatch")),
                     offers[0])
-        head.append("Где дешевле (минимум по похожим; 🏆 — лучший без флага):")
+        head.append("Где дешевле (топ по похожим; 🏆 — лучший без флага):")
         for o in offers:
             mark = " 🏆" if o is best else ""
             src = ""
@@ -1055,6 +1073,18 @@ async def _send_compare(message, name: str,
                     if o.get("url") else "")
             head.append(f"• {o['label']}: <b>{money(o['price_u'])}</b>{mark} — "
                         f"{link}(найдено {o.get('count', 0)}){extra}{src}")
+            # 2-е и 3-е предложения площадки — со своими флагами
+            for t in (o.get("top") or [])[1:]:
+                t_extra = ""
+                if t.get("suspicious"):
+                    t_extra += " ⚠️ подозрительно дешево"
+                if t.get("mismatch"):
+                    t_extra += " ⚠️ возможно, другой товар"
+                if t.get("is_source"):
+                    t_extra += " · исходная карточка"
+                t_link = (f" — <a href=\"{t['url']}\">открыть</a>"
+                          if t.get("url") else "")
+                head.append(f"   └ {money(t['price_u'])}{t_link}{t_extra}")
         if source_price_u and best:
             if best.get("suspicious") or best.get("mismatch"):
                 head.append("💡 Надёжных предложений дешевле не нашлось — "

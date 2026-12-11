@@ -281,15 +281,17 @@ async def duplicates(match_id: int, nm: int, supplier_id: int,
 
 # ---------------- отзывы (статика CDN, без куки) ----------------
 
-_VOL_DIV = 25_000_000
-_PART_DIV = 257
+# Формула из официального бандля productFeedbacksService (2026-12):
+# a = root % 14_400_000; vol = a // 100_000; part = a // 1_000; dir = a.
+_REVIEW_MOD = 14_400_000
 
 
 def _candidate_review_urls(root: int) -> list[str]:
-    vol = root // _VOL_DIV
-    part = root // _PART_DIV
+    a = root % _REVIEW_MOD
+    vol = a // 100_000
+    part = a // 1_000
     return [
-        f"https://feedback{i:02d}.wbbasket.ru/vol{vol}/part{part}/{part}"
+        f"https://feedback{i:02d}.wbbasket.ru/vol{vol}/part{part}/{a}"
         f"/reviews/v1/ru/ru/imt/list/date/{root}.json"
         for i in range(1, 6)
     ]

@@ -3,6 +3,17 @@
 # KUPL_NO_BOT=1 — поднять только инфраструктуру (для тестов/отладки).
 set -e
 
+# Российский корневой УЦ Минцифры (Russian Trusted Root CA): цепочку
+# securepay.tinkoff.ru выпускает Russian Trusted Sub CA, которого нет в
+# ca-certificates Debian — без установки корня Init Т-Банка падал
+# CERTIFICATE_VERIFY_FAILED (12.12.2026). Ставим при каждом старте, чтобы
+# переживать пересборки образа.
+if [ -f /app/deploy/ru-trusted-root-ca.crt ]; then
+    cp /app/deploy/ru-trusted-root-ca.crt \
+       /usr/local/share/ca-certificates/ru-trusted-root-ca.crt
+    update-ca-certificates >/dev/null 2>&1 || true
+fi
+
 Xvfb :99 -screen 0 1920x1080x24 >/dev/null 2>&1 &
 sleep 2
 

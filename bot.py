@@ -363,7 +363,8 @@ async def scenario_item(message: Message, nm: int) -> None:
         await message.answer(
             f"😕 Не удалось получить карточку {nm}: {err or 'пустой ответ'}.\n"
             "Демон обновляет куки — попробуй через пару минут. "
-            f"Карточка: {catalog_url(nm)}")
+            f"Карточка: {catalog_url(nm)}",
+            disable_web_page_preview=True)
         return
 
     name = card_data.get("name") or f"Товар {nm}"
@@ -1146,7 +1147,11 @@ async def _send_compare(message, name: str,
     else:
         head.append("Похожих предложений не нашлось — возможно, товар "
                     "на других площадках называется иначе.")
-    await message.answer("\n".join(head), parse_mode=ParseMode.HTML)
+    # Без превью ссылок: Telegram иначе рисует под сообщением огромную
+    # карточку-превью первой ссылки («открыть»), и текст «съезжает»
+    # (жалоба владельца 12.12.2026).
+    await message.answer("\n".join(head), parse_mode=ParseMode.HTML,
+                         disable_web_page_preview=True)
 
 
 async def _auto_compare(message: Message, name: str, platform: str,

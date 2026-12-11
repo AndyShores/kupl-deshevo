@@ -5,10 +5,15 @@
 отсекаем другие модели и аксессуары. Для каждой площадки берём минимальное
 похожее предложение, медиану похожих и флаг «подозрительно дешево»
 (минимум ниже половины медианы — обычно копия/перекупщик).
+
+Если сравнение запущено с карточки, её цена принудительно участвует в
+сравнении своей площадки (source): иначе поиск может не найти именно это
+предложение и площадка в отчёте окажется дороже, чем на самом деле.
 """
 from __future__ import annotations
 
 import logging
+import re
 
 import avito_api
 import ozon_api
@@ -58,14 +63,51 @@ def _finish(platform: str, label: str, matches: list[tuple[int, dict]],
     }
 
 
-async def offers(title: str) -> list[dict]:
-    """Лучшие цены по площадкам: [{platform,label,price_u,median_u,url,count,suspicious}]."""
+def _url_num(url: str) -> str:
+    m = re.search(r"(\d{6,})", url or "")
+    return m.group(1) if m else ""
+
+
+def _inject_source(matches: list[tuple[int, dict]], source: dict | None,
+                   platform: str) -> list[tuple[int, dict]]:
+    """Добавить цену исходной карточки в матчи своей площадки (без дублей)."""
+    if not source or source.get("platform") != platform:
+        return matches
+    price = source.get("price_u")
+    if not price:
+        return matches
+    url = source.get("url") or ""
+    src_num = _url_num(url)
+    for p, obj in matches:
+        obj_url = obj.get("url") or ""
+        if url and (obj_url == url or (src_num and _url_num(obj_url) == src_num)):
+            return matches
+        if p == price and _similar(source.get("title") or "",
+                                   obj.get("title") or ""):
+            return matches
+    matches = list(matches)
+    matches.append((int(price), {
+        "title": source.get("title") or "",
+        "url": url,
+    }))
+    return matches
+
+
+async def offers(title: str, source: dict | None = None) -> list[dict]:
+    """Лучшие цены по площадкам: [{platform,label,price_u,median_u,url,count,suspicious}].
+
+    source — исходная карточка {"platform": wb|ozon|avito|yandex,
+    "price_u": int, "url": str, "title": str}; её цена участвует в
+    сравнении своей площадки.
+    """
     q = query_for(title)
     out: list[dict] = []
+    label = {"wb": "Wildberries", "ozon": "Ozon",
+             "avito": "Авито", "yandex": "Яндекс Маркет"}
 
+    matches: list[tuple[int, dict]] = []
     try:
         prods, _ = await wb_api.search(q)
-        matches = []
         for p in prods:
             price = p.get("salePriceU")
             name = p.get("name") or ""
@@ -75,40 +117,45 @@ async def offers(title: str) -> list[dict]:
                 "title": name,
                 "url": f"https://www.wildberries.ru/catalog/{p.get('id')}/detail.aspx",
             }))
-        item = _finish("wb", "Wildberries", matches)
-        if item:
-            out.append(item)
     except wb_api.WbError as e:
         log.info("cross wb: %s", e)
+    item = _finish("wb", label["wb"], _inject_source(matches, source, "wb"))
+    if item:
+        out.append(item)
 
+    matches = []
     try:
         items = await ozon_api.search(q)
         matches = [(int(it["price_u"]), it) for it in items
                    if it.get("price_u") and _similar(title, it.get("title") or "")]
-        item = _finish("ozon", "Ozon", matches)
-        if item:
-            out.append(item)
     except ozon_api.OzonError as e:
         log.info("cross ozon: %s", e)
+    item = _finish("ozon", label["ozon"], _inject_source(matches, source, "ozon"))
+    if item:
+        out.append(item)
 
+    matches = []
     try:
         items = await avito_api.search(q, 40)
         matches = [(int(it["price_u"]), it) for it in items
                    if it.get("price_u") and _similar(title, it.get("title") or "")]
-        item = _finish("avito", "Авито", matches)
-        if item:
-            out.append(item)
     except avito_api.AvitoError as e:
         log.info("cross avito: %s", e)
+    item = _finish("avito", label["avito"],
+                   _inject_source(matches, source, "avito"))
+    if item:
+        out.append(item)
 
+    matches = []
     try:
         items = await yandex_api.search(q)
         matches = [(int(it["price_u"]), it) for it in items
                    if it.get("price_u") and _similar(title, it.get("title") or "")]
-        item = _finish("yandex", "Яндекс Маркет", matches)
-        if item:
-            out.append(item)
     except yandex_api.YandexError as e:
         log.info("cross yandex: %s", e)
+    item = _finish("yandex", label["yandex"],
+                   _inject_source(matches, source, "yandex"))
+    if item:
+        out.append(item)
 
     return out

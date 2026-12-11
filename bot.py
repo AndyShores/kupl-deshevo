@@ -831,26 +831,28 @@ async def on_yandex_watch_cb(query: CallbackQuery) -> None:
 
 # ---------------- кросс-платформенное сравнение ----------------
 
-async def _resolve_compare(platform: str, pid: str) -> tuple[str, int | None] | None:
-    """Название и цена товара по платформе+id (для кнопки «Где ещё дешевле»)."""
+async def _resolve_compare(platform: str, pid: str) -> tuple[str, int | None, str] | None:
+    """Название, цена и ссылка товара по платформе+id (кнопка «Где ещё дешевле»)."""
     try:
         if platform == "wb":
             card_data, _ = await wb_api.card(int(pid))
             return ((card_data or {}).get("name"),
-                    (card_data or {}).get("salePriceU"))
+                    (card_data or {}).get("salePriceU"),
+                    f"https://www.wildberries.ru/catalog/{pid}/detail.aspx")
         if platform == "ozon":
             card = await ozon_api.card(int(pid))
-            return card.get("name"), card.get("price_u")
+            return (card.get("name"), card.get("price_u"),
+                    f"https://www.ozon.ru/product/{pid}/")
         if platform == "ym":
             url = store.yandex_link_get(pid)
             if url:
                 it = await yandex_api.item(url)
-                return it.get("title"), it.get("price_u")
+                return it.get("title"), it.get("price_u"), url
         if platform == "av":
             url = store.avito_link_get(int(pid))
             if url:
                 it = await avito_api.item(url)
-                return it.get("title"), it.get("price_u")
+                return it.get("title"), it.get("price_u"), url
     except (wb_api.WbError, ozon_api.OzonError, yandex_api.YandexError,
             avito_api.AvitoError):
         pass
@@ -859,17 +861,22 @@ async def _resolve_compare(platform: str, pid: str) -> tuple[str, int | None] | 
 
 async def _send_compare(message, name: str,
                         source_platform: str | None = None,
-                        source_price_u: int | None = None) -> None:
+                        source_price_u: int | None = None,
+                        source_url: str = "") -> None:
     await message.answer(
         f"🔀 Ищу «{esc(name[:70])}» на WB, Ozon, Авито и Яндекс Маркете. "
         "Это займёт до минуты…")
-    offers = await cross.offers(name)
+    src_key = {"ym": "yandex", "av": "avito"}.get(
+        source_platform or "", source_platform)
+    source = None
+    if src_key and source_price_u:
+        source = {"platform": src_key, "price_u": source_price_u,
+                  "url": source_url or "", "title": name}
+    offers = await cross.offers(name, source)
     head = [f"🔀 <b>{esc(name[:90])}</b>"]
     if offers:
         offers = sorted(offers, key=lambda o: o["price_u"])
         best = next((o for o in offers if not o.get("suspicious")), offers[0])
-        src_key = {"ym": "yandex", "av": "avito"}.get(
-            source_platform or "", source_platform)
         head.append("Где дешевле (минимум по похожим; 🏆 — лучший без флага):")
         for o in offers:
             mark = " 🏆" if o is best else ""
@@ -882,9 +889,10 @@ async def _send_compare(message, name: str,
                          + (f" (медиана {money(med)})" if med else ""))
             elif o.get("median_u") and o["median_u"] != o["price_u"]:
                 extra = f" (медиана {money(o['median_u'])})"
+            link = (f"<a href=\"{o['url']}\">открыть</a> "
+                    if o.get("url") else "")
             head.append(f"• {o['label']}: <b>{money(o['price_u'])}</b>{mark} — "
-                        f"<a href=\"{o['url']}\">открыть</a> "
-                        f"(найдено {o.get('count', 0)}){extra}{src}")
+                        f"{link}(найдено {o.get('count', 0)}){extra}{src}")
         if source_price_u and best:
             if best.get("suspicious"):
                 head.append("💡 Надёжных предложений дешевле не нашлось — "
@@ -917,9 +925,9 @@ async def on_compare_cb(query: CallbackQuery) -> None:
     if not resolved:
         await query.answer("Не нашёл товар — пришли ссылку ещё раз")
         return
-    name, price_u = resolved
+    name, price_u, url = resolved
     await query.answer("Сравниваю цены…")
-    await _send_compare(query.message, name, platform, price_u)
+    await _send_compare(query.message, name, platform, price_u, url)
 
 
 async def cmd_compare(message: Message, command: CommandObject) -> None:

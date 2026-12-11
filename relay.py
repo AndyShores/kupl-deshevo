@@ -18,9 +18,11 @@ import asyncio
 import json
 import logging
 import os
+import re
 import subprocess
 import sys
 import time
+from urllib.parse import quote, urlsplit
 
 import aiohttp
 from aiohttp import web
@@ -35,25 +37,116 @@ OZON_HOME = config.OZON_BASE + "/"
 AVITO_HOME = config.AVITO_BASE + "/"
 AVITO_JAR_INTERVAL = 600
 
+# Извлекатели DOM для вкладки Авито: страницы — SPA, данные появляются только
+# после гидратации, поэтому снимаем их из живого документа, а не из HTML-строки.
+AVITO_ITEM_JS = r"""
+(() => {
+  const txt = el => el ? el.textContent.replace(/\s+/g, ' ').trim() : null;
+  if (!document.body) return {ok: false, reason: 'loading'};
+  const body = document.body.innerText || '';
+  if (/Доступ ограничен|проблема с IP|Подтвердите, что вы не робот|Необычный трафик/i
+      .test(body.slice(0, 1200))) return {ok: false, blocked: true};
+  const h1 = document.querySelector('[data-marker="item-view/title-info"]');
+  if (!h1) {
+    if (/Объявление (снято|удалено)|Такого объявления нет|Автор закрыл объявление|объявление не найдено/i
+        .test(body)) return {ok: false, removed: true};
+    return {ok: false, reason: 'no-title'};
+  }
+  const sellerRoot = document.querySelector('[data-marker="item-view/seller-info"]');
+  const sname = document.querySelector('[data-marker="seller-info/name"]');
+  const slink = document.querySelector('[data-marker="seller-link/link"]');
+  const rateMeta = document.querySelector('[itemprop="reviewRating"] meta[itemprop="ratingValue"]');
+  const rateSpan = document.querySelector('.seller-info-rating span');
+  const stext = sellerRoot ? sellerRoot.innerText.replace(/\s+/g, ' ').trim() : '';
+  const rev = stext.match(/(\d[\d\s\u00a0]*)\s*отзыв/i);
+  const since = stext.match(/На Авито с ([^·|,]+)/i);
+  const idEl = document.querySelector('[data-marker="item-view/item-id"]');
+  const viewsEl = document.querySelector('[data-marker="item-view/total-views"]');
+  const dateEl = document.querySelector('[data-marker="item-view/item-date"]');
+  const descEl = document.querySelector('[data-marker="item-view/item-description"]');
+  const params = [...document.querySelectorAll('[data-marker="item-view/item-params"] li')]
+      .map(txt).filter(Boolean);
+  const href = slink ? slink.getAttribute('href') : '';
+  return {ok: true, item: {
+    id: (idEl && (idEl.innerText.match(/\d{6,}/) || [])[0]) ||
+        (location.pathname.match(/_(\d{6,})/) || [])[1] || null,
+    title: txt(h1),
+    price: txt(document.querySelector('[data-marker="item-view/item-price"]')),
+    seller: txt(sname),
+    seller_url: href ? new URL(href, location.origin).href : null,
+    seller_shop: /\/brands\//.test(href),
+    seller_rating: rateMeta ? rateMeta.getAttribute('content') : (rateSpan ? txt(rateSpan) : null),
+    seller_reviews: rev ? rev[1].replace(/\s/g, '') : null,
+    seller_since: since ? since[1].trim() : null,
+    seller_text: stext.slice(0, 600),
+    delivery: !!document.querySelector('[data-marker="safedeal-item-card"]') ||
+              !!document.querySelector('[data-marker="delivery-item-button-main"]'),
+    date: dateEl ? txt(dateEl).replace(/^·\s*/, '') : null,
+    views: viewsEl ? txt(viewsEl) : null,
+    description: descEl ? txt(descEl) : null,
+    params: params,
+    city: location.pathname.split('/')[1] || null,
+    url: location.href
+  }};
+})()
+"""
+
+AVITO_SEARCH_JS = r"""
+(() => {
+  const txt = el => el ? el.textContent.replace(/\s+/g, ' ').trim() : null;
+  if (!document.body) return {ok: false, reason: 'loading'};
+  const body = document.body.innerText || '';
+  if (/Доступ ограничен|проблема с IP|Подтвердите, что вы не робот|Необычный трафик/i
+      .test(body.slice(0, 1200))) return {ok: false, blocked: true};
+  const items = [...document.querySelectorAll('[data-marker="item"]')].map(it => {
+    const a = it.querySelector('[data-marker="item-title"]');
+    const href = a ? a.getAttribute('href') : null;
+    const m = href ? href.match(/_(\d{6,})(?:\?|$)/) : null;
+    return {
+      id: m ? m[1] : null,
+      title: txt(a),
+      url: href ? new URL(href, location.origin).href : null,
+      price: txt(it.querySelector('[data-marker="item-price"]')),
+      location: txt(it.querySelector('[data-marker="item-location"]'))
+    };
+  }).filter(x => x.title);
+  if (!items.length) {
+    if (/ничего не найдено|нет объявлений/i.test(body))
+      return {ok: true, count: 0, empty: true, items: []};
+    return {ok: false, reason: 'no-items'};
+  }
+  return {ok: true, count: items.length, empty: false, items: items.slice(0, 60)};
+})()
+"""
+
 _proc = None
 _cdp = None
 _client = None
 _tabs: dict[str, dict] = {}
 _ready_lock = asyncio.Lock()
+_tab_lock = asyncio.Lock()
+_SUPERVISOR_TASK = None
 
 
 # ---------------- Edge / CDP ----------------
 
 def _kill_edge_tree() -> None:
+    """Закрыть Edge релея по профилю (launcher-pid может умереть раньше браузера)."""
+    ps = ("Get-CimInstance Win32_Process -Filter \"name='msedge.exe'\" | "
+          "Where-Object {$_.CommandLine -like '*edge-relay-profile*'} | "
+          "ForEach-Object { Stop-Process -Id $_.ProcessId -Force "
+          "-ErrorAction SilentlyContinue }")
+    try:
+        subprocess.run(["powershell", "-NoProfile", "-Command", ps],
+                       capture_output=True, timeout=30)
+    except Exception as e:
+        log.warning("kill edge (profile) failed: %s", e)
     try:
         pid = int(EDGE_PID_FILE.read_text(encoding="ascii").strip())
-    except (OSError, ValueError):
-        return
-    try:
         subprocess.run(["taskkill.exe", "/PID", str(pid), "/T", "/F"],
                        capture_output=True, timeout=15)
-    except Exception as e:
-        log.warning("taskkill edge failed: %s", e)
+    except (OSError, ValueError):
+        pass
     EDGE_PID_FILE.unlink(missing_ok=True)
 
 
@@ -167,7 +260,14 @@ async def _ensure_ready(force: bool = False) -> None:
             await _drop_cdp()
             _kill_edge_tree()
         if _cdp is not None:
-            return
+            try:
+                await _cdp.send("Browser.getVersion", timeout=5)
+                return
+            except Exception as e:
+                log.warning("CDP не отвечает (%s) — перезапускаю Edge",
+                            type(e).__name__)
+                await _drop_cdp()
+                _kill_edge_tree()
         config.ensure_dirs()
         start_edge()
         _client, _cdp = await _open_cdp()
@@ -229,6 +329,11 @@ async def _renavigate(site: str) -> None:
 
 
 async def fetch_site(site: str, path: str) -> dict:
+    async with _tab_lock:
+        return await _fetch_site_locked(site, path)
+
+
+async def _fetch_site_locked(site: str, path: str) -> dict:
     for attempt in (1, 2):
         await _ensure_ready()
         tab = _tabs.get(site)
@@ -251,6 +356,72 @@ async def fetch_site(site: str, path: str) -> dict:
     return {"ok": False, "error": "blocked"}
 
 
+# ---------------- Авито: навигация вкладки + извлечение DOM ----------------
+
+_avito_nav_lock = asyncio.Lock()
+
+
+async def _eval_js(tab: dict, expr: str, timeout: float = 25.0):
+    r = await _cdp.send(
+        "Runtime.evaluate",
+        {"expression": expr, "returnByValue": True, "awaitPromise": True},
+        session_id=tab["session_id"], timeout=timeout,
+    )
+    res = r.get("result", {})
+    if res.get("exceptionDetails"):
+        raise RuntimeError("JS: " + str(res["exceptionDetails"])[:200])
+    return res.get("result", {}).get("value")
+
+
+async def _navigate_extract(tab: dict, url: str, expr: str,
+                            timeout: float = 50.0) -> dict:
+    """Перейти на url и опрашивать извлекатель, пока страница не догрузится."""
+    await _cdp.send("Page.navigate", {"url": url},
+                    session_id=tab["session_id"], timeout=30)
+    deadline = time.time() + timeout
+    last = None
+    while time.time() < deadline:
+        try:
+            val = await _eval_js(tab, expr)
+        except Exception:
+            val = None  # контекст уничтожен навигацией — нормально
+        if isinstance(val, dict):
+            last = val
+            if val.get("ok") or val.get("blocked") or val.get("removed"):
+                return val
+        await asyncio.sleep(1)
+    return last or {"ok": False, "error": "timeout"}
+
+
+async def avito_page(kind: str, path: str, timeout: float = 50.0) -> dict:
+    """kind=item|search — навигация вкладки Авито и снятие данных из DOM."""
+    expr = AVITO_ITEM_JS if kind == "item" else AVITO_SEARCH_JS
+    async with _avito_nav_lock:
+        for attempt in (1, 2):
+            await _ensure_ready()
+            tab = _tabs.get("avito")
+            if not tab:
+                await _ensure_ready(force=True)
+                tab = _tabs.get("avito")
+            try:
+                res = await _navigate_extract(tab, config.AVITO_BASE + path,
+                                              expr, timeout)
+            except Exception as e:
+                log.warning("avito %s %s…: %s — перезапуск Edge",
+                            kind, path[:60], e)
+                await _ensure_ready(force=True)
+                continue
+            if res.get("ok") or res.get("removed"):
+                return res
+            if res.get("blocked"):
+                log.info("avito blocked (%s) — re-navigate", kind)
+                await _renavigate("avito")
+                await asyncio.sleep(6)
+                continue
+            log.info("avito %s: %s", kind, res)
+        return {"ok": False, "error": "не удалось прочитать страницу Авито"}
+
+
 # ---------------- куки Авито для curl_cffi ----------------
 
 async def refresh_avito_jar() -> None:
@@ -271,7 +442,70 @@ async def refresh_avito_jar() -> None:
 # ---------------- HTTP-фасад ----------------
 
 async def handle_health(request: web.Request) -> web.Response:
-    return web.json_response({"ok": _cdp is not None, "tabs": sorted(_tabs)})
+    ok = False
+    try:
+        if _cdp is not None:
+            await _cdp.send("Browser.getVersion", timeout=3)
+            ok = True
+    except Exception:
+        ok = False
+    return web.json_response({"ok": ok, "tabs": sorted(_tabs)})
+
+
+async def dom_site(site: str, url: str, js: str, wait_ms: int) -> dict:
+    """Навигация вкладки на url + выполнение JS в отрисованном DOM."""
+    async with _tab_lock:
+        for attempt in (1, 2):
+            await _ensure_ready()
+            tab = _tabs.get(site)
+            if not tab:
+                await _ensure_ready(force=True)
+                tab = _tabs.get(site)
+                if not tab:
+                    return {"ok": False, "error": "no tab"}
+            try:
+                await _cdp.send("Page.navigate", {"url": url},
+                                session_id=tab["session_id"], timeout=45)
+            except Exception as e:
+                log.warning("nav %s: %s — рестарт Edge", site, e)
+                await _ensure_ready(force=True)
+                continue
+            await asyncio.sleep(max(1.0, wait_ms / 1000.0))
+            try:
+                r = await _cdp.send(
+                    "Runtime.evaluate",
+                    {"expression": js, "awaitPromise": True,
+                     "returnByValue": True},
+                    session_id=tab["session_id"], timeout=30)
+            except Exception as e:
+                log.warning("dom eval %s: %s — рестарт Edge", site, e)
+                await _ensure_ready(force=True)
+                continue
+            val = r.get("result", {}).get("value")
+            if val is not None:
+                return {"ok": True, "value": val}
+            await asyncio.sleep(3)
+        return {"ok": False, "error": "dom failed"}
+
+
+async def handle_dom(request: web.Request) -> web.Response:
+    try:
+        body = await request.json()
+    except Exception:
+        return web.json_response({"ok": False, "error": "bad json"}, status=400)
+    url = str(body.get("url") or "")
+    js = str(body.get("js") or "")
+    try:
+        wait_ms = int(body.get("wait_ms") or 8000)
+    except (TypeError, ValueError):
+        wait_ms = 8000
+    allowed = (url.startswith("https://www.avito.ru/")
+               or url.startswith("https://www.ozon.ru/"))
+    if not allowed or not js:
+        return web.json_response({"ok": False, "error": "bad args"}, status=400)
+    site = "avito" if "avito.ru" in url else "ozon"
+    res = await dom_site(site, url, js, wait_ms)
+    return web.json_response(res)
 
 
 async def handle_fetch(request: web.Request) -> web.Response:
@@ -302,16 +536,19 @@ async def _supervisor() -> None:
 
 
 async def main() -> None:
+    global _SUPERVISOR_TASK
     PID_FILE.write_text(str(os.getpid()), encoding="ascii")
     app = web.Application()
     app.router.add_get("/healthz", handle_health)
     app.router.add_get("/fetch", handle_fetch)
+    app.router.add_post("/dom", handle_dom)
     runner = web.AppRunner(app)
     await runner.setup()
     site = web.TCPSite(runner, "127.0.0.1", config.RELAY_PORT)
     await site.start()
     log.info("HTTP-релей на 127.0.0.1:%s", config.RELAY_PORT)
-    asyncio.create_task(_supervisor())
+    # держим ссылку: задачи без ссылок GC убивает (баг 11.12: супервизор исчезал)
+    _SUPERVISOR_TASK = asyncio.create_task(_supervisor())
     await asyncio.Event().wait()
 
 

@@ -98,6 +98,10 @@ OZON_CARD_TTL = int(os.getenv("OZON_CARD_TTL", "10800"))
 OZON_SELLERS_TTL = int(os.getenv("OZON_SELLERS_TTL", "3600"))
 OZON_REVIEWS_TTL = int(os.getenv("OZON_REVIEWS_TTL", "86400"))
 
+# --- кеш Авито (секунды) ---
+AVITO_ITEM_TTL = int(os.getenv("AVITO_ITEM_TTL", "3600"))
+AVITO_SEARCH_TTL = int(os.getenv("AVITO_SEARCH_TTL", "1800"))
+
 # TTL куки-токена (фактическая жизнь 25–35 мин; берём консервативно)
 TOKEN_TTL_SEC = int(os.getenv("TOKEN_TTL_SEC", "1200"))
 # Как часто демон переснимает/продлевает куки

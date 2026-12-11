@@ -27,6 +27,7 @@ from aiogram.filters import Command, CommandObject
 from aiogram.types import (BotCommand, CallbackQuery, InlineKeyboardButton,
                            InlineKeyboardMarkup, Message)
 
+import avito_api
 import config
 import ozon_api
 import store
@@ -41,6 +42,7 @@ TEST = os.getenv("TEST") == "1"
 NM_RE = re.compile(r"wildberries\.ru/catalog/(\d+)", re.I)
 ART_RE = re.compile(r"^\d{6,12}$")
 OZON_RE = re.compile(r"ozon\.(?:ru|by|kz)/product/(\d+)", re.I)
+AVITO_RE = re.compile(r"(?:https?://)?(?:www\.)?avito\.ru/[^\s]+", re.I)
 URL_RE = re.compile(r"https?://\S+", re.I)
 
 CACHE_NOTE = "🕒 Данные на {t} (кеш), точность может отставать."
@@ -106,6 +108,12 @@ def ozon_kb(sku, subscribed: bool = False) -> InlineKeyboardMarkup:
         InlineKeyboardButton(text="🛒 Купить на Ozon", url=ozon_url(sku))]])
 
 
+def avito_kb(url: str) -> InlineKeyboardMarkup:
+    """Кнопка карточки Авито."""
+    return InlineKeyboardMarkup(inline_keyboard=[[
+        InlineKeyboardButton(text="🛒 Открыть на Авито", url=url)]])
+
+
 def risk_flags(brand, rating, feedbacks) -> list[str]:
     flags = []
     fb = feedbacks or 0
@@ -126,8 +134,36 @@ def risk_flags(brand, rating, feedbacks) -> list[str]:
 # ---------------- сценарий «артикул» ----------------
 
 def _pick_price(nm: int, card_data: dict | None) -> int | None:
-    """Цены в карточке нет — берём из кеша поиска: ищем товар в закешированной
-    выдаче по id, при промахе — поиск по названию товара."""
+    """Цена товара: сначала из самой карточки (salePriceU либо размеры),
+    потом из кеша поиска по id, при промахе — поиск по названию товара."""
+    if card_data:
+        p = card_data.get("salePriceU")
+        if p:
+            return int(p)
+        # WB v4: цена лежит в sizes[].price.product — берём минимум по размерам в наличии
+        best = None
+        for sz in card_data.get("sizes") or []:
+            if not isinstance(sz, dict):
+                continue
+            pr = sz.get("price") or {}
+            if not isinstance(pr, dict):
+                continue
+            val = pr.get("product")
+            if not val:
+                continue
+            qty = 0
+            for st in sz.get("stocks") or []:
+                try:
+                    qty += int((st or {}).get("qty") or 0)
+                except (TypeError, ValueError):
+                    pass
+            if qty <= 0:
+                continue
+            val = int(val)
+            if best is None or val < best:
+                best = val
+        if best:
+            return best
     import json
     con = store.db()
     try:
@@ -247,8 +283,9 @@ async def scenario_item(message: Message, nm: int) -> None:
     for f in flags:
         head.append("⚠️ " + esc(f))
     if rv_list:
-        sample = rv_list[0]["text"][:200]
-        head.append(f"💬 Отзыв покупателей: «{esc(sample)}»")
+        sample = ((rv_list[0] or {}).get("text") or "").strip()
+        if sample:
+            head.append(f"💬 Отзыв покупателей: «{esc(sample[:200])}»")
 
     # вердикт LLM (фолбэк — шаблонный) — встраиваем в это же сообщение
     text = await verdict.item_verdict(name, brand, rating, feedbacks, price_u,
@@ -328,6 +365,75 @@ async def scenario_ozon_item(message: Message, sku: int) -> None:
                          reply_markup=ozon_kb(sku))
 
 
+# ---------------- сценарий «карточка Авито» ----------------
+
+async def scenario_avito_item(message: Message, url: str) -> None:
+    await message.answer("🔎 Разбираю объявление на Авито…")
+    try:
+        it = await avito_api.item(url)
+    except avito_api.AvitoError as e:
+        await message.answer(
+            f"😕 Не смог разобрать объявление ({esc(str(e)[:100])}). "
+            "Попробуй через пару минут или пришли ссылку ещё раз.")
+        return
+
+    price_u = it.get("price_u")
+    prices, med, mn, cnt = [], None, None, 0
+    try:
+        comps = await avito_api.search(it["title"][:80], 30)
+        prices = [c["price_u"] for c in comps
+                  if c["url"] != it["url"] and c.get("price_u")]
+        cnt = len(prices)
+        if prices:
+            sp = sorted(prices)
+            mn = sp[0]
+            med = sp[len(sp) // 2] if len(sp) % 2 else \
+                (sp[len(sp) // 2 - 1] + sp[len(sp) // 2]) // 2
+    except avito_api.AvitoError:
+        pass
+
+    head = [f"🛍 <b>{esc(it['title'])}</b>",
+            "Авито" + (f" · № {esc(it['id'])}" if it.get("id") else "")
+            + (f" · {esc(it['date'])}" if it.get("date") else "")]
+    if it.get("seller"):
+        head.append(f"👤 Продавец: {esc(it['seller'])}")
+    if price_u:
+        head.append(f"💰 Цена: <b>{money(price_u)}</b>")
+    else:
+        head.append("💰 Цену не видно (или «договорная»).")
+    if med:
+        head.append(f"📊 Похожих объявлений: {cnt}, медиана {money(med)}, "
+                    f"минимум {money(mn)}.")
+        if price_u and price_u * 100 < med * 70:
+            head.append(
+                f"⚠️ Цена на {round((1 - price_u / med) * 100)}% ниже медианы — "
+                "типичный маркер подделки/скама.")
+    if not it.get("has_delivery"):
+        head.append("⚠️ Авито Доставки не видно — безопасной оплаты через сервис нет.")
+
+    flags = []
+    blob = ((it.get("title") or "") + " " + (it.get("desc") or "")).lower()
+    if re.search(r"whatsapp|ватсап|вотсап|телеграм|telegram|писать в лс|"
+                 r"перевод на карту|предоплат", blob):
+        flags.append("в тексте уводят в мессенджер/на предоплату — красный флаг")
+    if re.search(r"копия|реплика|люкс|premium|1[:\s]1", blob):
+        flags.append("признаки копии/реплики в названии или описании")
+    for f in flags:
+        head.append("⚠️ " + esc(f))
+
+    verdict_flags = flags + ([] if it.get("has_delivery")
+                             else ["нет Авито Доставки"])
+    text = await verdict.avito_verdict(it["title"], price_u, med, mn, cnt,
+                                       verdict_flags,
+                                       it.get("params") or "",
+                                       it.get("desc") or "")
+    head.append("\n📋 <b>Стоит ли брать</b>")
+    head.append(md_safe(text))
+
+    await message.answer("\n".join(head), parse_mode=ParseMode.HTML,
+                         reply_markup=avito_kb(it["url"]))
+
+
 # ---------------- сценарий «подбор» ----------------
 
 def norm_product(p: dict) -> dict:
@@ -402,10 +508,12 @@ async def scenario_search(message: Message, query: str) -> None:
 
 START_TEXT = (
     "👋 Привет! Я «Купи дешевле» — твой помощник, который не даёт переплачивать "
-    "на Wildberries и Ozon.\n\n"
+    "на Wildberries, Ozon и Авито.\n\n"
     "Пришли <b>ссылку на товар</b> или артикул — сравню цены всех продавцов этого же "
     "товара, проверю отзывы на накрутки и скажу, брать сейчас или подождать.\n"
     "Напиши, <b>что ищешь</b> («наушники до 3000») — соберу лучшее по цене и рейтингу.\n"
+    "Ссылку на объявление <b>Авито</b> разберу отдельно: сравню с похожими и "
+    "проверю на признаки скама.\n"
     "Кнопка <b>«🔔 Следить за ценой»</b> или <code>/цена &lt;артикул&gt;</code> — сообщу, "
     "когда цена упадёт больше чем на 10%.\n\n"
     "⚙️ Вердикты считаю по живым ценам, отзывам и нашей истории наблюдений."
@@ -567,6 +675,18 @@ async def on_text(message: Message) -> None:
     om = OZON_RE.search(text)
     if om:
         await scenario_ozon_item(message, int(om.group(1)))
+        return
+    am = AVITO_RE.search(text)
+    if am:
+        u = am.group(0)
+        if not u.lower().startswith("http"):
+            u = "https://" + u
+        if not re.search(r"_\d{6,}", u):
+            await message.answer(
+                "Это ссылка Авито, но не на объявление. Пришли ссылку "
+                "вида avito.ru/moskva/..._1234567890 — разберу цену и продавца.")
+            return
+        await scenario_avito_item(message, u)
         return
     if URL_RE.search(text):
         await message.answer(

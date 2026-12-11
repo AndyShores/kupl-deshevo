@@ -173,3 +173,48 @@ async def search_verdict(query: str, rows: list[dict]) -> str:
     if text:
         return text
     return fallback_search_verdict(query, rows)
+
+
+# ---------------- вердикт «стоит ли брать» для объявления Авито ----------------
+
+def build_avito_prompt(title: str, price_u, median_u, min_u, cnt: int,
+                       flags: list[str], params: str, desc: str) -> str:
+    parts = [f"Объявление на Авито: «{title}»."]
+    if price_u:
+        parts.append(f"Цена: {money(price_u)}.")
+    if median_u:
+        parts.append(f"Похожих объявлений на Авито: {cnt} шт., медиана "
+                     f"{money(median_u)}, минимум {money(min_u)}.")
+    if flags:
+        parts.append("Риск-флаги: " + "; ".join(flags) + ".")
+    if params:
+        parts.append("Характеристики: " + params[:300].replace("\n", " "))
+    if desc:
+        parts.append("Описание: " + desc[:400].replace("\n", " "))
+    parts.append("Дай вердикт: брать, торговаться или пропустить — и что "
+                 "обязательно проверить у продавца до оплаты. Не упоминай "
+                 "другие маркетплейсы и не выдумывай цифры.")
+    return " ".join(parts)
+
+
+def fallback_avito_verdict(title, price_u, median_u, min_u, cnt, flags) -> str:
+    lines = [f"📉 {title}"]
+    if price_u:
+        lines.append(f"Цена: {money(price_u)}")
+    if median_u:
+        lines.append(f"Медиана похожих: {money(median_u)} (минимум "
+                     f"{money(min_u)}, {cnt} шт.)")
+    for f in flags:
+        lines.append("⚠️ " + f)
+    lines.append("Проверь профиль продавца и оплачивай только через Авито Доставку.")
+    return "\n".join(lines)
+
+
+async def avito_verdict(title: str, price_u, median_u, min_u, cnt: int,
+                        flags: list[str], params: str = "",
+                        desc: str = "") -> str:
+    text = await llm_chat(build_avito_prompt(title, price_u, median_u, min_u,
+                                             cnt, flags, params, desc))
+    if text:
+        return text
+    return fallback_avito_verdict(title, price_u, median_u, min_u, cnt, flags)

@@ -85,6 +85,16 @@ CREATE TABLE IF NOT EXISTS ozon_watches(
     updated_ts REAL NOT NULL,
     UNIQUE(user_id, sku)
 );
+CREATE TABLE IF NOT EXISTS avito_item_cache(
+    key TEXT PRIMARY KEY,
+    ts REAL NOT NULL,
+    payload_json TEXT
+);
+CREATE TABLE IF NOT EXISTS avito_search_cache(
+    key TEXT PRIMARY KEY,
+    ts REAL NOT NULL,
+    payload_json TEXT
+);
 """
 
 

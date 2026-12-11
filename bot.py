@@ -852,8 +852,17 @@ async def on_yandex_watch_cb(query: CallbackQuery) -> None:
 
 # ---------------- кросс-платформенное сравнение ----------------
 
+# Коды площадок в callback-кнопках «Где ещё дешевле» (cmp:oz:…, cmp:ym:…)
+# → ключи cross.offers и _resolve_compare. Без нормализации кнопка Ozon
+# («cmp:oz») не находила обработчика и молча гасла (баг 11.12.2026).
+CMP_PLATFORMS = {"wb": "wb", "oz": "ozon", "ym": "yandex", "av": "avito"}
+
+
 async def _resolve_compare(platform: str, pid: str) -> tuple[str, int | None, str] | None:
-    """Название, цена и ссылка товара по платформе+id (кнопка «Где ещё дешевле»)."""
+    """Название, цена и ссылка товара по платформе+id (кнопка «Где ещё дешевле»).
+
+    platform — нормализованный ключ: wb / ozon / yandex / avito.
+    """
     try:
         if platform == "wb":
             card_data, _ = await wb_api.card(int(pid))
@@ -864,12 +873,12 @@ async def _resolve_compare(platform: str, pid: str) -> tuple[str, int | None, st
             card = await ozon_api.card(int(pid))
             return (card.get("name"), card.get("price_u"),
                     f"https://www.ozon.ru/product/{pid}/")
-        if platform == "ym":
+        if platform == "yandex":
             url = store.yandex_link_get(pid)
             if url:
                 it = await yandex_api.item(url)
                 return it.get("title"), it.get("price_u"), url
-        if platform == "av":
+        if platform == "avito":
             url = store.avito_link_get(int(pid))
             if url:
                 it = await avito_api.item(url)
@@ -887,8 +896,7 @@ async def _send_compare(message, name: str,
     await message.answer(
         f"🔀 Ищу «{esc(name[:70])}» на WB, Ozon, Авито и Яндекс Маркете. "
         "Это займёт до минуты…")
-    src_key = {"ym": "yandex", "av": "avito"}.get(
-        source_platform or "", source_platform)
+    src_key = CMP_PLATFORMS.get(source_platform or "", source_platform)
     source = None
     if src_key and source_price_u:
         source = {"platform": src_key, "price_u": source_price_u,
@@ -901,8 +909,11 @@ async def _send_compare(message, name: str,
         head.append("Где дешевле (минимум по похожим; 🏆 — лучший без флага):")
         for o in offers:
             mark = " 🏆" if o is best else ""
-            src = (" · исходная карточка"
-                   if o["platform"] == src_key else "")
+            src = ""
+            if o.get("is_source"):
+                src = " · исходная карточка"
+            elif o["platform"] == src_key and source_price_u:
+                src = f" · твоя карточка {money(source_price_u)}"
             extra = ""
             if o.get("suspicious"):
                 med = o.get("median_u")
@@ -941,7 +952,8 @@ async def on_compare_cb(query: CallbackQuery) -> None:
     if len(parts) < 3:
         await query.answer("Не понял, что сравнивать")
         return
-    platform, pid = parts[1], parts[2]
+    platform = CMP_PLATFORMS.get(parts[1], parts[1])
+    pid = parts[2]
     resolved = await _resolve_compare(platform, pid)
     if not resolved:
         await query.answer("Не нашёл товар — пришли ссылку ещё раз")

@@ -93,6 +93,17 @@ def _inject_source(matches: list[tuple[int, dict]], source: dict | None,
     return matches
 
 
+def _is_source(item: dict, source: dict | None, platform: str) -> bool:
+    """Лучшее предложение площадки — сама исходная карточка?"""
+    if not source or source.get("platform") != platform:
+        return False
+    if source.get("url") and _url_num(item.get("url") or "") == _url_num(
+            source["url"]):
+        return True
+    return bool(source.get("price_u")
+                and item.get("price_u") == source["price_u"])
+
+
 async def offers(title: str, source: dict | None = None) -> list[dict]:
     """Лучшие цены по площадкам: [{platform,label,price_u,median_u,url,count,suspicious}].
 
@@ -121,6 +132,7 @@ async def offers(title: str, source: dict | None = None) -> list[dict]:
         log.info("cross wb: %s", e)
     item = _finish("wb", label["wb"], _inject_source(matches, source, "wb"))
     if item:
+        item["is_source"] = _is_source(item, source, "wb")
         out.append(item)
 
     matches = []
@@ -132,6 +144,7 @@ async def offers(title: str, source: dict | None = None) -> list[dict]:
         log.info("cross ozon: %s", e)
     item = _finish("ozon", label["ozon"], _inject_source(matches, source, "ozon"))
     if item:
+        item["is_source"] = _is_source(item, source, "ozon")
         out.append(item)
 
     matches = []
@@ -144,6 +157,7 @@ async def offers(title: str, source: dict | None = None) -> list[dict]:
     item = _finish("avito", label["avito"],
                    _inject_source(matches, source, "avito"))
     if item:
+        item["is_source"] = _is_source(item, source, "avito")
         out.append(item)
 
     matches = []
@@ -156,6 +170,7 @@ async def offers(title: str, source: dict | None = None) -> list[dict]:
     item = _finish("yandex", label["yandex"],
                    _inject_source(matches, source, "yandex"))
     if item:
+        item["is_source"] = _is_source(item, source, "yandex")
         out.append(item)
 
     return out

@@ -22,6 +22,7 @@ from aiogram import Bot, Dispatcher, F
 from aiogram.client.default import DefaultBotProperties
 from aiogram.client.session.aiohttp import AiohttpSession
 from aiogram.enums import ParseMode
+from aiogram.exceptions import TelegramNetworkError
 from aiogram.filters import Command, CommandObject
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup, Message
 
@@ -45,6 +46,16 @@ def cache_note(ts: float | None) -> str:
     if not ts:
         return ""
     return CACHE_NOTE.format(t=datetime.fromtimestamp(ts).strftime("%H:%M"))
+
+def md_safe(text: str) -> str:
+    """Текст LLM -> безопасный HTML: markdown-акценты превращаем в теги."""
+    out = html.escape(text or "")
+    out = re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", out, flags=re.S)
+    out = re.sub(r"(?<!\*)\*(?!\*)([^\n*]+?)\*(?!\*)", r"<i>\1</i>", out)
+    out = re.sub(r"`([^`\n]+)`", r"<code>\1</code>", out)
+    out = re.sub(r"^#{1,4}\s*", "", out, flags=re.M)
+    return out
+
 
 
 def esc(s) -> str:
@@ -193,10 +204,9 @@ async def scenario_item(message: Message, nm: int) -> None:
         head.append("✅ Это минимальная цена среди дубликатов товара.")
     if dup_err:
         head.append("⚠️ Дубликаты сейчас недоступны — проверю позже.")
-    for note_ts in (card_ts, dup_ts, rv_ts):
-        note = cache_note(note_ts)
-        if note:
-            head.append(note)
+    _ts_alive = [t for t in (card_ts, dup_ts, rv_ts) if t]
+    if _ts_alive:
+        head.append(cache_note(min(_ts_alive)))
     for f in flags:
         head.append("⚠️ " + esc(f))
     if rv_list:
@@ -207,7 +217,7 @@ async def scenario_item(message: Message, nm: int) -> None:
 
     text = await verdict.item_verdict(name, brand, rating, feedbacks, price_u,
                                       min_price_u, history, rv_list, flags)
-    await message.answer("📋 <b>Стоит ли брать сейчас</b>\n" + esc(text),
+    await message.answer("📋 <b>Стоит ли брать сейчас</b>\n" + md_safe(text),
                          parse_mode=ParseMode.HTML)
 
 
@@ -431,8 +441,22 @@ def setup_logging() -> None:
     )
 
 
+class RetryingSession(AiohttpSession):
+    """SOCKS5-прокси нестабилен: повторяем сетевые сбои Telegram API."""
+
+    async def make_request(self, bot, method, timeout=None):
+        last_err: Exception | None = None
+        for attempt in range(3):
+            try:
+                return await super().make_request(bot, method, timeout)
+            except TelegramNetworkError as exc:
+                last_err = exc
+                await asyncio.sleep(1.0 + attempt)
+        raise last_err  # type: ignore[misc]
+
+
 def make_bot() -> Bot:
-    session = AiohttpSession(proxy=(config.SOCKS5_PROXY,))
+    session = RetryingSession(proxy=(config.SOCKS5_PROXY,))
     return Bot(token=config.get_bot_token(), session=session,
                default=DefaultBotProperties(parse_mode=ParseMode.HTML))
 

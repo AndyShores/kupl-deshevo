@@ -1,4 +1,4 @@
-# Остановка «Купить дешевле»: процессы по pid-файлам + свой Edge из edge.pid.
+﻿# Остановка «Купить дешевле»: процессы по pid-файлам + свой Edge из edge.pid.
 $ErrorActionPreference = "Continue"
 $Project = $PSScriptRoot
 

@@ -51,14 +51,21 @@ def write_pid() -> None:
 
 
 def _kill_edge_tree() -> None:
-    """Закрываем свой Edge по edge.pid (taskkill /T — все дочерние процессы)."""
+    """Закрыть свой Edge по edge.pid (taskkill /T — все дочерние)."""
     try:
         pid = int(EDGE_PID_FILE.read_text(encoding="ascii").strip())
     except (OSError, ValueError):
         return
     try:
-        subprocess.run(["taskkill.exe", "/PID", str(pid), "/T", "/F"],
-                       capture_output=True, timeout=15)
+        if os.name == "nt":
+            subprocess.run(["taskkill.exe", "/PID", str(pid), "/T", "/F"],
+                           capture_output=True, timeout=15)
+        else:
+            # Linux (докер на srv): сначала дочерние, затем сам процесс
+            subprocess.run(["pkill", "-9", "-P", str(pid)],
+                           capture_output=True, timeout=15)
+            subprocess.run(["kill", "-9", str(pid)], capture_output=True,
+                           timeout=15)
     except Exception as e:
         log.warning("taskkill edge failed: %s", e)
     EDGE_PID_FILE.unlink(missing_ok=True)

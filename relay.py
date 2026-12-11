@@ -51,21 +51,36 @@ _SUPERVISOR_TASK = None
 
 def _kill_edge_tree() -> None:
     """Закрыть Edge релея по профилю (launcher-pid может умереть раньше браузера)."""
-    ps = ("Get-CimInstance Win32_Process -Filter \"name='msedge.exe'\" | "
-          "Where-Object {$_.CommandLine -like '*edge-relay-profile*'} | "
-          "ForEach-Object { Stop-Process -Id $_.ProcessId -Force "
-          "-ErrorAction SilentlyContinue }")
-    try:
-        subprocess.run(["powershell", "-NoProfile", "-Command", ps],
-                       capture_output=True, timeout=30)
-    except Exception as e:
-        log.warning("kill edge (profile) failed: %s", e)
-    try:
-        pid = int(EDGE_PID_FILE.read_text(encoding="ascii").strip())
-        subprocess.run(["taskkill.exe", "/PID", str(pid), "/T", "/F"],
-                       capture_output=True, timeout=15)
-    except (OSError, ValueError):
-        pass
+    if os.name == "nt":
+        ps = ("Get-CimInstance Win32_Process -Filter \"name='msedge.exe'\" | "
+              "Where-Object {$_.CommandLine -like '*edge-relay-profile*'} | "
+              "ForEach-Object { Stop-Process -Id $_.ProcessId -Force "
+              "-ErrorAction SilentlyContinue }")
+        try:
+            subprocess.run(["powershell", "-NoProfile", "-Command", ps],
+                           capture_output=True, timeout=30)
+        except Exception as e:
+            log.warning("kill edge (profile) failed: %s", e)
+        try:
+            pid = int(EDGE_PID_FILE.read_text(encoding="ascii").strip())
+            subprocess.run(["taskkill.exe", "/PID", str(pid), "/T", "/F"],
+                           capture_output=True, timeout=15)
+        except (OSError, ValueError):
+            pass
+    else:
+        # Linux (докер на srv): powershell/taskkill нет — убиваем по маркеру
+        # профиля и по pid-файлу, иначе осиротевший chromium держит CDP-порт.
+        try:
+            subprocess.run(["pkill", "-9", "-f", "edge-relay-profile"],
+                           capture_output=True, timeout=30)
+        except Exception as e:
+            log.warning("kill edge (profile) failed: %s", e)
+        try:
+            pid = int(EDGE_PID_FILE.read_text(encoding="ascii").strip())
+            subprocess.run(["kill", "-9", str(pid)], capture_output=True,
+                           timeout=15)
+        except (OSError, ValueError):
+            pass
     EDGE_PID_FILE.unlink(missing_ok=True)
 
 

@@ -1,0 +1,16 @@
+.git
+edge-profile/
+edge-relay-profile/
+secrets/
+.env
+*.db
+*.db-wal
+*.db-shm
+*.log
+*.pid
+__pycache__/
+*.pyc
+token.json
+token.json.tmp
+need_refresh
+avito-cookies.json

@@ -1,0 +1,15 @@
+[Unit]
+Description=Kupl-deshevo bot stack (docker container, host network)
+After=network-online.target kupl-tg-socks.service
+Wants=network-online.target kupl-tg-socks.service
+
+[Service]
+# /opt/kupl примонтирован как /app: код, профили браузеров, cache.db, .env,
+# логи — всё живёт на хосте и переживает пересоздание контейнера.
+ExecStart=/usr/bin/docker run --rm --name kupl-bot --network host -v /opt/kupl:/app kupl-bot
+ExecStop=/usr/bin/docker stop -t 30 kupl-bot
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

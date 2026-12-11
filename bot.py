@@ -495,6 +495,10 @@ async def scenario_ozon_item(message: Message, sku: int) -> None:
     feedbacks = card_data.get("feedbacks")
     price_u = card_data.get("price_u")
     card_price = card_data.get("card_price_u")
+    # Эффективная цена — сколько реально заплатишь: с картой Ozon, если она
+    # выгоднее обычной. Вердикт и сравнение считаем от неё (жалоба владельца
+    # 12.12.2026: вердикт игнорировал цену с картой и занижал/завышал экономию).
+    eff_u = min((p for p in (price_u, card_price) if p), default=None)
 
     await _answer_card_photo(message, card_data.get("photo"), name)
 
@@ -544,12 +548,11 @@ async def scenario_ozon_item(message: Message, sku: int) -> None:
 
     await message.answer("\n".join(head), parse_mode=ParseMode.HTML,
                          reply_markup=ozon_kb(sku))
-    text = await verdict.item_verdict(name, brand, rating, feedbacks, price_u,
+    text = await verdict.item_verdict(name, brand, rating, feedbacks, eff_u,
                                       min_u, [], rv, flags)
     await message.answer("📋 <b>Стоит ли брать сейчас</b>\n" + md_safe(text),
                          parse_mode=ParseMode.HTML)
-    await _auto_compare(message, name, "ozon", price_u or card_price,
-                        ozon_url(sku))
+    await _auto_compare(message, name, "ozon", eff_u, ozon_url(sku))
 
 
 # ---------------- сценарий «карточка Яндекс Маркета» ----------------

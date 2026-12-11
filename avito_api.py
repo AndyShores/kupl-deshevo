@@ -113,6 +113,7 @@ _QUERY_STOP = {
 _ACCESSORY = {
     "чехол", "кейс", "накладка", "пленка", "плёнка", "стекло", "кабель",
     "переходник", "адаптер", "крепление", "держатель", "подставка", "зарядка",
+    "case", "cover",
 }
 
 _PARTS = {"левый", "правый", "один", "одна", "ухо"}
@@ -126,8 +127,12 @@ _GENERIC = {
 }
 
 # Модификаторы модели: если они есть в исходном названии, должны быть и в кандидате.
+# Обратное тоже верно: лишний модификатор у кандидата (Pro Max при запросе Pro) —
+# это другая модель, такие предложения не берём.
 _MODEL_CRITICAL = {"pro", "max", "plus", "ultra", "mini", "se", "lite",
-                   "neo", "gen"}
+                   "neo", "gen", "slim"}
+
+_ALNUM_RE = re.compile(r"^(?:([a-zа-яё]+)(\d+)|(\d+)([a-zа-яё]+))$")
 
 
 def clean_query(title: str, limit: int = 6) -> str:
@@ -154,30 +159,65 @@ def _tokens(text: str) -> set[str]:
     return out
 
 
+def _split_tokens(text: str) -> tuple[set[str], set[str], set[str]]:
+    """Слова, цифры и полные токены; слитные коды разбираются (cm712 → cm+712).
+
+    Это нужно, чтобы «CM712» и «CM 712», «S24» и «S 24» считались одним кодом,
+    а «3S» не совпадало с «3» (у кандидата нет части «s»).
+    """
+    full, words, digits = set(), set(), set()
+    for w in re.findall(r"[a-zа-яё0-9]+", (text or "").lower()):
+        full.add(w)
+        m = _ALNUM_RE.match(w)
+        if m:
+            words.add(m.group(1) or m.group(4))
+            digits.add(m.group(2) or m.group(3))
+        elif w.isdigit():
+            digits.add(w)
+        else:
+            words.add(w)
+    return full, words, digits
+
+
 def is_similar(title: str, cand_title: str) -> bool:
     """Похоже ли объявление на исходное: та же модель, не аксессуар/деталь."""
-    base = _tokens(clean_query(title))
-    cand = _tokens(cand_title or "")
-    base_digits = {t for t in base if t.isdigit()
-                   and not (len(t) == 4 and t.startswith("20"))}
-    cand_digits = {t for t in cand if t.isdigit()
-                   and not (len(t) == 4 and t.startswith("20"))}
+    base_full, _, base_digits = _split_tokens(clean_query(title))
+    cand_full, cand_words, cand_digits = _split_tokens(cand_title or "")
+    for s in (base_digits, cand_digits):
+        for y in {d for d in s if len(d) == 4 and d.startswith("20")}:
+            s.discard(y)
     if base_digits and not (base_digits & cand_digits):
         return False
-    # Критичные модификаторы модели (pro/max/anc/…) должны совпадать.
-    if (base & _MODEL_CRITICAL) - cand:
+    # Критичные модификаторы модели (pro/max/slim/…) — строго с обеих сторон.
+    base_crit = base_full & _MODEL_CRITICAL
+    cand_crit = cand_full & _MODEL_CRITICAL
+    if base_crit - cand_crit:
+        return False
+    if cand_crit - base_crit:
+        return False
+    # Слитные коды (cm712, s24, 3s): либо тот же токен, либо все его части.
+    for tok in base_full:
+        m = _ALNUM_RE.match(tok)
+        if not m:
+            continue
+        if tok in cand_full:
+            continue
+        letters = m.group(1) or m.group(4)
+        nums = m.group(2) or m.group(3)
+        if letters in cand_words and nums in cand_digits:
+            continue
         return False
     # Значимые слова модели: минимум 1–2 должны найтись в кандидате.
-    base_words = {t for t in base
+    base_words = {t for t in base_full
                   if not t.isdigit() and t not in _GENERIC and len(t) >= 2}
     need = 1 if len(base_words) <= 2 else 2
-    if len(base_words & cand) < need:
+    if len(base_words & cand_full) < need:
         return False
-    if (_ACCESSORY & cand) and not (_ACCESSORY & base):
+    if (_ACCESSORY & cand_full) and not (_ACCESSORY & base_full):
         return False
-    if (_PARTS & cand) and not (_PARTS & base):
+    if (_PARTS & cand_full) and not (_PARTS & base_full):
         return False
-    if "наушник" in cand and "наушник" not in base:
+    if "наушник" in cand_full and "наушник" not in base_full:
         return False
     return True
 

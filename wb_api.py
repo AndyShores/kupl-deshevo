@@ -246,6 +246,61 @@ async def card(nm: int, force: bool = False) -> tuple[dict | None, float | None]
     return c, None
 
 
+# ---------------- фото (CDN basket-NN.wbbasket.ru) ----------------
+
+# Card API URL фото не отдаёт (только число pics). Формат URL (проверен
+# живьём 11.12.2026 на трёх артикулах):
+#   https://basket-{NN}.wbbasket.ru/vol{vol}/part{part}/{nm}/images/big/{i}.webp
+#   vol = nm // 100_000, part = nm // 1_000
+# Маппинг vol→NN WB со временем расширяет (vol 7094 → basket-34, vol 5604 →
+# basket-29), поэтому хост находим пробой Range-запросом и кешируем на vol.
+_PHOTO_HOST_MIN, _PHOTO_HOST_MAX = 1, 60
+_PHOTO_PROBE_BATCH = 10
+
+
+def photo_cdn_url(nm: int, host: int, index: int = 1) -> str:
+    vol, part = nm // 100_000, nm // 1_000
+    return (f"https://basket-{host:02d}.wbbasket.ru/vol{vol}/part{part}/"
+            f"{nm}/images/big/{index}.webp")
+
+
+async def _probe_host(nm: int, host: int) -> bool:
+    try:
+        sess = await _get_session()
+        resp = await sess.get(photo_cdn_url(nm, host),
+                              headers={"Range": "bytes=0-99"}, timeout=10)
+        return resp.status_code in (200, 206)
+    except Exception:
+        return False
+
+
+async def _discover_photo_host(nm: int) -> int | None:
+    """Проба basket-хостов: начинаем с хоста ближайшего известного vol."""
+    near = store.wb_photo_host_nearest(nm // 100_000)
+    order = list(range(_PHOTO_HOST_MIN, _PHOTO_HOST_MAX + 1))
+    if near:
+        order.sort(key=lambda h: (abs(h - near), h))
+    for start in range(0, len(order), _PHOTO_PROBE_BATCH):
+        batch = order[start:start + _PHOTO_PROBE_BATCH]
+        results = await asyncio.gather(*(_probe_host(nm, h) for h in batch))
+        for h, ok in zip(batch, results):
+            if ok:
+                return h
+    return None
+
+
+async def photo_url(nm: int) -> str | None:
+    """URL главного фото товара WB или None (хост не найден/нет фото)."""
+    vol = nm // 100_000
+    host = store.wb_photo_host_get(vol)
+    if host is None:
+        host = await _discover_photo_host(nm)
+        if host is None:
+            return None  # негатив не кешируем: возможно, у этого nm просто нет фото
+        store.wb_photo_host_set(vol, host)
+    return photo_cdn_url(nm, host)
+
+
 # ---------------- дубликаты / минимальная цена ----------------
 
 async def duplicates(match_id: int, nm: int, supplier_id: int,

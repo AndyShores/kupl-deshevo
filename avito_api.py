@@ -7,6 +7,7 @@
 """
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import logging
@@ -34,8 +35,32 @@ ITEM_JS = r"""(function(){
   var since=stext.match(/На Авито с ([^·|,]+)/i);
   var rateMeta=q('[itemprop="reviewRating"] meta[itemprop="ratingValue"]');
   var rateSpan=q('.seller-info-rating span');
+  // Фото: og:image у Авито застаётся иконкой сайта. Цепочка: первый кадр
+  // галереи с живым src (img бывают ленивыми, без src) → любой img →
+  // URL img.avito.st/image/… в HTML (стейт SPA) → og:image без иконки.
+  var photo=null;
+  var pick=function(list){
+    for(var i=0;i<list.length;i++){
+      var s=list[i].src||'';
+      if(/avito\.st/i.test(s)) return s;
+    }
+    return null;
+  };
+  photo=pick(document.querySelectorAll('[data-marker*="gallery"] img'));
+  if(!photo) photo=pick(document.querySelectorAll('img'));
+  if(!photo){
+    var hm=document.documentElement.innerHTML.match(
+      /https:\\?\/\\?[a-z0-9.-]*img\.avito\.st\\?\/image\\?\/[^"'\\\s\\]{10,300}/i);
+    if(hm) photo=hm[0].replace(/\\\//g,'/');
+  }
+  if(!photo){
+    var ogi=q('meta[property="og:image"]');
+    var c=ogi?(ogi.getAttribute('content')||''):'';
+    if(c && !/touch-icon|\/icons\//i.test(c)) photo=c;
+  }
   return JSON.stringify({
     title: ((q('[data-marker="item-view/title-info"]')||{}).innerText||'').trim(),
+    photo: photo,
     price_text: g('item-view/item-price'),
     id_text: g('item-view/item-id'),
     date_text: g('item-view/item-date'),
@@ -249,7 +274,8 @@ async def _relay_dom(url: str, js: str, wait_ms: int = 8000) -> str:
                     total=config.OZON_FETCH_TIMEOUT + wait_ms / 1000),
             ) as r:
                 data = await r.json()
-    except aiohttp.ClientError as e:
+    except (aiohttp.ClientError, asyncio.TimeoutError) as e:
+        # TimeoutError — релей завис на тяжёлой странице; Edge перезапустится сам
         raise AvitoError(f"релей недоступен ({type(e).__name__})") from e
     if not data.get("ok"):
         raise AvitoError(str(data.get("error") or "релей вернул ошибку")[:120])
@@ -281,6 +307,7 @@ async def item(url: str, force: bool = False) -> dict:
     data = {
         "title": title,
         "price_u": _rub_to_u(raw.get("price_text")),
+        "photo": re.sub(r"\s+", "", str(raw.get("photo") or "")) or None,
         "id": re.sub(r"\D", "", raw.get("id_text") or ""),
         "date": (raw.get("date_text") or "").strip(" ·"),
         "views": raw.get("views_text") or "",

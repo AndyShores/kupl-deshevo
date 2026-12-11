@@ -151,6 +151,14 @@ CREATE TABLE IF NOT EXISTS tariffs(
     paid_ts REAL NOT NULL,
     expires_ts REAL NOT NULL
 );
+-- Фото CDN WB: номер basket-хоста на vol (vol = nm // 100000).
+-- Маппинг vol→хост WB периодически расширяет — не хардкодим, а находим
+-- пробой и кешируем навсегда (один vol покрывает 100 тыс. артикулов).
+CREATE TABLE IF NOT EXISTS wb_photo_hosts(
+    vol INTEGER PRIMARY KEY,
+    host INTEGER NOT NULL,
+    ts REAL NOT NULL
+);
 """
 
 
@@ -718,6 +726,42 @@ def tariff_can_watch(user_id: int) -> tuple[int, int | None]:
     if limit == 0 or used < limit:
         return used, None
     return used, limit
+
+
+# ---------------- фото CDN WB (vol → basket-хост) ----------------
+
+def wb_photo_host_get(vol: int) -> int | None:
+    con = db()
+    try:
+        row = con.execute("SELECT host FROM wb_photo_hosts WHERE vol=?",
+                          (vol,)).fetchone()
+    finally:
+        con.close()
+    return int(row[0]) if row else None
+
+
+def wb_photo_host_set(vol: int, host: int) -> None:
+    con = db()
+    try:
+        con.execute(
+            "INSERT INTO wb_photo_hosts(vol, host, ts) VALUES(?,?,?) "
+            "ON CONFLICT(vol) DO UPDATE SET host=excluded.host, ts=excluded.ts",
+            (vol, host, time.time()))
+        con.commit()
+    finally:
+        con.close()
+
+
+def wb_photo_host_nearest(vol: int) -> int | None:
+    """Хост ближайшего известного vol (маппинг basket примерно монотонный)."""
+    con = db()
+    try:
+        row = con.execute(
+            "SELECT host FROM wb_photo_hosts ORDER BY ABS(vol-?) LIMIT 1",
+            (vol,)).fetchone()
+    finally:
+        con.close()
+    return int(row[0]) if row else None
 
 
 def tariff_apply(user_id: int, plan: str, stars: int,

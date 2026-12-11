@@ -8,6 +8,7 @@ research/ozon-api-factsheet-2026-12.md §5.
 """
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import logging
@@ -79,7 +80,8 @@ async def _page(site_path: str) -> dict:
                 if r.status != 200:
                     raise OzonError(f"релей HTTP {r.status}")
                 data = await r.json()
-    except aiohttp.ClientError as e:
+    except (aiohttp.ClientError, asyncio.TimeoutError) as e:
+        # TimeoutError — релей завис на тяжёлой странице (Edge перезапустится сам)
         raise OzonError(f"релей недоступен ({type(e).__name__})") from e
     if not data.get("ok"):
         raise OzonError(str(data.get("error") or "релей вернул ошибку")[:120])
@@ -107,7 +109,7 @@ async def _dom(url: str, js: str, wait_ms: int = 7000) -> str:
                     total=config.OZON_FETCH_TIMEOUT + wait_ms / 1000),
             ) as r:
                 data = await r.json()
-    except aiohttp.ClientError as e:
+    except (aiohttp.ClientError, asyncio.TimeoutError) as e:
         raise OzonError(f"релей недоступен ({type(e).__name__})") from e
     if not data.get("ok"):
         raise OzonError(str(data.get("error") or "релей вернул ошибку")[:120])
@@ -251,6 +253,21 @@ async def card(sku: int, force: bool = False) -> dict:
         feedbacks = None
     sku_w = _by_prefix(w, "webDetailSKU") or {}
     card_sku = sku_w.get("copyText")
+
+    # главное фото: webGallery.coverImage → images[0].src → JSON-LD image[0]
+    gal = _by_prefix(w, "webGallery") or {}
+    photo = str(gal.get("coverImage") or "")
+    if not photo:
+        imgs = gal.get("images") or []
+        if imgs and isinstance(imgs[0], dict):
+            photo = str(imgs[0].get("src") or "")
+    if not photo:
+        li = ld.get("image")
+        if isinstance(li, list) and li:
+            photo = str(li[0] or "")
+        elif isinstance(li, str):
+            photo = li
+
     data = {
         "sku": int(card_sku) if str(card_sku or "").isdigit() else sku,
         "name": name,
@@ -261,6 +278,7 @@ async def card(sku: int, force: bool = False) -> dict:
         "available": price_w.get("isAvailable") is not False,
         "rating": rating,
         "feedbacks": feedbacks,
+        "photo": photo or None,
         "url": f"{config.OZON_BASE}/product/{sku}/",
     }
     store.cache_set("ozon_card_cache", "sku", sku, data)

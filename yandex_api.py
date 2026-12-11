@@ -8,6 +8,7 @@
 """
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import logging
@@ -42,10 +43,12 @@ ITEM_JS = r"""(function(){
     payBadge=Array.prototype.some.call(box.querySelectorAll('span'), function(s){
       return (s.innerText||'').trim()==='Пэй';});
   }
+  var ogi=q('meta[property="og:image"]');
   return JSON.stringify({
     captcha: cap,
     id: id,
     title: (q('h1')||{}).innerText || null,
+    photo: ogi ? (ogi.getAttribute('content')||null) : null,
     price: tx('[data-auto="snippet-price-current"]'),
     pay_badge: payBadge,
     old_price: tx('[data-auto="snippet-price-old"]'),
@@ -152,7 +155,8 @@ async def _relay_dom(url: str, js: str, wait_ms: int = 9000) -> str:
                     total=config.OZON_FETCH_TIMEOUT + wait_ms / 1000),
             ) as r:
                 data = await r.json()
-    except aiohttp.ClientError as e:
+    except (aiohttp.ClientError, asyncio.TimeoutError) as e:
+        # TimeoutError — релей завис (например, на капче); Edge перезапустится сам
         raise YandexError(f"релей недоступен ({type(e).__name__})") from e
     if not data.get("ok"):
         raise YandexError(str(data.get("error") or "релей вернул ошибку")[:120])
@@ -192,6 +196,7 @@ async def item(url: str, force: bool = False) -> dict:
         "price_u": price_u,
         "pay_badge": bool(raw.get("pay_badge")),
         "old_price_u": old_u if (old_u and old_u > price_u) else None,
+        "photo": _oneline(raw.get("photo")) or None,
         "rating": _to_float(raw.get("rating")),
         "rating_count": _to_int(raw.get("rating_count")),
         "reviews_text": _oneline(raw.get("reviews_text")),

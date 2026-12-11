@@ -18,15 +18,17 @@ import re
 import time
 from datetime import datetime
 
+import aiohttp
 from aiogram import Bot, Dispatcher, F
 from aiogram.client.default import DefaultBotProperties
 from aiogram.client.session.aiohttp import AiohttpSession
 from aiogram.enums import ParseMode
 from aiogram.exceptions import TelegramNetworkError
 from aiogram.filters import Command, CommandObject
-from aiogram.types import (BotCommand, CallbackQuery, InlineKeyboardButton,
-                           InlineKeyboardMarkup, LabeledPrice, Message,
-                           PreCheckoutQuery)
+from aiogram.types import (BotCommand, BufferedInputFile, CallbackQuery,
+                           InlineKeyboardButton, InlineKeyboardMarkup,
+                           LabeledPrice, Message, PreCheckoutQuery)
+from curl_cffi.requests import AsyncSession as CurlSession
 
 import avito_api
 import yandex_api
@@ -169,6 +171,85 @@ def risk_flags(brand, rating, feedbacks) -> list[str]:
     return flags
 
 
+def _image_ok(data: bytes) -> bool:
+    """Целостность картинки по структуре: CDN Авито нестабилен и иногда
+    отдаёт обрезанный JPEG (Telegram на такой отвечает IMAGE_PROCESS_FAILED)."""
+    if data[:3] == b"\xff\xd8\xff":                     # JPEG — должен кончаться EOI
+        return data[-2:] == b"\xff\xd9"
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":   # WEBP — размер RIFF сходится
+        riff = int.from_bytes(data[4:8], "little")
+        return abs(riff - (len(data) - 8)) <= 1
+    if data[:8] == b"\x89PNG\r\n\x1a\n":                # PNG — есть IEND
+        return data[-8:-4] == b"IEND"
+    return False
+
+
+def _image_ext(data: bytes) -> str:
+    if data[:3] == b"\xff\xd8\xff":
+        return ".jpg"
+    if data[:4] == b"RIFF":
+        return ".webp"
+    if data[:8] == b"\x89PNG\r\n\x1a\n":
+        return ".png"
+    return ".jpg"
+
+
+async def _download_photo(url: str) -> tuple[bytes, str] | None:
+    """Скачать картинку самим: CDN Авито для Telegram закрыт (проверено
+    11.12.2026: «failed to get HTTP URL content»), а прямой HTTP с машины
+    до российских CDN работает без прокси.
+
+    Важно: img.avito.st режет ответы клиентам с не-браузерным TLS-отпечатком
+    (aiohttp получает обрезанный JPEG/WEBP → IMAGE_PROCESS_FAILED), поэтому
+    качаем curl_cffi c имперсонацией Chrome и проверяем целостность файла."""
+    try:
+        async with CurlSession(impersonate="chrome", timeout=25) as s:
+            resp = await s.get(url)
+    except Exception as e:  # noqa: BLE001
+        log.info("скачивание фото %s не удалось: %s", url[:80], e)
+        return None
+    if resp.status_code != 200:
+        return None
+    data = resp.content
+    if len(data) > 8 * 1024 * 1024 or not _image_ok(data):
+        log.info("фото %s повреждено/велико (%d байт) — не отправляем",
+                 url[:80], len(data))
+        return None
+    return data, _image_ext(data)
+
+
+async def _answer_card_photo(message, photo_url: str | None, name: str,
+                             download_first: bool = False) -> None:
+    """Фото товара отдельным сообщением перед текстом карточки.
+
+    Обычно Telegram сам скачивает картинку по URL; если CDN для него закрыт
+    (Авито) или случился сбой — качаем сами и шлём файлом. download_first —
+    сразу файлом, без попытки URL. Любой сбой молча пропускаем: фото —
+    украшение, карточка приедет текстом.
+    """
+    if not photo_url:
+        return
+    caption = f"🛍 {str(name or '')[:180]}"
+    if not download_first:
+        try:
+            await message.answer_photo(photo=photo_url, caption=caption)
+            return
+        except Exception as e:  # noqa: BLE001
+            log.info("фото по URL не прошло (%s): %s — пробую файлом",
+                     str(photo_url)[:80], e)
+    got = await _download_photo(photo_url)
+    if not got:
+        return
+    data, ext = got
+    try:
+        await message.answer_photo(
+            photo=BufferedInputFile(data, filename=f"photo{ext}"),
+            caption=caption)
+    except Exception as e:  # noqa: BLE001
+        log.info("фото файлом не отправлено (%s): %s",
+                 str(photo_url)[:80], e)
+
+
 # ---------------- сценарий «артикул» ----------------
 
 def _wallet_price(price_u: int | None) -> int | None:
@@ -273,6 +354,14 @@ async def scenario_item(message: Message, nm: int) -> None:
     match_id = card_data.get("matchId")
     supplier_id = card_data.get("supplierId")
     root = card_data.get("root")
+
+    # фото товара (CDN WB; хост basket ищется один раз на vol и кешируется)
+    if (card_data.get("pics") or 0) > 0:
+        try:
+            photo = await wb_api.photo_url(nm)
+        except Exception:  # noqa: BLE001
+            photo = None
+        await _answer_card_photo(message, photo, name)
 
     # цена: из кеша поиска, иначе живым поиском по названию
     price_u = _pick_price(nm, card_data)
@@ -386,6 +475,8 @@ async def scenario_ozon_item(message: Message, sku: int) -> None:
     price_u = card_data.get("price_u")
     card_price = card_data.get("card_price_u")
 
+    await _answer_card_photo(message, card_data.get("photo"), name)
+
     sellers = None
     try:
         sellers = await ozon_api.sellers(sku)
@@ -465,6 +556,8 @@ async def scenario_yandex_item(message: Message, url: str) -> None:
     price_u = it.get("price_u")
     old_u = it.get("old_price_u")
 
+    await _answer_card_photo(message, it.get("photo"), name)
+
     head = [f"🛍 <b>{esc(name)}</b>",
             f"Яндекс Маркет · артикул <code>{esc(it.get('id') or '—')}</code> · "
             f"⭐ {esc(rating or '—')}, оценок {esc(rating_count or '—')}"]
@@ -509,6 +602,9 @@ async def scenario_avito_item(message: Message, url: str) -> None:
             f"😕 Не смог разобрать объявление ({esc(str(e)[:100])}). "
             "Попробуй через пару минут или пришли ссылку ещё раз.")
         return
+
+    await _answer_card_photo(message, it.get("photo"), it["title"],
+                             download_first=True)  # CDN Авито для Telegram закрыт
 
     price_u = it.get("price_u")
     prices, med, mn, cnt = [], None, None, 0

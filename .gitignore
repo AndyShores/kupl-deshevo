@@ -1,0 +1,12 @@
+.env
+edge-profile/
+*.db
+*.db-wal
+*.db-shm
+*.log
+*.pid
+token.json
+token.json.tmp
+need_refresh
+__pycache__/
+*.pyc

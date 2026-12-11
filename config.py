@@ -1,0 +1,111 @@
+# -*- coding: utf-8 -*-
+"""Конфигурация проекта «Купить дешевле» (WB).
+
+Все секреты и пути — из .env рядом с этим файлом; ничего не хардкодится.
+"""
+from __future__ import annotations
+
+import os
+from pathlib import Path
+
+from dotenv import load_dotenv
+
+PROJECT_DIR = Path(__file__).resolve().parent
+
+# .env проекта (в git не попадает)
+load_dotenv(PROJECT_DIR / ".env", override=False)
+
+# --- пути ---
+TOKEN_FILE = PROJECT_DIR / "token.json"
+DB_FILE = PROJECT_DIR / "cache.db"
+NEED_REFRESH_FLAG = PROJECT_DIR / "need_refresh"
+EDGE_PROFILE_DIR = PROJECT_DIR / "edge-profile"
+
+# --- Telegram ---
+BOT_TOKEN = os.getenv("BOT_TOKEN", "")
+# Фолбэк: прочитать из секретного файла (строка «kupl_deshevo_bot (...): <token>»)
+BOT_TOKENS_FILE = os.getenv(
+    "BOT_TOKENS_FILE",
+    r"C:\Users\Andy\Documents\Проект по умолчанию\secrets\bots-tokens-2026-12.txt",
+)
+
+
+def get_bot_token() -> str:
+    """Токен бота: сначала BOT_TOKEN из .env, иначе из секретного файла."""
+    if BOT_TOKEN:
+        return BOT_TOKEN
+    try:
+        text = Path(BOT_TOKENS_FILE).read_text(encoding="utf-8-sig")
+    except OSError:
+        return ""
+    for line in text.splitlines():
+        if "kupl_deshevo_bot" in line and ":" in line:
+            tail = line.split(":", 1)[1].strip()
+            if tail:
+                return tail.split()[0]
+    return ""
+
+
+def get_admin_ids() -> list[int]:
+    raw = os.getenv("TELEGRAM_ADMIN_IDS", "251025863")
+    out = []
+    for part in raw.replace(";", ",").split(","):
+        part = part.strip()
+        if part.lstrip("-").isdigit():
+            out.append(int(part))
+    return out
+
+
+SOCKS5_PROXY = os.getenv("SOCKS5_PROXY", "socks5://127.0.0.1:10808")
+
+# --- Edge / CDP ---
+EDGE_EXE = os.getenv(
+    "EDGE_EXE",
+    r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
+)
+CDP_PORT = int(os.getenv("CDP_PORT", "9222"))
+CDP_VERSION_URL = f"http://127.0.0.1:{CDP_PORT}/json/version"
+
+# --- WB ---
+WB_UA = os.getenv("WB_UA", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                            "AppleWebKit/537.36 (KHTML, like Gecko) "
+                            "Chrome/148.0.0.0 Safari/537.36")
+DEVICEID = os.getenv("DEVICEID", "")
+WB_COOKIES_FILE = os.getenv(
+    "WB_COOKIES_FILE",
+    r"C:\Users\Andy\Documents\Проект по умолчанию\secrets\wb-cookies-2026-12.txt",
+)
+WB_DEST = os.getenv("WB_DEST", "1259570991")
+# Общий Query для всех __internal-эндпоинтов (проверено, см. research/wb-api-factsheet)
+WB_QUERY = (
+    f"appType=1&curr=rub&dest={WB_DEST}&spp=30"
+    "&lat=55.753462&lon=37.62215&lang=ru&hide_vflags=4294967296&ab_testing=false"
+)
+WB_BASE = "https://www.wildberries.ru"
+
+# TTL куки-токена (фактическая жизнь 25–35 мин; берём консервативно)
+TOKEN_TTL_SEC = int(os.getenv("TOKEN_TTL_SEC", "1200"))
+# Как часто демон переснимает/продлевает куки
+DAEMON_CHECK_INTERVAL = int(os.getenv("DAEMON_CHECK_INTERVAL", "30"))
+DAEMON_REFRESH_INTERVAL = int(os.getenv("DAEMON_REFRESH_INTERVAL", "720"))
+
+# --- LLM (OpenAI-совместимая, прямой HTTP без прокси) ---
+LLM_BASE_URL = os.getenv("LLM_BASE_URL", "http://192.168.1.74:8081/v1")
+LLM_MODEL = os.getenv("LLM_MODEL", "gptoss20b:latest")
+GPT_API_KEY = os.getenv("GPT_API_KEY", "")
+LLM_TIMEOUT = float(os.getenv("LLM_TIMEOUT", "45"))
+
+# --- кеш (секунды) ---
+SEARCH_TTL = 15 * 60
+CARD_TTL = 3 * 3600
+DUP_TTL = 30 * 60
+REVIEW_URL_TTL = 24 * 3600
+REVIEWS_TTL = 24 * 3600
+
+# --- watch-подписки ---
+WATCH_INTERVAL_SEC = int(os.getenv("WATCH_INTERVAL_SEC", "1800"))  # 30 мин
+WATCH_DROP_PCT = float(os.getenv("WATCH_DROP_PCT", "10"))
+
+
+def ensure_dirs() -> None:
+    EDGE_PROFILE_DIR.mkdir(exist_ok=True)

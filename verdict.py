@@ -1,0 +1,167 @@
+# -*- coding: utf-8 -*-
+"""Вердикты: LLM (gptoss20b, прямой HTTP) + шаблонный фолбэк без LLM."""
+from __future__ import annotations
+
+import logging
+
+import aiohttp
+
+import config
+
+log = logging.getLogger("verdict")
+
+SYS_PROMPT = ("ты аналитик цен Wildberries, отвечай по-русски, до 900 символов, "
+              "без воды, давай конкретные рекомендации по цифрам")
+
+
+def money(price_u) -> str:
+    """Копейки → «1 234 ₽»."""
+    try:
+        return f"{round(int(price_u) / 100):,}".replace(",", " ") + " ₽"
+    except (TypeError, ValueError):
+        return "?"
+
+
+async def llm_chat(prompt: str, temperature: float = 0.4,
+                   max_tokens: int = 500) -> str | None:
+    """OpenAI-совместимый чат. Без прокси, прямой HTTP. None при ошибке."""
+    if not config.GPT_API_KEY:
+        return None
+    url = config.LLM_BASE_URL.rstrip("/") + "/chat/completions"
+    body = {
+        "model": config.LLM_MODEL,
+        "messages": [
+            {"role": "system", "content": SYS_PROMPT},
+            {"role": "user", "content": prompt},
+        ],
+        "temperature": temperature,
+        "max_tokens": max_tokens,
+    }
+    try:
+        async with aiohttp.ClientSession() as s:
+            async with s.post(
+                url, json=body,
+                headers={"Authorization": f"Bearer {config.GPT_API_KEY}"},
+                timeout=aiohttp.ClientTimeout(total=config.LLM_TIMEOUT),
+            ) as r:
+                if r.status != 200:
+                    log.warning("LLM HTTP %s", r.status)
+                    return None
+                data = await r.json()
+        choices = data.get("choices") or []
+        if not choices:
+            return None
+        content = (choices[0].get("message") or {}).get("content") or ""
+        content = content.strip()
+        # gpt-oss иногда оборачивает в служебные теги — чистим
+        for tag in ("<|end|>", "<|channel|>analysis<|message|>"):
+            content = content.replace(tag, "")
+        return content[:1200] or None
+    except Exception as e:
+        log.warning("LLM ошибка: %s", e)
+        return None
+
+
+# ---------------- вердикт «стоит ли брать сейчас» ----------------
+
+def build_item_prompt(name: str, brand: str, rating, feedbacks,
+                      price_u: int | None, min_price_u: int | None,
+                      history: list[tuple], reviews_txt: str) -> str:
+    parts = [
+        f"Товар: {name} (бренд {brand or 'нет данных'}).",
+        f"Рейтинг {rating}, отзывов {feedbacks}.",
+    ]
+    if price_u:
+        parts.append(f"Цена сейчас: {money(price_u)}.")
+    if min_price_u and price_u and min_price_u < price_u:
+        diff = round((1 - min_price_u / price_u) * 100)
+        parts.append(f"Минимум по дубликатам того же товара: "
+                     f"{money(min_price_u)} (дешевле на {diff}%).")
+    if history:
+        old = [p for _, p, _ in history if p]
+        if old:
+            parts.append("История наших наблюдений за ценой (свежие→старые): "
+                         f"{', '.join(money(p) for p in old[:8])}.")
+    if reviews_txt:
+        parts.append("Отзывы: " + reviews_txt[:600])
+    parts.append("Дай вердикт: брать сейчас или подождать, почему. "
+                 "Отметь риски если мало отзывов или no-name бренд.")
+    return " ".join(parts)
+
+
+def fallback_item_verdict(name, brand, rating, feedbacks, price_u, min_price_u,
+                          history, flags: list[str]) -> str:
+    lines = [f"📉 {name} ({brand or 'no-name'})"]
+    if price_u:
+        lines.append(f"Цена сейчас: {money(price_u)}")
+    if min_price_u and price_u and min_price_u < price_u:
+        diff = round((1 - min_price_u / price_u) * 100)
+        lines.append(f"💡 Тот же товар у других продавцов: {money(min_price_u)} — "
+                     f"дешевле на {diff}%.")
+    elif min_price_u and price_u and min_price_u >= price_u:
+        lines.append("✅ Это уже минимальная цена среди дубликатов — "
+                     "брать можно.")
+    if history:
+        old = [p for _, p, _ in history if p and p != price_u]
+        if old:
+            lo = min(old)
+            if price_u and price_u > lo:
+                lines.append(f"📊 Наша история: ранее бывало {money(lo)} — "
+                             f"сейчас на {round((price_u / lo - 1) * 100)}% дороже.")
+            else:
+                lines.append("📊 По нашей истории цена не выше прежней — "
+                             "сейчас хороший момент.")
+    if rating is not None:
+        lines.append(f"⭐ Рейтинг {rating}, отзывов {feedbacks or 0}.")
+    for f in flags:
+        lines.append("⚠️ " + f)
+    return "\n".join(lines)
+
+
+async def item_verdict(name, brand, rating, feedbacks, price_u, min_price_u,
+                       history, reviews_list, flags) -> str:
+    reviews_txt = " / ".join(r.get("text", "") for r in (reviews_list or [])[:4])
+    prompt = build_item_prompt(name, brand, rating, feedbacks, price_u,
+                               min_price_u, history, reviews_txt)
+    text = await llm_chat(prompt)
+    if text:
+        return text
+    return fallback_item_verdict(name, brand, rating, feedbacks, price_u,
+                                 min_price_u, history, flags)
+
+
+# ---------------- вердикт «что выбрать» по подбору ----------------
+
+def build_search_prompt(query: str, rows: list[dict]) -> str:
+    lines = [f"Запрос покупателя: «{query}». Варианты с WB:"]
+    for r in rows:
+        lines.append(
+            f"- {r['name'][:60]} ({r['brand'] or 'no-name'}): {money(r['price_u'])}, "
+            f"рейтинг {r.get('rating')}, отзывов {r.get('feedbacks')}")
+    lines.append("Посоветуй 1-2 лучших варианта под типичную задачу и объясни выбор "
+                 "по цифрам. Кратко.")
+    return "\n".join(lines)
+
+
+def fallback_search_verdict(query: str, rows: list[dict]) -> str:
+    if not rows:
+        return "Нечего посоветовать — поиск ничего не дал."
+    best_price = min(rows, key=lambda r: r["price_u"] or 10**12)
+    rated = [r for r in rows if (r.get("feedbacks") or 0) >= 50
+             and (r.get("rating") or 0) > 0]
+    lines = [f"🧭 По запросу «{query}» (без LLM, по цифрам):"]
+    lines.append(f"💸 Дешевле всех: {best_price['name'][:50]} — "
+                 f"{money(best_price['price_u'])} (арт. {best_price['nm']}).")
+    if rated:
+        top = max(rated, key=lambda r: (r.get("rating") or 0, r.get("feedbacks") or 0))
+        lines.append(f"⭐ Лучшее качество: {top['name'][:50]} — рейтинг "
+                     f"{top.get('rating')}, {top.get('feedbacks')} отв., "
+                     f"{money(top['price_u'])} (арт. {top['nm']}).")
+    return "\n".join(lines)
+
+
+async def search_verdict(query: str, rows: list[dict]) -> str:
+    text = await llm_chat(build_search_prompt(query, rows))
+    if text:
+        return text
+    return fallback_search_verdict(query, rows)

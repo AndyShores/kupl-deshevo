@@ -1,0 +1,469 @@
+# -*- coding: utf-8 -*-
+"""aiogram-бот «Купить дешевле» (Wildberries).
+
+Сценарии:
+  • ссылка/артикул → «стоит ли брать сейчас» (дубликаты, своя история цен,
+    рейтинг/отзывы, риск-флаги);
+  • текст → подбор топ-5 по цене + топ-3 по рейтингу + вердикт LLM;
+  • /цена <артикул> — подписка на отслеживание (watch loop, 30 мин,
+    падение >10% → уведомление).
+"""
+from __future__ import annotations
+
+import asyncio
+import html
+import logging
+import os
+import re
+import time
+from datetime import datetime
+
+from aiogram import Bot, Dispatcher, F
+from aiogram.client.default import DefaultBotProperties
+from aiogram.client.session.aiohttp import AiohttpSession
+from aiogram.enums import ParseMode
+from aiogram.filters import Command, CommandObject
+from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup, Message
+
+import config
+import store
+import verdict
+import wb_api
+from verdict import money
+
+log = logging.getLogger("bot")
+
+TEST = os.getenv("TEST") == "1"
+
+NM_RE = re.compile(r"wildberries\.ru/catalog/(\d+)", re.I)
+ART_RE = re.compile(r"^\d{6,12}$")
+
+CACHE_NOTE = "🕒 Данные на {t} (кеш), точность может отставать."
+
+
+def cache_note(ts: float | None) -> str:
+    if not ts:
+        return ""
+    return CACHE_NOTE.format(t=datetime.fromtimestamp(ts).strftime("%H:%M"))
+
+
+def esc(s) -> str:
+    return html.escape(str(s or ""))
+
+
+def catalog_url(nm) -> str:
+    return f"https://www.wildberries.ru/catalog/{nm}/detail.aspx"
+
+
+def buy_kb(nm) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(inline_keyboard=[[
+        InlineKeyboardButton(text="🛒 Купить на WB", url=catalog_url(nm))]])
+
+
+def risk_flags(brand, rating, feedbacks) -> list[str]:
+    flags = []
+    fb = feedbacks or 0
+    try:
+        rt = float(rating or 0)
+    except (TypeError, ValueError):
+        rt = 0.0
+    if rt >= 4.7 and fb < 20:
+        flags.append(f"подозрительно: рейтинг {rt} при всего {fb} отзывах")
+    if fb < 10:
+        flags.append(f"мало отзывов ({fb}) — риск непредсказуемого качества")
+    b = (brand or "").strip()
+    if not b or (len(b) <= 4 and not b.isalpha()):
+        flags.append("бренд no-name/неизвестен — сверь состав и продавца")
+    return flags
+
+
+# ---------------- сценарий «артикул» ----------------
+
+def _pick_price(nm: int, card_data: dict | None) -> int | None:
+    """Цены в карточке нет — берём из кеша поиска: ищем товар в закешированной
+    выдаче по id, при промахе — поиск по названию товара."""
+    import json
+    con = store.db()
+    try:
+        rows = con.execute(
+            "SELECT payload_json FROM search_cache ORDER BY ts DESC LIMIT 30"
+        ).fetchall()
+    finally:
+        con.close()
+    for (raw,) in rows:
+        try:
+            prods = json.loads(raw).get("products", [])
+        except ValueError:
+            continue
+        for p in prods:
+            if p.get("id") == nm:
+                return p.get("salePriceU")
+    return None
+
+
+async def find_live_price(nm: int, name: str | None) -> int | None:
+    """Живая цена: поиск по названию (релевантный топ ищет сам артикул)."""
+    if not name:
+        return None
+    prods, _ = await wb_api.search(name)
+    for p in prods:
+        if p.get("id") == nm and p.get("salePriceU"):
+            return p["salePriceU"]
+    return None
+
+
+async def scenario_item(message: Message, nm: int) -> None:
+    await message.answer("🔎 Смотрю товар и ищу, где дешевле…")
+    card_data, card_ts = None, None
+    err = None
+    try:
+        card_data, card_ts = await wb_api.card(nm)
+    except wb_api.WbError as e:
+        err = e
+        cached = store.cache_get_any("card_cache", "nm", nm)
+        if cached:
+            card_data, card_ts = cached
+    if not card_data:
+        store.signal_refresh()
+        await message.answer(
+            f"😕 Не удалось получить карточку {nm}: {err or 'пустой ответ'}.\n"
+            "Демон обновляет куки — попробуй через пару минут. "
+            f"Карточка: {catalog_url(nm)}")
+        return
+
+    name = card_data.get("name") or f"Товар {nm}"
+    brand = card_data.get("brand") or ""
+    rating = card_data.get("rating")
+    feedbacks = card_data.get("feedbacks")
+    match_id = card_data.get("matchId")
+    supplier_id = card_data.get("supplierId")
+    root = card_data.get("root")
+
+    # цена: из кеша поиска, иначе живым поиском по названию
+    price_u = _pick_price(nm, card_data)
+    price_live = False
+    if not price_u:
+        try:
+            price_u = await find_live_price(nm, name)
+            price_live = bool(price_u)
+        except wb_api.WbError:
+            pass
+    if price_u:
+        store.record_price(nm, price_u, None)
+
+    # дубликаты → минимальная цена
+    dup, dup_ts = None, None
+    dup_err = None
+    if match_id and supplier_id:
+        try:
+            dup, dup_ts = await wb_api.duplicates(match_id, nm, supplier_id)
+            if dup and dup.get("minimal_price") and price_u:
+                store.record_price(nm, price_u, dup["minimal_price"])
+        except wb_api.WbError as e:
+            dup_err = e
+    min_price_u = (dup or {}).get("minimal_price")
+    min_item = (dup or {}).get("min_price_item") or {}
+
+    # отзывы
+    rv_list, rv_ts, _ = [], None, None
+    if root:
+        try:
+            rv_list, rv_ts, _ = await wb_api.reviews(root)
+        except wb_api.WbError:
+            pass
+
+    history = store.last_own_prices(nm, limit=20)
+    flags = risk_flags(brand, rating, feedbacks)
+
+    head = [f"🛍 <b>{esc(name)}</b>",
+            f"Артикул: <code>{nm}</code> · бренд: {esc(brand or '—')} · "
+            f"⭐ {esc(rating or '—')}, отзывов {esc(feedbacks or 0)}"]
+    if price_u:
+        head.append(f"💰 Цена сейчас: <b>{money(price_u)}</b>")
+    else:
+        head.append("💰 Цену по этому артикулу сейчас не видно "
+                    "(цен нет в карточке WB, а поиск не дал точного совпадения).")
+    if min_price_u and price_u and min_price_u < price_u:
+        diff = round((1 - min_price_u / price_u) * 100)
+        who = esc(min_item.get("name") or min_item.get("supplier") or "другой продавец")
+        head.append(f"🔻 Дешевле у дубликата: {money(min_price_u)} (−{diff}%) — {who}")
+    elif min_price_u and not price_u:
+        head.append(f"🔻 Минимальная цена по дубликатам: {money(min_price_u)}")
+    elif min_price_u:
+        head.append("✅ Это минимальная цена среди дубликатов товара.")
+    if dup_err:
+        head.append("⚠️ Дубликаты сейчас недоступны — проверю позже.")
+    for note_ts in (card_ts, dup_ts, rv_ts):
+        note = cache_note(note_ts)
+        if note:
+            head.append(note)
+    for f in flags:
+        head.append("⚠️ " + esc(f))
+    if rv_list:
+        sample = rv_list[0]["text"][:200]
+        head.append(f"💬 Отзыв покупателей: «{esc(sample)}»")
+    await message.answer("\n".join(head), parse_mode=ParseMode.HTML,
+                         reply_markup=buy_kb(nm))
+
+    text = await verdict.item_verdict(name, brand, rating, feedbacks, price_u,
+                                      min_price_u, history, rv_list, flags)
+    await message.answer("📋 <b>Стоит ли брать сейчас</b>\n" + esc(text),
+                         parse_mode=ParseMode.HTML)
+
+
+# ---------------- сценарий «подбор» ----------------
+
+def norm_product(p: dict) -> dict:
+    price = p.get("salePriceU") or 0
+    full = p.get("priceU") or price
+    disc = 0
+    if full and price and full > price:
+        disc = round((1 - price / full) * 100)
+    return {
+        "nm": p.get("id"),
+        "name": p.get("name") or "",
+        "brand": p.get("brand") or "",
+        "price_u": price,
+        "disc": disc,
+        "rating": p.get("reviewRating") or p.get("rating"),
+        "feedbacks": p.get("feedbacks") or 0,
+    }
+
+
+async def scenario_search(message: Message, query: str) -> None:
+    await message.answer(f"🔎 Ищу на WB: «{esc(query)}»…")
+    try:
+        products, src_ts = await wb_api.search(query)
+    except wb_api.WbError as e:
+        store.signal_refresh()
+        # деградация к любому закешированному ответу по этому запросу
+        import hashlib
+        qh = hashlib.md5(query.strip().lower().encode()).hexdigest()
+        cached = store.cache_get_any("search_cache", "query_hash", qh)
+        if cached:
+            products, src_ts = cached[1].get("products", []), cached[0]
+        else:
+            await message.answer(
+                f"😕 WB сейчас недоступна ({e}). Куки обновляются — "
+                "повтори запрос через 1–2 минуты.")
+            return
+    rows = [norm_product(p) for p in products if p.get("id") and p.get("salePriceU")]
+    if not rows:
+        await message.answer("Ничего не нашлось по этому запросу. "
+                             "Попробуй другими словами.")
+        return
+    by_price = sorted(rows, key=lambda r: r["price_u"])[:5]
+    good = [r for r in rows if r["feedbacks"] >= 50 and (r["rating"] or 0) > 0]
+    by_rating = sorted(good, key=lambda r: (-r["rating"], -r["feedbacks"]))[:3]
+
+    lines = [f"<b>💸 Топ-5 по цене</b>"]
+    for r in by_price:
+        lines.append(
+            f"<a href=\"{catalog_url(r['nm'])}\"><code>{r['nm']}</code></a> | "
+            f"{money(r['price_u'])} | −{r['disc']}% | ⭐{r['rating']} | "
+            f"{r['feedbacks']} отв. — {esc(r['name'][:40])}")
+    if by_rating:
+        lines.append("\n<b>⭐ Топ-3 по рейтингу (≥50 отзывов)</b>")
+        for r in by_rating:
+            lines.append(
+                f"<a href=\"{catalog_url(r['nm'])}\"><code>{r['nm']}</code></a> | "
+                f"{money(r['price_u'])} | −{r['disc']}% | ⭐{r['rating']} | "
+                f"{r['feedbacks']} отв. — {esc(r['name'][:40])}")
+    note = cache_note(src_ts)
+    if note:
+        lines.append(note)
+    await message.answer("\n".join(lines), parse_mode=ParseMode.HTML,
+                         disable_web_page_preview=True)
+
+    combined = list({r["nm"]: r for r in by_price + by_rating}.values())
+    vtext = await verdict.search_verdict(query, combined)
+    await message.answer("🧭 <b>Что выбрать</b>\n" + esc(vtext),
+                         parse_mode=ParseMode.HTML)
+
+
+# ---------------- команды ----------------
+
+START_TEXT = (
+    "👋 Привет! Я «Купить дешевле» — слежу за ценами на Wildberries.\n\n"
+    "• Пришли <b>ссылку на товар</b> или <b>артикул</b> — скажу, стоит ли брать "
+    "сейчас и где этот товар дешевле у других продавцов.\n"
+    "• Напиши <b>что ищешь</b> (например, «наушники до 3000») — подберу лучшие "
+    "варианты по цене и рейтингу.\n"
+    "• <code>/цена &lt;артикул&gt;</code> — подписаться на падение цены "
+    "(скажу, когда станет дешевле более чем на 10%).\n"
+    "• <code>/мои_подписки</code> — список подписок, <code>/отписаться "
+    "&lt;артикул|все&gt;</code> — убрать.\n\n"
+    "⚠️ История цен — та, что я накопил сам: чем чаще спрашиваешь, тем точнее."
+)
+
+
+async def cmd_start(message: Message) -> None:
+    await message.answer(START_TEXT, parse_mode=ParseMode.HTML)
+
+
+async def cmd_price(message: Message, command: CommandObject) -> None:
+    arg = (command.args or "").strip()
+    if not arg.isdigit():
+        await message.answer("Так: /цена 734458915 — пришли артикул из карточки WB.")
+        return
+    nm = int(arg)
+    card_data, _ = None, None
+    try:
+        card_data, _ = await wb_api.card(nm)
+    except wb_api.WbError:
+        pass
+    price_u = _pick_price(nm, card_data)
+    if not price_u:
+        try:
+            price_u = await find_live_price(nm, (card_data or {}).get("name"))
+        except wb_api.WbError:
+            pass
+    if not price_u:
+        store.signal_refresh()
+        await message.answer(
+            f"Не вижу сейчас цену артикула {nm} — не могу взять её за базу. "
+            "Попробуй через пару минут или сначала пришли ссылку на товар.")
+        return
+    store.watch_add(message.from_user.id, nm, price_u)
+    name = (card_data or {}).get("name") or f"Товар {nm}"
+    await message.answer(
+        f"🔔 Подписал тебя на цену «{esc(name[:60])}». База: <b>{money(price_u)}</b>. "
+        f"Проверяю каждые 30 минут, напишу при падении более {config.WATCH_DROP_PCT:.0f}%.",
+        parse_mode=ParseMode.HTML, reply_markup=buy_kb(nm))
+
+
+async def cmd_mysubs(message: Message) -> None:
+    rows = [w for w in store.watch_list() if w["user_id"] == message.from_user.id]
+    if not rows:
+        await message.answer("Подписок нет. Добавь: /цена <артикул>")
+        return
+    lines = ["<b>Мои подписки:</b>"]
+    for w in rows:
+        base = money(w["base_price_u"])
+        last = money(w["last_price_u"]) if w["last_price_u"] else "—"
+        lines.append(f"• <a href=\"{catalog_url(w['nm'])}\"><code>{w['nm']}</code></a>: "
+                     f"база {base}, последняя {last}")
+    await message.answer("\n".join(lines), parse_mode=ParseMode.HTML)
+
+
+async def cmd_unsub(message: Message, command: CommandObject) -> None:
+    arg = (command.args or "").strip()
+    if not arg:
+        await message.answer("Так: /отписаться 734458915 или /отписаться все")
+        return
+    if arg.lower() in ("все", "all"):
+        n = store.watch_remove(message.from_user.id)
+    elif arg.isdigit():
+        n = store.watch_remove(message.from_user.id, int(arg))
+    else:
+        await message.answer("Нужен артикул или слово «все».")
+        return
+    await message.answer("Убрал подписок: " + str(n))
+
+
+async def on_text(message: Message) -> None:
+    text = (message.text or "").strip()
+    if not text:
+        return
+    m = NM_RE.search(text)
+    if m:
+        await scenario_item(message, int(m.group(1)))
+        return
+    if ART_RE.match(text):
+        await scenario_item(message, int(text))
+        return
+    await scenario_search(message, text[:120])
+
+
+# ---------------- watch loop ----------------
+
+async def watch_loop(bot: Bot) -> None:
+    await asyncio.sleep(60)  # прогреться
+    while True:
+        try:
+            for w in store.watch_list():
+                nm = w["nm"]
+                try:
+                    card_data, _ = await wb_api.card(nm)
+                except wb_api.WbError:
+                    continue
+                price_u = _pick_price(nm, card_data)
+                if not price_u:
+                    try:
+                        price_u = await find_live_price(
+                            nm, (card_data or {}).get("name"))
+                    except wb_api.WbError:
+                        pass
+                if not price_u:
+                    continue
+                store.record_price(nm, price_u, None)
+                base = w["base_price_u"] or price_u
+                if price_u and price_u <= base * (1 - config.WATCH_DROP_PCT / 100):
+                    diff = round((1 - price_u / base) * 100)
+                    name = (card_data or {}).get("name") or f"Товар {nm}"
+                    try:
+                        await bot.send_message(
+                            w["user_id"],
+                            f"📉 Дешевле на {diff}%!\n{esc(name[:60])}\n"
+                            f"Было (твоя база): {money(base)} → стало: "
+                            f"<b>{money(price_u)}</b>",
+                            parse_mode=ParseMode.HTML, reply_markup=buy_kb(nm))
+                    except Exception as e:
+                        log.warning("watch notify %s: %s", w["user_id"], e)
+                store.watch_update(w["user_id"], nm, price_u)
+                await asyncio.sleep(2)
+        except Exception as e:
+            log.error("watch_loop: %s", e)
+        await asyncio.sleep(config.WATCH_INTERVAL_SEC)
+
+
+# ---------------- запуск ----------------
+
+def setup_logging() -> None:
+    for h in list(logging.root.handlers):
+        logging.root.removeHandler(h)
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s %(name)s %(levelname)s %(message)s",
+        handlers=[logging.FileHandler(config.PROJECT_DIR / "bot.log",
+                                      encoding="utf-8"),
+                  logging.StreamHandler()],
+    )
+
+
+def make_bot() -> Bot:
+    session = AiohttpSession(proxy=(config.SOCKS5_PROXY,))
+    return Bot(token=config.get_bot_token(), session=session,
+               default=DefaultBotProperties(parse_mode=ParseMode.HTML))
+
+
+async def main() -> None:
+    setup_logging()
+    store.init_db()
+    store.bootstrap_token_from_secrets()
+    store.signal_refresh()  # пусть демон сразу снимет свежие куки
+    bot = make_bot()
+    me = await bot.get_me()
+    print("BOT:", me.username)
+    if TEST:
+        await bot.session.close()
+        return
+    PID = config.PROJECT_DIR / "bot.pid"
+    PID.write_text(str(os.getpid()), encoding="ascii")
+    dp = Dispatcher()
+    dp.message.register(cmd_start, Command("start"))
+    dp.message.register(cmd_price, Command("цена", "price"))
+    dp.message.register(cmd_mysubs, Command("мои_подписки", "subs"))
+    dp.message.register(cmd_unsub, Command("отписаться", "unsub"))
+    dp.message.register(on_text, F.text)
+    dp.message.register(lambda m: m.answer("Пришли текст или ссылку 🙂"), ~F.text)
+    task = asyncio.create_task(watch_loop(bot))
+    try:
+        await bot.delete_webhook(drop_pending_updates=True)
+        await dp.start_polling(bot)
+    finally:
+        task.cancel()
+
+
+if __name__ == "__main__":
+    asyncio.run(main())

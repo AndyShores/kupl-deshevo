@@ -1,0 +1,321 @@
+# -*- coding: utf-8 -*-
+"""Хранилище: token.json (атомарная запись) + SQLite-кеш cache.db + флаг-очередь."""
+from __future__ import annotations
+
+import json
+import os
+import sqlite3
+import threading
+import time
+from pathlib import Path
+
+import config
+
+_lock = threading.RLock()
+
+_SCHEMA = """
+CREATE TABLE IF NOT EXISTS price_history(
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    nm INTEGER NOT NULL,
+    ts REAL NOT NULL,
+    price_u INTEGER,
+    min_price_u INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_ph_nm ON price_history(nm, ts);
+CREATE TABLE IF NOT EXISTS dup_cache(
+    key TEXT PRIMARY KEY,
+    match_id INTEGER,
+    ts REAL NOT NULL,
+    min_price_u INTEGER,
+    payload_json TEXT
+);
+CREATE TABLE IF NOT EXISTS search_cache(
+    query_hash TEXT PRIMARY KEY,
+    ts REAL NOT NULL,
+    payload_json TEXT
+);
+CREATE TABLE IF NOT EXISTS card_cache(
+    nm INTEGER PRIMARY KEY,
+    ts REAL NOT NULL,
+    payload_json TEXT
+);
+CREATE TABLE IF NOT EXISTS review_url_cache(
+    root INTEGER PRIMARY KEY,
+    ts REAL NOT NULL,
+    url TEXT
+);
+-- count_json: JSON {'count': N, 'reviews': [...]} (кеш только при живом токене)
+CREATE TABLE IF NOT EXISTS reviews_cache(
+    root INTEGER PRIMARY KEY,
+    ts REAL NOT NULL,
+    count_json TEXT
+);
+CREATE TABLE IF NOT EXISTS watches(
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL,
+    nm INTEGER NOT NULL,
+    base_price_u INTEGER NOT NULL,
+    last_price_u INTEGER,
+    created_ts REAL NOT NULL,
+    updated_ts REAL NOT NULL,
+    UNIQUE(user_id, nm)
+);
+"""
+
+
+def db() -> sqlite3.Connection:
+    """Отдельное соединение на поток; расхлебывает конкурентность демона и бота."""
+    con = sqlite3.connect(str(config.DB_FILE), timeout=15)
+    con.execute("PRAGMA journal_mode=WAL")
+    return con
+
+
+def init_db() -> None:
+    con = db()
+    try:
+        con.executescript(_SCHEMA)
+        con.commit()
+    finally:
+        con.close()
+
+
+# ---------------- token.json ----------------
+
+def save_token(ua: str, wbauid: str, x_wbaas_token: str,
+               ttl: int | None = None) -> None:
+    data = {
+        "ua": ua,
+        "wbauid": wbauid,
+        "x_wbaas_token": x_wbaas_token,
+        "ts": time.time(),
+        "ttl": ttl if ttl is not None else config.TOKEN_TTL_SEC,
+    }
+    tmp = config.TOKEN_FILE.with_suffix(".json.tmp")
+    with _lock:
+        tmp.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+        os.replace(tmp, config.TOKEN_FILE)
+
+
+def load_token() -> dict | None:
+    """Пара куок из token.json (даже просроченная — для ручных проверок)."""
+    try:
+        raw = json.loads(config.TOKEN_FILE.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not raw.get("wbauid") or not raw.get("x_wbaas_token"):
+        return None
+    return raw
+
+
+def fresh_token() -> dict | None:
+    """Токен, если он ещё не старше TTL."""
+    tok = load_token()
+    if not tok:
+        return None
+    if time.time() - float(tok.get("ts", 0)) > float(tok.get("ttl", config.TOKEN_TTL_SEC)):
+        return None
+    return tok
+
+
+def invalidate_token() -> None:
+    """Удалить token.json и выставить флаг — демон снимет свежие куки."""
+    with _lock:
+        try:
+            config.TOKEN_FILE.unlink()
+        except OSError:
+            pass
+        signal_refresh()
+
+
+def signal_refresh() -> None:
+    try:
+        config.NEED_REFRESH_FLAG.touch()
+    except OSError:
+        pass
+
+
+def consume_refresh_flag() -> bool:
+    if config.NEED_REFRESH_FLAG.exists():
+        try:
+            config.NEED_REFRESH_FLAG.unlink()
+            return True
+        except OSError:
+            return False
+    return False
+
+
+def bootstrap_token_from_secrets() -> bool:
+    """Если token.json нет, а в secrets-файле лежит рабочая пара — импортируем её.
+
+    Формат: `_wbauid|x_wbaas_token` (одна строка). UA берём из config.WB_UA.
+    Возвращает True, если импортён свежий (не протухший) токен.
+    """
+    if fresh_token():
+        return True
+    try:
+        line = Path(config.WB_COOKIES_FILE).read_text(encoding="utf-8-sig").strip()
+    except OSError:
+        return False
+    if "|" not in line:
+        return False
+    wbauid, token = line.split("|", 1)
+    if not wbauid.strip() or not token.strip():
+        return False
+    # x_wbaas_token содержит base64 сегменты; время выдачи можно не парсить —
+    # просто импортируем и даём wb_api проверить его живым запросом.
+    save_token(config.WB_UA, wbauid.strip(), token.strip(),
+               ttl=config.TOKEN_TTL_SEC)
+    return True
+
+
+# ---------------- кеши ----------------
+
+def cache_get(table: str, key_col: str, key_val, ttl: int,
+              payload_col: str = "payload_json") -> tuple[float, dict | list | str | None] | None:
+    """Вернуть (ts, payload) если запись моложе ttl, иначе None."""
+    con = db()
+    try:
+        row = con.execute(
+            f"SELECT ts, {payload_col} FROM {table} WHERE {key_col}=?", (key_val,)
+        ).fetchone()
+    finally:
+        con.close()
+    if not row:
+        return None
+    ts, raw = row
+    if time.time() - ts > ttl:
+        return None
+    try:
+        return ts, json.loads(raw)
+    except (TypeError, ValueError):
+        return ts, raw
+
+
+def cache_get_any(table: str, key_col: str, key_val,
+                  payload_col: str = "payload_json") -> tuple[float, dict | list | str | None] | None:
+    """Вернуть запись независимо от TTL (для деградации)."""
+    con = db()
+    try:
+        row = con.execute(
+            f"SELECT ts, {payload_col} FROM {table} WHERE {key_col}=?", (key_val,)
+        ).fetchone()
+    finally:
+        con.close()
+    if not row:
+        return None
+    try:
+        return row[0], json.loads(row[1])
+    except (TypeError, ValueError):
+        return row[0], row[1]
+
+
+def cache_set(table: str, key_col: str, key_val,
+              payload, extra: dict | None = None,
+              payload_col: str = "payload_json") -> None:
+    """Сохранить payload (JSON) + ts; extra — доп. колонки."""
+    cols = [key_col, "ts", payload_col]
+    vals = [key_val, time.time(),
+            payload if isinstance(payload, str) else json.dumps(payload, ensure_ascii=False)]
+    if extra:
+        for k, v in extra.items():
+            cols.append(k)
+            vals.append(v)
+    ph = ",".join("?" for _ in cols)
+    upd = ",".join(f"{c}=excluded.{c}" for c in cols[1:])
+    con = db()
+    try:
+        con.execute(
+            f"INSERT INTO {table}({','.join(cols)}) VALUES({ph}) "
+            f"ON CONFLICT({key_col}) DO UPDATE SET {upd}",
+            vals,
+        )
+        con.commit()
+    finally:
+        con.close()
+
+
+# ---------------- история цен ----------------
+
+def record_price(nm: int, price_u: int | None, min_price_u: int | None) -> None:
+    if not price_u and not min_price_u:
+        return
+    con = db()
+    try:
+        con.execute(
+            "INSERT INTO price_history(nm, ts, price_u, min_price_u) VALUES(?,?,?,?)",
+            (nm, time.time(), price_u, min_price_u),
+        )
+        con.commit()
+    finally:
+        con.close()
+
+
+def last_own_prices(nm: int, limit: int = 20) -> list[tuple[float, int | None, int | None]]:
+    """Последние записи своей истории по артикулу: [(ts, price_u, min_price_u)] (свежие первыми)."""
+    con = db()
+    try:
+        rows = con.execute(
+            "SELECT ts, price_u, min_price_u FROM price_history WHERE nm=? "
+            "ORDER BY ts DESC LIMIT ?",
+            (nm, limit),
+        ).fetchall()
+    finally:
+        con.close()
+    return rows
+
+
+# ---------------- подписки (watch) ----------------
+
+def watch_add(user_id: int, nm: int, base_price_u: int) -> bool:
+    """True — новая подписка, False — уже была (обновляем базу)."""
+    now = time.time()
+    con = db()
+    try:
+        cur = con.execute(
+            "INSERT INTO watches(user_id, nm, base_price_u, last_price_u, created_ts, updated_ts) "
+            "VALUES(?,?,?,?,?,?) ON CONFLICT(user_id, nm) DO UPDATE SET "
+            "base_price_u=excluded.base_price_u, last_price_u=excluded.last_price_u, "
+            "updated_ts=excluded.updated_ts",
+            (user_id, nm, base_price_u, base_price_u, now, now),
+        )
+        con.commit()
+        return cur.lastrowid is not None
+    finally:
+        con.close()
+
+
+def watch_list() -> list[dict]:
+    con = db()
+    try:
+        rows = con.execute(
+            "SELECT user_id, nm, base_price_u, last_price_u FROM watches"
+        ).fetchall()
+    finally:
+        con.close()
+    return [dict(zip(("user_id", "nm", "base_price_u", "last_price_u"), r))
+            for r in rows]
+
+
+def watch_update(user_id: int, nm: int, last_price_u: int) -> None:
+    con = db()
+    try:
+        con.execute(
+            "UPDATE watches SET last_price_u=?, updated_ts=? WHERE user_id=? AND nm=?",
+            (last_price_u, time.time(), user_id, nm),
+        )
+        con.commit()
+    finally:
+        con.close()
+
+
+def watch_remove(user_id: int, nm: int | None = None) -> int:
+    con = db()
+    try:
+        if nm is None:
+            cur = con.execute("DELETE FROM watches WHERE user_id=?", (user_id,))
+        else:
+            cur = con.execute("DELETE FROM watches WHERE user_id=? AND nm=?", (user_id, nm))
+        con.commit()
+        return cur.rowcount
+    finally:
+        con.close()

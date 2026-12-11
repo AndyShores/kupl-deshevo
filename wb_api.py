@@ -1,0 +1,372 @@
+# -*- coding: utf-8 -*-
+"""Транспорт WB: curl_cffi (chrome-отпечаток) + куки из token.json + SQLite-кеш.
+
+Эндпоинты (см. research/wb-api-factsheet-2026-12.md):
+  поиск       /__internal/u-search/exactmatch/ru/common/v4/search
+  карточка    /__internal/u-card/cards/v4/detail   (цен в ответе НЕТ)
+  дубликаты   /__internal/meta/duplicates/ru/common/v8/search
+  отзывы      статика feedbackNN.wbbasket.ru (без куки)
+"""
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import json
+import logging
+import random
+import re
+import time
+from urllib.parse import quote
+
+from curl_cffi.requests import AsyncSession
+
+import config
+import store
+
+log = logging.getLogger("wb_api")
+
+MIN_INTERVAL = 2.0          # минимальный интервал между запросами к WB
+CONCURRENCY = 2             # максимум одновременных запросов
+DEAD_TOKEN_STATUSES = (498, 403, 429, 451)
+
+_next_slot = 0.0
+_slot_lock = asyncio.Lock()
+_sem = asyncio.Semaphore(CONCURRENCY)
+_session: AsyncSession | None = None
+
+
+def _headers(ua: str) -> dict:
+    return {
+        "User-Agent": ua,
+        "deviceid": config.DEVICEID,
+        "Accept": "application/json, text/plain, */*",
+        "Accept-Language": "ru-RU,ru;q=0.9",
+        "Origin": config.WB_BASE,
+        "Referer": config.WB_BASE + "/",
+    }
+
+
+async def _get_session() -> AsyncSession:
+    global _session
+    if _session is None:
+        _session = AsyncSession(impersonate="chrome", timeout=25,
+                                headers=None)  # заголовки — на запрос
+    return _session
+
+
+async def _throttle() -> None:
+    """Глобальная очередь: параллельно <= CONCURRENCY, интервал >= 2 с + джиттер."""
+    global _next_slot
+    async with _slot_lock:
+        now = time.monotonic()
+        wait = _next_slot - now
+        if wait < 0:
+            wait = 0.0
+        _next_slot = max(now, _next_slot) + MIN_INTERVAL + random.uniform(0.0, 0.7)
+    if wait:
+        await asyncio.sleep(wait)
+
+
+class WbError(Exception):
+    """WB недоступна (нет токена / смерть токена / сеть)."""
+
+
+class TokenDead(WbError):
+    pass
+
+
+async def _raw_get(url: str, *, cookies: dict | None = None,
+                   use_token: bool = True) -> tuple[int, object]:
+    """GET через curl_cffi. Возвращает (status, json_или_None)."""
+    sess = await _get_session()
+    tok = store.fresh_token() if use_token else None
+    kwargs = {"headers": _headers((tok or {}).get("ua") or config.WB_UA),
+              "impersonate": "chrome"}
+    if cookies:
+        kwargs["cookies"] = cookies
+    async with _sem:
+        await _throttle()
+        resp = await sess.get(url, **kwargs)
+    status = resp.status_code
+    data = None
+    if status == 200:
+        try:
+            data = resp.json()
+        except (ValueError, json.JSONDecodeError):
+            data = None
+            status = 498  # HTML вместо JSON = мёртвый токен
+    return status, data
+
+
+async def _api_get(path_and_query: str) -> dict:
+    """Запрос к __internal с куками. 498/403 → инвалидация токена + 1 повтор.
+
+    Бросает TokenDead / WbError, если живой ответ получить не удалось.
+    """
+    last_err: Exception = TokenDead("нет куки-токена")
+    for attempt in (1, 2):
+        tok = store.fresh_token()
+        if not tok:
+            store.signal_refresh()
+            if attempt == 1:
+                # даём демону шанс (он работает в другом процессе) — подождём один раз
+                await asyncio.sleep(3)
+                tok = store.fresh_token()
+            if not tok:
+                last_err = TokenDead("нет свежего куки-токена (демон не отдал пару)")
+                continue
+        cookies = {
+            "_wbauid": tok["wbauid"],
+            "x_wbaas_token": tok["x_wbaas_token"],
+        }
+        try:
+            status, data = await _raw_get(config.WB_BASE + path_and_query,
+                                          cookies=cookies)
+        except Exception as e:  # сеть/таймаут curl_cffi
+            raise WbError(f"сеть: {e}") from e
+        if status == 200 and isinstance(data, dict):
+            return data
+        if status in DEAD_TOKEN_STATUSES:
+            store.invalidate_token()
+            last_err = TokenDead(f"токен мёртв (HTTP {status})")
+            log.warning("attempt %d: HTTP %s — токен инвалидирован", attempt, status)
+            if attempt == 1:
+                await asyncio.sleep(2)
+            continue
+        raise WbError(f"HTTP {status}")
+    raise last_err
+
+
+def _q(extra: str = "") -> str:
+    return config.WB_QUERY + ("&" + extra if extra else "")
+
+
+def _extract_products(payload: dict) -> list:
+    """WB рандомно отдаёт два формата: товары в data.products или верхним уровнем."""
+    d = payload.get("data")
+    if isinstance(d, dict) and isinstance(d.get("products"), list) and d["products"]:
+        return d["products"]
+    if isinstance(payload.get("products"), list):
+        return payload["products"]
+    return []
+
+
+def _normalize_price(p: dict) -> dict:
+    """Привести к salePriceU/priceU (копейки). Новый формат: sizes[].price{basic,product}."""
+    if p.get("salePriceU"):
+        return p
+    best = None
+    for sz in p.get("sizes") or []:
+        if not isinstance(sz, dict):
+            continue
+        pr = sz.get("price") or {}
+        if isinstance(pr, dict) and pr.get("product"):
+            cand = (int(pr["product"]), int(pr.get("basic") or pr["product"]))
+            if best is None or cand < best:
+                best = cand
+            continue
+        pi = sz.get("priceInfo") or {}
+        if isinstance(pi, dict) and (pi.get("discountedPrice") or pi.get("price")):
+            sale = pi.get("discountedPrice") or pi.get("price")
+            basic = pi.get("originalPrice") or pi.get("price") or sale
+            cand = (int(sale), int(basic))
+            if best is None or cand < best:
+                best = cand
+    if best:
+        p["salePriceU"], p["priceU"] = best[0], best[1]
+    return p
+
+
+# ---------------- поиск ----------------
+
+async def search(query: str, force: bool = False) -> tuple[list[dict], float | None]:
+    """Топ релевантных товаров. Возвращает (товары, ts_источника|None).
+
+    ts=None → данные живые; ts — отдаём из кеша («данные от ЧЧ:ММ»).
+    Кеш-провал при живом токene бросает WbError.
+    """
+    qh = hashlib.md5(query.strip().lower().encode("utf-8")).hexdigest()
+    if not force:
+        hit = store.cache_get("search_cache", "query_hash", qh, config.SEARCH_TTL)
+        if hit:
+            return hit[1].get("products", []), hit[0]
+    url = "/__internal/u-search/exactmatch/ru/common/v4/search?" + _q(
+        f"page=1&query={quote(query.strip())}&resultset=catalog&sort=popular")
+    # сервер иногда отдаёт урезанный вариант (1 товар) — до 2 повторов
+    products: list = []
+    for attempt in range(3):
+        data = await _api_get(url)
+        products = [_normalize_price(p) for p in _extract_products(data)
+                    if isinstance(p, dict)]
+        if len(products) >= 5:
+            break
+    else:
+        # последний ответ закешируем даже урезанным — лучше, чем ничего
+        pass
+    if products:
+        store.cache_set("search_cache", "query_hash", qh, {"products": products})
+        # копим историю цен по товарам выдачи
+        for p in products[:20]:
+            try:
+                store.record_price(int(p["id"]), p.get("salePriceU"), None)
+            except (KeyError, TypeError, ValueError):
+                pass
+    return products, None
+
+
+# ---------------- карточка ----------------
+
+async def card(nm: int, force: bool = False) -> tuple[dict | None, float | None]:
+    if not force:
+        hit = store.cache_get("card_cache", "nm", nm, config.CARD_TTL)
+        if hit:
+            return hit[1], hit[0]
+    url = "/__internal/u-card/cards/v4/detail?" + _q(f"mtype=257&nm={nm}")
+    data = await _api_get(url)
+    # ответ лежит в fields или products[0] — устойчиво к обоим
+    fields = data.get("fields") or {}
+    if fields:
+        def f(key):
+            item = fields.get(key) or {}
+            return item.get("value") if isinstance(item, dict) else None
+        c = {
+            "nm": nm,
+            "name": f("name"), "brand": f("brand"), "supplier": f("supplier"),
+            "supplierId": f("supplierId"), "matchId": f("matchId"),
+            "root": f("root"), "rating": f("rating"), "feedbacks": f("feedbacks"),
+            "reviewRating": f("reviewRating"), "weight": f("weight"),
+        }
+    else:
+        prods = _extract_products(data)
+        c = _normalize_price(prods[0]) if prods and isinstance(prods[0], dict) else None
+        if c is not None:
+            c.setdefault("nm", nm)
+    if c:
+        store.cache_set("card_cache", "nm", nm, c)
+    return c, None
+
+
+# ---------------- дубликаты / минимальная цена ----------------
+
+async def duplicates(match_id: int, nm: int, supplier_id: int,
+                     force: bool = False) -> tuple[dict | None, float | None]:
+    key = f"{match_id}:{nm}:{supplier_id}"
+    if not force:
+        hit = store.cache_get("dup_cache", "key", key, config.DUP_TTL)
+        if hit:
+            return hit[1], hit[0]
+    url = "/__internal/meta/duplicates/ru/common/v8/search?" + _q(
+        f"locale=ru&match_id={match_id}&anchor_id={nm}"
+        f"&anchor_supplier_id={supplier_id}&sort=popular&page=1")
+    data = await _api_get(url)
+    meta = data.get("metadata") or {}
+    out = {
+        "minimal_price": meta.get("minimal_price"),
+        "min_price_item": meta.get("min_price_item"),
+        "products": [_normalize_price(p) for p in _extract_products(data)
+                     if isinstance(p, dict)],
+    }
+    if out["minimal_price"] is None:
+        priced = [p["salePriceU"] for p in out["products"] if p.get("salePriceU")]
+        if priced:
+            out["minimal_price"] = min(priced)
+            out["min_price_item"] = min(
+                (p for p in out["products"] if p.get("salePriceU")),
+                key=lambda p: p["salePriceU"])
+    store.cache_set("dup_cache", "key", key, out,
+                    extra={"match_id": match_id,
+                           "min_price_u": out.get("minimal_price")})
+    return out, None
+
+
+# ---------------- отзывы (статика CDN, без куки) ----------------
+
+_VOL_DIV = 25_000_000
+_PART_DIV = 257
+
+
+def _candidate_review_urls(root: int) -> list[str]:
+    vol = root // _VOL_DIV
+    part = root // _PART_DIV
+    return [
+        f"https://feedback{i:02d}.wbbasket.ru/vol{vol}/part{part}/{part}"
+        f"/reviews/v1/ru/ru/imt/list/date/{root}.json"
+        for i in range(1, 6)
+    ]
+
+
+def _parse_reviews(payload) -> list[dict]:
+    """Устойчиво к формам feedbacksList / productsList / reviews."""
+    if not isinstance(payload, dict):
+        return []
+    data = payload.get("data") if isinstance(payload.get("data"), dict) else payload
+    buckets = []
+    for key in ("feedbacksList", "productsList", "reviews", "feedbacks"):
+        val = data.get(key)
+        if isinstance(val, list):
+            buckets = val
+            break
+        if isinstance(val, dict):  # productsList может быть словарём root->list
+            merged = []
+            for v in val.values():
+                if isinstance(v, list):
+                    merged.extend(v)
+            buckets = merged
+            break
+    out = []
+    for item in buckets:
+        if not isinstance(item, dict):
+            continue
+        text = item.get("text") or item.get("comment") or ""
+        if not text and isinstance(item.get("feedbacks"), list):
+            sub = item["feedbacks"][0] if item["feedbacks"] else {}
+            text = sub.get("text", "") if isinstance(sub, dict) else ""
+            item = {**sub, **{k: v for k, v in item.items() if k == "createdDate"}}
+        rate = item.get("valProductRate") or item.get("productRate") or item.get("rate")
+        out.append({
+            "text": re.sub(r"\s+", " ", str(text)).strip()[:400],
+            "rate": rate,
+            "date": item.get("createdDate") or item.get("date") or "",
+        })
+    return out
+
+
+async def reviews(root: int, limit: int = 8) -> tuple[list[dict], float | None, str | None]:
+    """Тексты отзывов. Возвращает (отзывы, ts_из_кеша|None, ts_url_из_кеша|None)."""
+    url_hit = store.cache_get("review_url_cache", "root", root, config.REVIEW_URL_TTL,
+                              payload_col="url")
+    r_hit = store.cache_get("reviews_cache", "root", root, config.REVIEWS_TTL,
+                            payload_col="count_json")
+    if r_hit:
+        return r_hit[1].get("reviews", [])[:limit], r_hit[0], (url_hit[0] if url_hit else None)
+    url = url_hit[1] if url_hit else None
+    if not url:
+        for cand in _candidate_review_urls(root):
+            try:
+                status, data = await _raw_get(cand, use_token=False)
+            except WbError:
+                continue
+            except Exception:
+                continue
+            if status == 200 and isinstance(data, dict):
+                url = cand
+                store.cache_set("review_url_cache", "root", root, url,
+                                payload_col="url")
+                break
+        else:
+            return [], None, None
+    if not url:
+        return [], None, None
+    try:
+        status, data = await _raw_get(url, use_token=False)
+    except Exception:
+        return [], None, None
+    if status != 200 or not isinstance(data, dict):
+        return [], None, None
+    parsed = _parse_reviews(data)
+    # кеш отзывов пишем всегда (статика CDN токена не требует), но только если непусто
+    if parsed:
+        store.cache_set("reviews_cache", "root", root,
+                        {"count": len(parsed), "reviews": parsed},
+                        payload_col="count_json")
+    return parsed, None, (url_hit[0] if url_hit else None)

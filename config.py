@@ -82,6 +82,9 @@ WB_QUERY = (
     "&lat=55.753462&lon=37.62215&lang=ru&hide_vflags=4294967296&ab_testing=false"
 )
 WB_BASE = "https://www.wildberries.ru"
+# Скидка оплаты с WB Кошельком у анонимного покупателя (сайт WB показывает её
+# на карточке: 4 114 ₽ → 3 990 ₽ при 3%). Значение настраиваемое: WB меняет его.
+WB_WALLET_DISCOUNT_PCT = float(os.getenv("WB_WALLET_DISCOUNT_PCT", "3"))
 
 # --- Ozon/Avito browser relay ---
 RELAY_PORT = int(os.getenv("RELAY_PORT", "9077"))

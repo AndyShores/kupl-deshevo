@@ -133,6 +133,21 @@ def risk_flags(brand, rating, feedbacks) -> list[str]:
 
 # ---------------- сценарий «артикул» ----------------
 
+def _wallet_price(price_u: int | None) -> int | None:
+    """Цена с WB Кошельком: анонимная скидка оплаты (по умолчанию 3%).
+
+    Сайт WB показывает для 4 114 ₽ цену 3 990 ₽ (floort до целых рублей).
+    """
+    if not price_u:
+        return None
+    pct = config.WB_WALLET_DISCOUNT_PCT
+    if pct <= 0 or pct >= 100:
+        return None
+    val = int(price_u * (100.0 - pct) / 100.0)
+    val = (val // 100) * 100  # целые рубли, как на витрине WB
+    return val if 0 < val < price_u else None
+
+
 def _pick_price(nm: int, card_data: dict | None) -> int | None:
     """Цена товара: сначала из самой карточки (salePriceU либо размеры),
     потом из кеша поиска по id, при промахе — поиск по названию товара."""
@@ -260,18 +275,29 @@ async def scenario_item(message: Message, nm: int) -> None:
     head = [f"🛍 <b>{esc(name)}</b>",
             f"Артикул: <code>{nm}</code> · бренд: {esc(brand or '—')} · "
             f"⭐ {esc(rating or '—')}, отзывов {esc(feedbacks or 0)}"]
+    wallet_u = _wallet_price(price_u)
     if price_u and min_price_u and min_price_u < price_u:
         diff = round((1 - min_price_u / price_u) * 100)
         who = esc(min_item.get("name") or min_item.get("supplier") or "другой продавец")
-        head.append(f"💰 Цена сейчас: <b>{money(price_u)}</b>")
+        line = f"💰 Цена сейчас: <b>{money(price_u)}</b>"
+        if wallet_u:
+            line += f" · с WB Кошельком: <b>{money(wallet_u)}</b>"
+        head.append(line)
         head.append(f"🔻 Дешевле у дубликата: {money(min_price_u)} (−{diff}%) — {who}")
     elif price_u:
-        head.append(f"💰 Цена сейчас: <b>{money(price_u)}</b>")
+        line = f"💰 Цена сейчас: <b>{money(price_u)}</b>"
+        if wallet_u:
+            line += f" · с WB Кошельком: <b>{money(wallet_u)}</b>"
+        head.append(line)
         if min_price_u:
             head.append("✅ Это минимальная цена среди дубликатов товара.")
     elif min_price_u:
         head.append("💤 У основного продавца сейчас нет в наличии.")
-        head.append(f"💰 Минимальная цена у дубликатов: <b>{money(min_price_u)}</b>")
+        line = f"💰 Минимальная цена у дубликатов: <b>{money(min_price_u)}</b>"
+        wallet_min = _wallet_price(min_price_u)
+        if wallet_min:
+            line += f" · с WB Кошельком: <b>{money(wallet_min)}</b>"
+        head.append(line)
     else:
         head.append("💰 Цены сейчас не видно: в карточке WB её нет, и поиск "
                     "не дал совпадения — похоже, позиция снята с продажи.")

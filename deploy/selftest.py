@@ -6,11 +6,13 @@
 """
 import asyncio
 import io
+import os
 import sys
 import types
 
 sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8",
                                errors="replace")
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import bot  # noqa: E402
 import store  # noqa: E402

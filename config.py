@@ -157,6 +157,13 @@ TBANK_TERMINAL_KEY = os.getenv("TBANK_TERMINAL_KEY", "")
 TBANK_PASSWORD = os.getenv("TBANK_PASSWORD", "")
 # Сколько минут фоновая задача ждёт подтверждения платежа Т-Банка
 TBANK_POLL_MIN = int(os.getenv("TBANK_POLL_MIN", "10"))
+# Автосравнение после каждой карточки (решение владельца 12.12.2026): после
+# вердикта бот сам прогоняет «где дешевле» по четырём площадкам. 0 — только
+# по кнопке «🔀 Где ещё дешевле» / команде /сравнить.
+AUTO_COMPARE = os.getenv("AUTO_COMPARE", "1") == "1"
+# Город для сравнения доставки и сроков, пока пользователь не ответил на
+# вопрос при /start (или не задал /city).
+DEFAULT_CITY = os.getenv("DEFAULT_CITY", "Москва")
 
 
 def ensure_dirs() -> None:

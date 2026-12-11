@@ -143,7 +143,7 @@ CREATE TABLE IF NOT EXISTS yandex_watches(
     UNIQUE(user_id, item_id)
 );
 -- Тарифы отслеживания (12.12.2026, решение владельца):
--- бесплатно 1 подписка, 99 ₽/30 дн — 5 (pro5), 199 ₽/30 дн — безлимит (unlim).
+-- бесплатно 1 подписка, 99 ₽/30 дн — 5 (pro5), 299 ₽/30 дн — безлимит (unlim).
 CREATE TABLE IF NOT EXISTS tariffs(
     user_id INTEGER PRIMARY KEY,
     plan TEXT NOT NULL,
@@ -169,6 +169,14 @@ CREATE TABLE IF NOT EXISTS tbank_payments(
     amount_k INTEGER NOT NULL,
     status TEXT NOT NULL,
     ts REAL NOT NULL
+);
+-- Настройки пользователя (12.12.2026, решение владельца): город спрашиваем
+-- один раз при знакомстве (/start), он понадобится для сравнения доставки и
+-- сроков. city_asked=1 — вопрос задан и ждёт ответа (не пристаём повторно).
+CREATE TABLE IF NOT EXISTS user_prefs(
+    user_id INTEGER PRIMARY KEY,
+    city TEXT,
+    city_asked INTEGER NOT NULL DEFAULT 0
 );
 """
 
@@ -834,6 +842,67 @@ def tbank_pay_set_status(payment_id: int, status: str) -> None:
     try:
         con.execute("UPDATE tbank_payments SET status=? WHERE payment_id=?",
                     (status, int(payment_id)))
+        con.commit()
+    finally:
+        con.close()
+
+
+# ---------------- настройки пользователя (город) ----------------
+
+def user_city_get(user_id: int) -> str | None:
+    con = db()
+    try:
+        row = con.execute("SELECT city FROM user_prefs WHERE user_id=?",
+                          (user_id,)).fetchone()
+    finally:
+        con.close()
+    return (row[0] or None) if row else None
+
+
+def user_city_set(user_id: int, city: str) -> None:
+    con = db()
+    try:
+        con.execute(
+            "INSERT INTO user_prefs(user_id, city, city_asked) VALUES(?,?,0) "
+            "ON CONFLICT(user_id) DO UPDATE SET city=excluded.city, "
+            "city_asked=0",
+            (user_id, city.strip()[:40]))
+        con.commit()
+    finally:
+        con.close()
+
+
+def user_city_asked(user_id: int) -> bool:
+    """Вопрос о городе задан и ждёт ответа (ещё не отвечен)."""
+    con = db()
+    try:
+        row = con.execute(
+            "SELECT city_asked, city FROM user_prefs WHERE user_id=?",
+            (user_id,)).fetchone()
+    finally:
+        con.close()
+    return bool(row) and bool(row[0]) and not row[1]
+
+
+def user_city_ask_set(user_id: int) -> None:
+    con = db()
+    try:
+        con.execute(
+            "INSERT INTO user_prefs(user_id, city, city_asked) VALUES(?,NULL,1) "
+            "ON CONFLICT(user_id) DO UPDATE SET city_asked=1",
+            (user_id,))
+        con.commit()
+    finally:
+        con.close()
+
+
+def user_city_ask_clear(user_id: int) -> None:
+    con = db()
+    try:
+        con.execute(
+            "INSERT INTO user_prefs(user_id, city, city_asked) "
+            "VALUES(?,NULL,0) ON CONFLICT(user_id) DO UPDATE SET city_asked=0",
+            (user_id,))
         con.commit()
     finally:
         con.close()

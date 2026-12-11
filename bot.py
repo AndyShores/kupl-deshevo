@@ -47,7 +47,8 @@ TEST = os.getenv("TEST") == "1"
 
 NM_RE = re.compile(r"wildberries\.ru/catalog/(\d+)", re.I)
 ART_RE = re.compile(r"^\d{6,12}$")
-OZON_RE = re.compile(r"ozon\.(?:ru|by|kz)/product/(\d+)", re.I)
+OZON_RE = re.compile(
+    r"ozon\.(?:ru|by|kz)/product/[^\s/?#]*?(\d{6,12})(?=[/?#\s]|$)", re.I)
 OZON_SHORT_RE = re.compile(r"ozon\.(?:ru|by|kz)/t/[A-Za-z0-9_-]+", re.I)
 AVITO_RE = re.compile(r"(?:https?://)?(?:www\.)?avito\.ru/[^\s]+", re.I)
 YANDEX_RE = re.compile(
@@ -466,6 +467,7 @@ async def scenario_item(message: Message, nm: int) -> None:
                                       min_price_u, history, rv_list, flags)
     await message.answer("📋 <b>Стоит ли брать сейчас</b>\n" + md_safe(text),
                          parse_mode=ParseMode.HTML)
+    await _auto_compare(message, name, "wb", price_u, catalog_url(nm))
 
 
 # ---------------- сценарий «карточка Ozon» ----------------
@@ -545,6 +547,8 @@ async def scenario_ozon_item(message: Message, sku: int) -> None:
                                       min_u, [], rv, flags)
     await message.answer("📋 <b>Стоит ли брать сейчас</b>\n" + md_safe(text),
                          parse_mode=ParseMode.HTML)
+    await _auto_compare(message, name, "ozon", price_u or card_price,
+                        ozon_url(sku))
 
 
 # ---------------- сценарий «карточка Яндекс Маркета» ----------------
@@ -609,6 +613,7 @@ async def scenario_yandex_item(message: Message, url: str) -> None:
                                       price_u, None, [], [], flags)
     await message.answer("📋 <b>Стоит ли брать сейчас</b>\n" + md_safe(text),
                          parse_mode=ParseMode.HTML)
+    await _auto_compare(message, name, "yandex", price_u, url)
 
 
 # ---------------- сценарий «карточка Авито» ----------------
@@ -717,6 +722,7 @@ async def scenario_avito_item(message: Message, url: str) -> None:
                                        it.get("desc") or "")
     await message.answer("📋 <b>Стоит ли брать</b>\n" + md_safe(text),
                          parse_mode=ParseMode.HTML)
+    await _auto_compare(message, it["title"], "avito", price_u, it["url"])
 
 
 # ---------------- сценарий «подбор» ----------------
@@ -803,13 +809,41 @@ START_TEXT = (
     "Кнопка <b>«🔀 Где ещё дешевле»</b> или <code>/сравнить &lt;название&gt;</code> — "
     "найду тот же товар на всех четырёх площадках и покажу, где дешевле.\n"
     "Кнопка <b>«🔔 Следить за ценой»</b> или <code>/цена &lt;артикул&gt;</code> — сообщу, "
-    "когда цена упадёт больше чем на 10%.\n\n"
+    "когда цена упадёт больше чем на 10%.\n"
+    "Команда <code>/city</code> — город для сравнения доставки и сроков.\n\n"
     "⚙️ Вердикты считаю по живым ценам, отзывам и нашей истории наблюдений."
 )
 
 
 async def cmd_start(message: Message) -> None:
     await message.answer(START_TEXT, parse_mode=ParseMode.HTML)
+    uid = message.from_user.id
+    # Знакомство: спрашиваем город один раз (решение владельца 12.12.2026) —
+    # он понадобится для сравнения доставки и сроков. Не пристаём повторно.
+    if not store.user_city_get(uid) and not store.user_city_asked(uid):
+        store.user_city_ask_set(uid)
+        await message.answer(
+            "📍 И вопрос при знакомстве: в каком городе сравнивать доставку "
+            "и сроки? Ответь просто названием города одним сообщением. "
+            f"Пока не знаю — буду считать «{config.DEFAULT_CITY}»; поменять: "
+            "/city Город.")
+
+
+async def cmd_city(message: Message, command: CommandObject) -> None:
+    arg = (command.args or "").strip()
+    uid = message.from_user.id
+    if not arg:
+        cur = store.user_city_get(uid) or config.DEFAULT_CITY
+        await message.answer(
+            f"📍 Текущий город: {esc(cur)}. Поменять: /city Казань")
+        return
+    if not _looks_like_city(arg):
+        await message.answer(
+            "Похоже, это не название города — нужно короткое имя без ссылок "
+            "и цифр, например: /city Казань")
+        return
+    store.user_city_set(uid, arg)
+    await message.answer(f"📍 Запомнил город: {esc(arg)}.")
 
 
 async def cmd_help(message: Message) -> None:
@@ -1115,6 +1149,19 @@ async def _send_compare(message, name: str,
     await message.answer("\n".join(head), parse_mode=ParseMode.HTML)
 
 
+async def _auto_compare(message: Message, name: str, platform: str,
+                        price_u: int | None, url: str) -> None:
+    """Автосравнение после карточки (решение владельца 12.12.2026): то же, что
+    кнопка «🔀 Где ещё дешевле», но без нажатия. Ошибка сравнения не должна
+    ронять сценарий карточки — карточка и вердикт уже отданы."""
+    if not config.AUTO_COMPARE or not name:
+        return
+    try:
+        await _send_compare(message, name, platform, price_u, url)
+    except Exception as e:  # noqa: BLE001
+        log.warning("auto-compare %s %s: %s", platform, url[:60], e)
+
+
 async def on_compare_cb(query: CallbackQuery) -> None:
     parts = (query.data or "").split(":")
     if len(parts) < 3:
@@ -1380,10 +1427,31 @@ async def cmd_unsub(message: Message, command: CommandObject) -> None:
     await message.answer("Убрал подписок: " + str(n))
 
 
+def _looks_like_city(text: str) -> bool:
+    """Похоже ли сообщение на название города (ответ на вопрос при /start)."""
+    t = text.strip()
+    return (0 < len(t) <= 40
+            and "http" not in t.lower()
+            and not t.startswith("/")
+            and not t.isdigit()
+            and "\n" not in t)
+
+
 async def on_text(message: Message) -> None:
     text = (message.text or "").strip()
     if not text:
         return
+    uid = message.from_user.id
+    if store.user_city_asked(uid):
+        # Вопрос о городе задан при /start: ответ съедаем, но ссылки,
+        # артикулы и команды важнее — их обрабатываем как обычно.
+        store.user_city_ask_clear(uid)
+        if _looks_like_city(text):
+            store.user_city_set(uid, text)
+            await message.answer(
+                f"📍 Принял, город — {esc(text)}. Учту при сравнении доставки "
+                "и сроков. Поменять: /city Город.")
+            return
     m = NM_RE.search(text)
     if m:
         await scenario_item(message, int(m.group(1)))
@@ -1647,6 +1715,7 @@ async def main() -> None:
     dp.message.register(cmd_unsub, Command("отписаться", "unsub"))
     dp.message.register(cmd_compare, Command("сравнить", "compare"))
     dp.message.register(cmd_tariff, Command("tariff", "тариф"))
+    dp.message.register(cmd_city, Command("city", "город"))
     dp.message.register(on_successful_payment, F.successful_payment)
     dp.pre_checkout_query.register(on_pre_checkout)
     dp.message.register(on_text, F.text)
@@ -1665,6 +1734,7 @@ async def main() -> None:
         BotCommand(command="unsub", description="Отписаться (артикул или все)"),
         BotCommand(command="compare", description="Сравнить цены на площадках"),
         BotCommand(command="tariff", description="Тарифы отслеживания"),
+        BotCommand(command="city", description="Город для сравнения доставки"),
         BotCommand(command="help", description="Помощь"),
     ])
     task = asyncio.create_task(watch_loop(bot))

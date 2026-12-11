@@ -105,6 +105,22 @@ CREATE TABLE IF NOT EXISTS yandex_search_cache(
     ts REAL NOT NULL,
     payload_json TEXT
 );
+CREATE TABLE IF NOT EXISTS avito_links(
+    item_id INTEGER PRIMARY KEY,
+    url TEXT NOT NULL,
+    ts REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS avito_watches(
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL,
+    item_id INTEGER NOT NULL,
+    url TEXT NOT NULL,
+    base_price_u INTEGER NOT NULL,
+    last_price_u INTEGER,
+    created_ts REAL NOT NULL,
+    updated_ts REAL NOT NULL,
+    UNIQUE(user_id, item_id)
+);
 """
 
 
@@ -417,6 +433,104 @@ def ozon_watch_remove(user_id: int, sku: int | None = None) -> int:
         else:
             cur = con.execute("DELETE FROM ozon_watches WHERE user_id=? AND sku=?",
                               (user_id, sku))
+        con.commit()
+        return cur.rowcount
+    finally:
+        con.close()
+
+
+# ---------------- ссылки и подписки Авито ----------------
+
+def avito_link_remember(item_id: int, url: str) -> None:
+    """Запомнить ссылку объявления: callback кнопки несёт только item_id."""
+    con = db()
+    try:
+        con.execute(
+            "INSERT INTO avito_links(item_id, url, ts) VALUES(?,?,?) "
+            "ON CONFLICT(item_id) DO UPDATE SET url=excluded.url, ts=excluded.ts",
+            (item_id, url, time.time()))
+        con.commit()
+    finally:
+        con.close()
+
+
+def avito_link_get(item_id: int) -> str | None:
+    con = db()
+    try:
+        row = con.execute("SELECT url FROM avito_links WHERE item_id=?",
+                          (item_id,)).fetchone()
+    finally:
+        con.close()
+    return row[0] if row else None
+
+
+def avito_watch_add(user_id: int, item_id: int, url: str,
+                    base_price_u: int) -> bool:
+    now = time.time()
+    con = db()
+    try:
+        cur = con.execute(
+            "INSERT INTO avito_watches(user_id, item_id, url, base_price_u, "
+            "last_price_u, created_ts, updated_ts) VALUES(?,?,?,?,?,?,?) "
+            "ON CONFLICT(user_id, item_id) DO UPDATE SET url=excluded.url, "
+            "base_price_u=excluded.base_price_u, last_price_u=excluded.last_price_u, "
+            "updated_ts=excluded.updated_ts",
+            (user_id, item_id, url, base_price_u, base_price_u, now, now))
+        con.commit()
+        return cur.lastrowid is not None
+    finally:
+        con.close()
+
+
+def avito_watch_list() -> list[dict]:
+    con = db()
+    try:
+        rows = con.execute(
+            "SELECT user_id, item_id, url, base_price_u, last_price_u "
+            "FROM avito_watches").fetchall()
+    finally:
+        con.close()
+    keys = ("user_id", "item_id", "url", "base_price_u", "last_price_u")
+    return [dict(zip(keys, r)) for r in rows]
+
+
+def avito_watch_get(user_id: int, item_id: int) -> dict | None:
+    con = db()
+    try:
+        row = con.execute(
+            "SELECT user_id, item_id, url, base_price_u, last_price_u "
+            "FROM avito_watches WHERE user_id=? AND item_id=?",
+            (user_id, item_id)).fetchone()
+    finally:
+        con.close()
+    if not row:
+        return None
+    keys = ("user_id", "item_id", "url", "base_price_u", "last_price_u")
+    return dict(zip(keys, row))
+
+
+def avito_watch_update(user_id: int, item_id: int, last_price_u: int) -> None:
+    con = db()
+    try:
+        con.execute(
+            "UPDATE avito_watches SET last_price_u=?, updated_ts=? "
+            "WHERE user_id=? AND item_id=?",
+            (last_price_u, time.time(), user_id, item_id))
+        con.commit()
+    finally:
+        con.close()
+
+
+def avito_watch_remove(user_id: int, item_id: int | None = None) -> int:
+    con = db()
+    try:
+        if item_id is None:
+            cur = con.execute("DELETE FROM avito_watches WHERE user_id=?",
+                              (user_id,))
+        else:
+            cur = con.execute(
+                "DELETE FROM avito_watches WHERE user_id=? AND item_id=?",
+                (user_id, item_id))
         con.commit()
         return cur.rowcount
     finally:

@@ -111,10 +111,18 @@ def ozon_kb(sku, subscribed: bool = False) -> InlineKeyboardMarkup:
         InlineKeyboardButton(text="🛒 Купить на Ozon", url=ozon_url(sku))]])
 
 
-def avito_kb(url: str) -> InlineKeyboardMarkup:
-    """Кнопка карточки Авито."""
-    return InlineKeyboardMarkup(inline_keyboard=[[
-        InlineKeyboardButton(text="🛒 Открыть на Авито", url=url)]])
+def avito_kb(url: str, item_id: int | None = None,
+             subscribed: bool = False) -> InlineKeyboardMarkup:
+    """Кнопки карточки Авито: следить за ценой (если знаем id) + открыть."""
+    rows = []
+    if item_id:
+        watch_btn = (InlineKeyboardButton(text="✅ В подписке", callback_data="w_done")
+                     if subscribed else
+                     InlineKeyboardButton(text="🔔 Следить за ценой",
+                                          callback_data=f"av:{item_id}"))
+        rows.append([watch_btn])
+    rows.append([InlineKeyboardButton(text="🛒 Открыть на Авито", url=url)])
+    return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
 def yandex_kb(url: str) -> InlineKeyboardMarkup:
@@ -522,6 +530,13 @@ async def scenario_avito_item(message: Message, url: str) -> None:
     else:
         head.append("⚠️ Авито Доставки не видно — безопасной оплаты через сервис нет.")
 
+    aid = avito_api.item_id(it["url"])
+    if not aid and str(it.get("id") or "").isdigit():
+        aid = int(it["id"])
+    if aid:
+        store.avito_link_remember(aid, it["url"])
+    subscribed = bool(aid and store.avito_watch_get(message.from_user.id, aid))
+
     flags = []
     blob = ((it.get("title") or "") + " " + (it.get("desc") or "")).lower()
     if re.search(r"whatsapp|ватсап|вотсап|телеграм|telegram|писать в лс|"
@@ -542,7 +557,7 @@ async def scenario_avito_item(message: Message, url: str) -> None:
     head.append(md_safe(text))
 
     await message.answer("\n".join(head), parse_mode=ParseMode.HTML,
-                         reply_markup=avito_kb(it["url"]))
+                         reply_markup=avito_kb(it["url"], aid, subscribed))
 
 
 # ---------------- сценарий «подбор» ----------------
@@ -732,11 +747,35 @@ async def on_ozon_watch_cb(query: CallbackQuery) -> None:
         f"🔔 Слежу за «{esc(title[:60])}» на Ozon, база {money(price_u)}.")
 
 
+async def on_avito_watch_cb(query: CallbackQuery) -> None:
+    """Кнопка «🔔 Следить за ценой» на карточке Авито."""
+    item_id = int(query.data.split(":", 1)[1])
+    url = store.avito_link_get(item_id)
+    if not url:
+        await query.answer("Не нашёл ссылку — пришли объявление ещё раз")
+        return
+    it = None
+    try:
+        it = await avito_api.item(url, force=True)
+    except avito_api.AvitoError:
+        pass
+    price_u = (it or {}).get("price_u")
+    if not price_u:
+        await query.answer("Сейчас не вижу цену — попробуй через пару минут")
+        return
+    added = store.avito_watch_add(query.from_user.id, item_id, url, price_u)
+    await query.answer("Уже в подписке" if not added else "Готово — сообщу при падении цены")
+    title = (it or {}).get("title") or f"Авито {item_id}"
+    await query.message.answer(
+        f"🔔 Слежу за «{esc(title[:60])}» на Авито, база {money(price_u)}.")
+
+
 async def cmd_mysubs(message: Message) -> None:
     uid = message.from_user.id
     wb_rows = [w for w in store.watch_list() if w["user_id"] == uid]
     oz_rows = [w for w in store.ozon_watch_list() if w["user_id"] == uid]
-    if not wb_rows and not oz_rows:
+    av_rows = [w for w in store.avito_watch_list() if w["user_id"] == uid]
+    if not wb_rows and not oz_rows and not av_rows:
         await message.answer("Подписок нет. Добавь: /цена <артикул> или кнопкой на карточке.")
         return
     lines = ["<b>Мои подписки:</b>"]
@@ -752,6 +791,13 @@ async def cmd_mysubs(message: Message) -> None:
             last = money(w["last_price_u"]) if w["last_price_u"] else "—"
             lines.append(f"• <a href=\"{ozon_url(w['sku'])}\"><code>{w['sku']}</code></a>: "
                          f"база {base}, последняя {last}")
+    if av_rows:
+        lines.append("\n<b>Авито:</b>")
+        for w in av_rows:
+            base = money(w["base_price_u"])
+            last = money(w["last_price_u"]) if w["last_price_u"] else "—"
+            lines.append(f"• <a href=\"{w['url']}\"><code>{w['item_id']}</code></a>: "
+                         f"база {base}, последняя {last}")
     await message.answer("\n".join(lines), parse_mode=ParseMode.HTML)
 
 
@@ -762,11 +808,13 @@ async def cmd_unsub(message: Message, command: CommandObject) -> None:
         return
     if arg.lower() in ("все", "all"):
         n = (store.watch_remove(message.from_user.id)
-             + store.ozon_watch_remove(message.from_user.id))
+             + store.ozon_watch_remove(message.from_user.id)
+             + store.avito_watch_remove(message.from_user.id))
     elif arg.isdigit():
         nm = int(arg)
         n = (store.watch_remove(message.from_user.id, nm)
-             + store.ozon_watch_remove(message.from_user.id, nm))
+             + store.ozon_watch_remove(message.from_user.id, nm)
+             + store.avito_watch_remove(message.from_user.id, nm))
     else:
         await message.answer("Нужен артикул или слово «все».")
         return
@@ -887,6 +935,35 @@ async def watch_loop(bot: Bot) -> None:
                         log.warning("ozon watch notify %s: %s", w["user_id"], e)
                 store.ozon_watch_update(w["user_id"], sku, price_u)
                 await asyncio.sleep(3)
+
+            # Авито-подписки: следим за ценой объявления
+            for w in store.avito_watch_list():
+                try:
+                    it = await avito_api.item(w["url"], force=True)
+                except avito_api.AvitoError:
+                    continue
+                price_u = it.get("price_u")
+                if not price_u:
+                    continue
+                base = w["base_price_u"] or price_u
+                if price_u <= base * (1 - config.WATCH_DROP_PCT / 100):
+                    diff = round((1 - price_u / base) * 100)
+                    try:
+                        await bot.send_message(
+                            w["user_id"],
+                            f"📉 Дешевле на {diff}% на Авито!\n"
+                            f"{esc((it.get('title') or 'Объявление')[:60])}\n"
+                            f"Было (твоя база): {money(base)} → стало: "
+                            f"<b>{money(price_u)}</b>",
+                            parse_mode=ParseMode.HTML,
+                            reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+                                InlineKeyboardButton(
+                                    text="🛒 Открыть на Авито", url=w["url"])]]))
+                    except Exception as e:
+                        log.warning("avito watch notify %s: %s",
+                                    w["user_id"], e)
+                store.avito_watch_update(w["user_id"], w["item_id"], price_u)
+                await asyncio.sleep(2)
         except Exception as e:
             log.error("watch_loop: %s", e)
         await asyncio.sleep(config.WATCH_INTERVAL_SEC)
@@ -951,6 +1028,7 @@ async def main() -> None:
     dp.callback_query.register(
         lambda q: q.answer(), F.data == "w_done")  # кнопка «✅ В подписке»
     dp.callback_query.register(on_ozon_watch_cb, F.data.startswith("oz:"))
+    dp.callback_query.register(on_avito_watch_cb, F.data.startswith("av:"))
     await bot.set_my_commands([
         BotCommand(command="start", description="Начать"),
         BotCommand(command="price", description="Следить за ценой артикула"),

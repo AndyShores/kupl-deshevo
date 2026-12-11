@@ -97,6 +97,12 @@ def region_from_url(url: str) -> str:
     return m.group(1) if m else "moskva"
 
 
+def item_id(url: str) -> int | None:
+    """ID объявления из ссылки: ..._8197489761."""
+    m = re.search(r"_(\d{6,})", url or "")
+    return int(m.group(1)) if m else None
+
+
 _QUERY_STOP = {
     "новый", "новая", "новое", "новые", "оригинал", "оригинальный",
     "копия", "реплика", "люкс", "premium", "премиум", "гарантия",

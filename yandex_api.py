@@ -35,11 +35,19 @@ ITEM_JS = r"""(function(){
   var rateMeta=q('meta[itemprop="ratingValue"]');
   var id=null, m=location.pathname.match(/\/(\d{6,20})(?:\/|$)/);
   if(m) id=m[1];
+  var pc=q('[data-auto="snippet-price-current"]'), payBadge=false;
+  if(pc){
+    var box=pc;
+    for(var i=0;i<4 && box.parentElement;i++) box=box.parentElement;
+    payBadge=Array.prototype.some.call(box.querySelectorAll('span'), function(s){
+      return (s.innerText||'').trim()==='Пэй';});
+  }
   return JSON.stringify({
     captcha: cap,
     id: id,
     title: (q('h1')||{}).innerText || null,
     price: tx('[data-auto="snippet-price-current"]'),
+    pay_badge: payBadge,
     old_price: tx('[data-auto="snippet-price-old"]'),
     rating: rateMeta ? rateMeta.getAttribute('content')
                      : tx('[data-auto="ratingValue"]'),
@@ -182,6 +190,7 @@ async def item(url: str, force: bool = False) -> dict:
         "title": title,
         "brand": (raw.get("brand") or "").strip(),
         "price_u": price_u,
+        "pay_badge": bool(raw.get("pay_badge")),
         "old_price_u": old_u if (old_u and old_u > price_u) else None,
         "rating": _to_float(raw.get("rating")),
         "rating_count": _to_int(raw.get("rating_count")),

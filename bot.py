@@ -461,6 +461,8 @@ async def scenario_yandex_item(message: Message, url: str) -> None:
             f"Яндекс Маркет · артикул <code>{esc(it.get('id') or '—')}</code> · "
             f"⭐ {esc(rating or '—')}, оценок {esc(rating_count or '—')}"]
     line = f"💰 Цена сейчас: <b>{money(price_u)}</b>"
+    if it.get("pay_badge"):
+        line += " (при оплате картой Яндекс Пэй)"
     if old_u:
         diff = round((1 - price_u / old_u) * 100)
         line += f" · было {money(old_u)} (−{diff}%)"

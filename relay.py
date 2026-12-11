@@ -323,11 +323,62 @@ async def handle_health(request: web.Request) -> web.Response:
                               "tabs": sorted(_tabs)})
 
 
+YANDEX_CAPTCHA_JS = r"""(function(){
+  var b=document.querySelector('.CheckboxCaptcha-Button, input.CheckboxCaptcha-Button');
+  if(!b) return null;
+  var r=b.getBoundingClientRect();
+  if(r.width<5||r.height<5) return null;
+  return JSON.stringify({x:Math.round(r.x+r.width/2),
+                         y:Math.round(r.y+r.height/2)});
+})()"""
+
+
+async def _try_solve_yandex_captcha(tab: dict) -> bool:
+    """SmartCaptcha-чекбокс: клик как мышью. True, если страница отпустила."""
+    try:
+        r = await _cdp.send("Runtime.evaluate",
+                            {"expression": YANDEX_CAPTCHA_JS,
+                             "returnByValue": True},
+                            session_id=tab["session_id"], timeout=15)
+        val = r.get("result", {}).get("value")
+        if not val:
+            return False
+        pos = json.loads(val)
+        x, y = int(pos["x"]), int(pos["y"])
+        await _cdp.send("Input.dispatchMouseEvent",
+                        {"type": "mouseMoved", "x": x - 30, "y": y - 20},
+                        session_id=tab["session_id"], timeout=15)
+        await asyncio.sleep(0.3)
+        await _cdp.send("Input.dispatchMouseEvent",
+                        {"type": "mouseMoved", "x": x, "y": y},
+                        session_id=tab["session_id"], timeout=15)
+        await asyncio.sleep(0.2)
+        await _cdp.send("Input.dispatchMouseEvent",
+                        {"type": "mousePressed", "x": x, "y": y,
+                         "button": "left", "clickCount": 1},
+                        session_id=tab["session_id"], timeout=15)
+        await asyncio.sleep(0.12)
+        await _cdp.send("Input.dispatchMouseEvent",
+                        {"type": "mouseReleased", "x": x, "y": y,
+                         "button": "left", "clickCount": 1},
+                        session_id=tab["session_id"], timeout=15)
+        await asyncio.sleep(7)
+        r2 = await _cdp.send("Runtime.evaluate",
+                             {"expression": "document.title",
+                              "returnByValue": True},
+                             session_id=tab["session_id"], timeout=15)
+        title = str(r2.get("result", {}).get("value") or "")
+        return "робот" not in title.lower()
+    except Exception as e:
+        log.warning("yandex captcha: %s", e)
+        return False
+
+
 async def dom_site(site: str, url: str, js: str, wait_ms: int) -> dict:
     """Навигация вкладки на url + выполнение JS в отрисованном DOM.
 
-    Для Яндекса вкладка создаётся лениво и сразу с нужным URL: лишняя
-    загрузка главной/поиска повышает шанс поймать SmartCaptcha.
+    Для Яндекса: вкладка создаётся лениво сразу с нужным URL; при SmartCaptcha
+    пробуем один раз решить чекбокс кликом (низкорисковые сессии проходят).
     """
     async with _tab_lock:
         for attempt in (1, 2):
@@ -362,6 +413,15 @@ async def dom_site(site: str, url: str, js: str, wait_ms: int) -> dict:
                 await _ensure_ready(force=True)
                 continue
             val = r.get("result", {}).get("value")
+            if site == "yandex" and val and '"captcha":true' in str(val):
+                log.info("yandex: SmartCaptcha — пробую чекбокс")
+                if await _try_solve_yandex_captcha(tab):
+                    r = await _cdp.send(
+                        "Runtime.evaluate",
+                        {"expression": js, "awaitPromise": True,
+                         "returnByValue": True},
+                        session_id=tab["session_id"], timeout=30)
+                    val = r.get("result", {}).get("value")
             if val is not None:
                 return {"ok": True, "value": val}
             await asyncio.sleep(3)

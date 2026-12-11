@@ -56,17 +56,21 @@ ITEM_JS = r"""(function(){
     url: location.href
   });})()"""
 
-SEARCH_JS = r"""(function(){
-  var body=document.body?document.body.innerText:'';
-  var cap=/не робот/i.test(document.title||'') ||
-          /Подтвердите, что запросы отправляли вы/i.test(body.slice(0,1500));
-  if(cap) return JSON.stringify({captcha:true, items:[]});
+SEARCH_JS = r"""(async function(){
+  var body=function(){return document.body?document.body.innerText:'';};
+  var isCap=function(){return /не робот/i.test(document.title||'') ||
+    /Подтвердите, что запросы отправляли вы/i.test(body().slice(0,1500));};
+  for(var i=0;i<10;i++){
+    if(document.querySelectorAll('[data-auto="searchOrganic"]').length>0 || isCap()) break;
+    await new Promise(function(r){setTimeout(r,1000);});
+  }
+  if(isCap()) return JSON.stringify({captcha:true, items:[]});
   var out=[], seen={};
   document.querySelectorAll('[data-auto="searchOrganic"]').forEach(function(card){
     var a=card.querySelector('[data-auto="snippet-link"]');
     if(!a) return;
     var href=a.getAttribute('href')||'';
-    var m=href.match(/\/(?:card|product--[^\/]+)\/(\d{6,20})/);
+    var m=href.match(/\/(?:card\/[^\/]+|product--[^\/]+)\/(\d{6,20})/);
     if(!m || seen[m[1]]) return;
     seen[m[1]]=1;
     var t=card.querySelector('[data-auto="snippet-title"]');
@@ -122,7 +126,7 @@ def _delivery_short(text) -> str:
 
 def url_id(url: str) -> str | None:
     """ID товара Маркета из /card/<slug>/<id> или /product--<slug>/<id>."""
-    m = re.search(r"/(?:card|product--[^/]+)/(\d{6,20})", url or "")
+    m = re.search(r"/(?:card/[^/]+|product--[^/]+)/(\d{6,20})", url or "")
     return m.group(1) if m else None
 
 

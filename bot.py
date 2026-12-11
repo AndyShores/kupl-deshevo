@@ -24,7 +24,8 @@ from aiogram.client.session.aiohttp import AiohttpSession
 from aiogram.enums import ParseMode
 from aiogram.exceptions import TelegramNetworkError
 from aiogram.filters import Command, CommandObject
-from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup, Message
+from aiogram.types import (BotCommand, CallbackQuery, InlineKeyboardButton,
+                           InlineKeyboardMarkup, Message)
 
 import config
 import store
@@ -68,6 +69,17 @@ def catalog_url(nm) -> str:
 
 def buy_kb(nm) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[[
+        InlineKeyboardButton(text="🛒 Купить на WB", url=catalog_url(nm))]])
+
+
+def buy_watch_kb(nm, subscribed: bool = False) -> InlineKeyboardMarkup:
+    """Кнопки карточки: следить за ценой (callback) + купить (ссылка)."""
+    watch_btn = (InlineKeyboardButton(text="✅ В подписке", callback_data="w_done")
+                 if subscribed else
+                 InlineKeyboardButton(text="🔔 Следить за ценой",
+                                      callback_data=f"w:{nm}"))
+    return InlineKeyboardMarkup(inline_keyboard=[[
+        watch_btn,
         InlineKeyboardButton(text="🛒 Купить на WB", url=catalog_url(nm))]])
 
 
@@ -212,13 +224,15 @@ async def scenario_item(message: Message, nm: int) -> None:
     if rv_list:
         sample = rv_list[0]["text"][:200]
         head.append(f"💬 Отзыв покупателей: «{esc(sample)}»")
-    await message.answer("\n".join(head), parse_mode=ParseMode.HTML,
-                         reply_markup=buy_kb(nm))
 
+    # вердикт LLM (фолбэк — шаблонный) — встраиваем в это же сообщение
     text = await verdict.item_verdict(name, brand, rating, feedbacks, price_u,
                                       min_price_u, history, rv_list, flags)
-    await message.answer("📋 <b>Стоит ли брать сейчас</b>\n" + md_safe(text),
-                         parse_mode=ParseMode.HTML)
+    head.append("\n📋 <b>Стоит ли брать сейчас</b>")
+    head.append(md_safe(text))
+
+    await message.answer("\n".join(head), parse_mode=ParseMode.HTML,
+                         reply_markup=buy_watch_kb(nm))
 
 
 # ---------------- сценарий «подбор» ----------------
@@ -287,27 +301,31 @@ async def scenario_search(message: Message, query: str) -> None:
 
     combined = list({r["nm"]: r for r in by_price + by_rating}.values())
     vtext = await verdict.search_verdict(query, combined)
-    await message.answer("🧭 <b>Что выбрать</b>\n" + esc(vtext),
+    await message.answer("🧭 <b>Что выбрать</b>\n" + md_safe(vtext),
                          parse_mode=ParseMode.HTML)
 
 
 # ---------------- команды ----------------
 
 START_TEXT = (
-    "👋 Привет! Я «Купить дешевле» — слежу за ценами на Wildberries.\n\n"
-    "• Пришли <b>ссылку на товар</b> или <b>артикул</b> — скажу, стоит ли брать "
-    "сейчас и где этот товар дешевле у других продавцов.\n"
-    "• Напиши <b>что ищешь</b> (например, «наушники до 3000») — подберу лучшие "
-    "варианты по цене и рейтингу.\n"
-    "• <code>/цена &lt;артикул&gt;</code> — подписаться на падение цены "
-    "(скажу, когда станет дешевле более чем на 10%).\n"
-    "• <code>/мои_подписки</code> — список подписок, <code>/отписаться "
-    "&lt;артикул|все&gt;</code> — убрать.\n\n"
-    "⚠️ История цен — та, что я накопил сам: чем чаще спрашиваешь, тем точнее."
+    "👋 Привет! Я «Купить дешевле» — помогаю не переплачивать на Wildberries.\n\n"
+    "• Пришли <b>ссылку на товар</b> (вида wildberries.ru/catalog/…) или <b>артикул</b> — "
+    "сравню цену с остальными продавцами этого же товара и скажу, брать сейчас или "
+    "подождать.\n"
+    "• Напиши <b>что ищешь</b> («наушники до 3000») — соберу лучшее по цене и рейтингу.\n"
+    "• <code>/цена &lt;артикул&gt;</code> или кнопка «Следить за ценой» — напишу, когда "
+    "подешевеет больше чем на 10%.\n"
+    "• <code>/мои_подписки</code> — что отслеживаю, <code>/отписаться &lt;артикул|все&gt;</code> — "
+    "остановить.\n\n"
+    "⚠️ Историю цен я коплю сам: чем чаще спрашивают товар, тем точнее прогноз «подождать»."
 )
 
 
 async def cmd_start(message: Message) -> None:
+    await message.answer(START_TEXT, parse_mode=ParseMode.HTML)
+
+
+async def cmd_help(message: Message) -> None:
     await message.answer(START_TEXT, parse_mode=ParseMode.HTML)
 
 
@@ -338,8 +356,33 @@ async def cmd_price(message: Message, command: CommandObject) -> None:
     name = (card_data or {}).get("name") or f"Товар {nm}"
     await message.answer(
         f"🔔 Подписал тебя на цену «{esc(name[:60])}». База: <b>{money(price_u)}</b>. "
-        f"Проверяю каждые 30 минут, напишу при падении более {config.WATCH_DROP_PCT:.0f}%.",
-        parse_mode=ParseMode.HTML, reply_markup=buy_kb(nm))
+        f"Проверяю каждые {config.WATCH_INTERVAL_SEC // 60} минут, напишу при "
+        f"падении более {config.WATCH_DROP_PCT:.0f}%.",
+        parse_mode=ParseMode.HTML, reply_markup=buy_watch_kb(nm, subscribed=True))
+
+
+async def on_watch_cb(query: CallbackQuery) -> None:
+    """Кнопка «🔔 Следить за ценой» на карточке товара."""
+    nm = int(query.data.split(":", 1)[1])
+    card_data = None
+    try:
+        card_data, _ = await wb_api.card(nm)
+    except wb_api.WbError:
+        pass
+    price_u = _pick_price(nm, card_data)
+    if not price_u:
+        try:
+            price_u = await find_live_price(nm, (card_data or {}).get("name"))
+        except wb_api.WbError:
+            pass
+    if not price_u:
+        await query.answer("Сейчас не вижу цену — попробуй через пару минут")
+        return
+    added = store.watch_add(query.from_user.id, nm, price_u)
+    await query.answer("Уже в подписке" if not added else "Готово — сообщу при падении цены")
+    title = (card_data or {}).get("name") or f"Товар {nm}"
+    await query.message.answer(  # отдельное подтверждение, чтоб кнопку не трогать
+        f"🔔 Слежу за «{esc(title[:60])}», база {money(price_u)}.")
 
 
 async def cmd_mysubs(message: Message) -> None:
@@ -476,11 +519,22 @@ async def main() -> None:
     PID.write_text(str(os.getpid()), encoding="ascii")
     dp = Dispatcher()
     dp.message.register(cmd_start, Command("start"))
+    dp.message.register(cmd_help, Command("help", "помощь"))
     dp.message.register(cmd_price, Command("цена", "price"))
     dp.message.register(cmd_mysubs, Command("мои_подписки", "subs"))
     dp.message.register(cmd_unsub, Command("отписаться", "unsub"))
     dp.message.register(on_text, F.text)
     dp.message.register(lambda m: m.answer("Пришли текст или ссылку 🙂"), ~F.text)
+    dp.callback_query.register(on_watch_cb, F.data.startswith("w:"))
+    dp.callback_query.register(
+        lambda q: q.answer(), F.data == "w_done")  # кнопка «✅ В подписке»
+    await bot.set_my_commands([
+        BotCommand(command="start", description="Начать"),
+        BotCommand(command="цена", description="Следить за ценой артикула"),
+        BotCommand(command="мои_подписки", description="Мои подписки"),
+        BotCommand(command="отписаться", description="Отписаться (артикул или все)"),
+        BotCommand(command="help", description="Помощь"),
+    ])
     task = asyncio.create_task(watch_loop(bot))
     try:
         await bot.delete_webhook(drop_pending_updates=True)

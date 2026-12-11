@@ -11,7 +11,9 @@ import config
 log = logging.getLogger("verdict")
 
 SYS_PROMPT = ("ты аналитик цен Wildberries, отвечай по-русски, до 900 символов, "
-              "без воды, давай конкретные рекомендации по цифрам")
+              "без воды, давай конкретные рекомендации по цифрам. "
+              "Отвечай только обычным текстом без markdown-разметки "
+              "(без звёздочек и других символов форматирования)")
 
 
 def money(price_u) -> str:
@@ -73,6 +75,9 @@ def build_item_prompt(name: str, brand: str, rating, feedbacks,
     ]
     if price_u:
         parts.append(f"Цена сейчас: {money(price_u)}.")
+    elif min_price_u:
+        parts.append("У основного продавца товар сейчас недоступен, "
+                     f"минимальная цена у дубликатов: {money(min_price_u)}.")
     if min_price_u and price_u and min_price_u < price_u:
         diff = round((1 - min_price_u / price_u) * 100)
         parts.append(f"Минимум по дубликатам того же товара: "
@@ -94,6 +99,9 @@ def fallback_item_verdict(name, brand, rating, feedbacks, price_u, min_price_u,
     lines = [f"📉 {name} ({brand or 'no-name'})"]
     if price_u:
         lines.append(f"Цена сейчас: {money(price_u)}")
+    elif min_price_u:
+        lines.append("💤 У основного продавца сейчас нет наличия.")
+        lines.append(f"💰 У дубликатов этот товар есть от {money(min_price_u)}.")
     if min_price_u and price_u and min_price_u < price_u:
         diff = round((1 - min_price_u / price_u) * 100)
         lines.append(f"💡 Тот же товар у других продавцов: {money(min_price_u)} — "

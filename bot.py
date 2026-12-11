@@ -39,6 +39,8 @@ TEST = os.getenv("TEST") == "1"
 
 NM_RE = re.compile(r"wildberries\.ru/catalog/(\d+)", re.I)
 ART_RE = re.compile(r"^\d{6,12}$")
+OZON_RE = re.compile(r"ozon\.(?:ru|by|kz)/product/(\d+)", re.I)
+URL_RE = re.compile(r"https?://\S+", re.I)
 
 CACHE_NOTE = "🕒 Данные на {t} (кеш), точность может отставать."
 
@@ -49,12 +51,17 @@ def cache_note(ts: float | None) -> str:
     return CACHE_NOTE.format(t=datetime.fromtimestamp(ts).strftime("%H:%M"))
 
 def md_safe(text: str) -> str:
-    """Текст LLM -> безопасный HTML: markdown-акценты превращаем в теги."""
+    """Текст LLM -> безопасный HTML для Telegram: пары ** и * превращаем в
+    теги, битые/одиночные звёздочки вычищаем полностью (они не должны быть
+    видны пользователю)."""
     out = html.escape(text or "")
+    out = out.replace("***", "")                       # тройные — в корзину сразу
     out = re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", out, flags=re.S)
-    out = re.sub(r"(?<!\*)\*(?!\*)([^\n*]+?)\*(?!\*)", r"<i>\1</i>", out)
+    out = re.sub(r"(?<!\*)\*([^*\s][^*\n]*?)\*(?!\*)", r"<i>\1</i>", out)
     out = re.sub(r"`([^`\n]+)`", r"<code>\1</code>", out)
-    out = re.sub(r"^#{1,4}\s*", "", out, flags=re.M)
+    out = out.replace("*", "")                         # любые остатки звёздочек
+    out = re.sub(r"^#{1,6}\s*", "", out, flags=re.M)
+    out = re.sub(r"[ \t]{2,}", " ", out)
     return out
 
 
@@ -201,19 +208,21 @@ async def scenario_item(message: Message, nm: int) -> None:
     head = [f"🛍 <b>{esc(name)}</b>",
             f"Артикул: <code>{nm}</code> · бренд: {esc(brand or '—')} · "
             f"⭐ {esc(rating or '—')}, отзывов {esc(feedbacks or 0)}"]
-    if price_u:
-        head.append(f"💰 Цена сейчас: <b>{money(price_u)}</b>")
-    else:
-        head.append("💰 Цену по этому артикулу сейчас не видно "
-                    "(цен нет в карточке WB, а поиск не дал точного совпадения).")
-    if min_price_u and price_u and min_price_u < price_u:
+    if price_u and min_price_u and min_price_u < price_u:
         diff = round((1 - min_price_u / price_u) * 100)
         who = esc(min_item.get("name") or min_item.get("supplier") or "другой продавец")
+        head.append(f"💰 Цена сейчас: <b>{money(price_u)}</b>")
         head.append(f"🔻 Дешевле у дубликата: {money(min_price_u)} (−{diff}%) — {who}")
-    elif min_price_u and not price_u:
-        head.append(f"🔻 Минимальная цена по дубликатам: {money(min_price_u)}")
+    elif price_u:
+        head.append(f"💰 Цена сейчас: <b>{money(price_u)}</b>")
+        if min_price_u:
+            head.append("✅ Это минимальная цена среди дубликатов товара.")
     elif min_price_u:
-        head.append("✅ Это минимальная цена среди дубликатов товара.")
+        head.append("💤 У основного продавца сейчас нет в наличии.")
+        head.append(f"💰 Минимальная цена у дубликатов: <b>{money(min_price_u)}</b>")
+    else:
+        head.append("💰 Цены сейчас не видно: в карточке WB её нет, и поиск "
+                    "не дал совпадения — похоже, позиция снята с продажи.")
     if dup_err:
         head.append("⚠️ Дубликаты сейчас недоступны — проверю позже.")
     _ts_alive = [t for t in (card_ts, dup_ts, rv_ts) if t]
@@ -347,6 +356,14 @@ async def cmd_price(message: Message, command: CommandObject) -> None:
         except wb_api.WbError:
             pass
     if not price_u:
+        cd = card_data or {}
+        if cd.get("matchId") and cd.get("supplierId"):
+            try:
+                dup, _ = await wb_api.duplicates(cd["matchId"], nm, cd["supplierId"])
+                price_u = (dup or {}).get("minimal_price")
+            except wb_api.WbError:
+                pass
+    if not price_u:
         store.signal_refresh()
         await message.answer(
             f"Не вижу сейчас цену артикула {nm} — не могу взять её за базу. "
@@ -375,6 +392,14 @@ async def on_watch_cb(query: CallbackQuery) -> None:
             price_u = await find_live_price(nm, (card_data or {}).get("name"))
         except wb_api.WbError:
             pass
+    if not price_u:
+        cd = card_data or {}
+        if cd.get("matchId") and cd.get("supplierId"):
+            try:
+                dup, _ = await wb_api.duplicates(cd["matchId"], nm, cd["supplierId"])
+                price_u = (dup or {}).get("minimal_price")
+            except wb_api.WbError:
+                pass
     if not price_u:
         await query.answer("Сейчас не вижу цену — попробуй через пару минут")
         return
@@ -424,6 +449,19 @@ async def on_text(message: Message) -> None:
         return
     if ART_RE.match(text):
         await scenario_item(message, int(text))
+        return
+    om = OZON_RE.search(text)
+    if om:
+        await message.answer(
+            f"🧩 Это ссылка на Ozon (артикул {om.group(1)}). Пока я умею "
+            "только Wildberries — Ozon в разработке и скоро появится. "
+            "Пришли пока артикул WB (вид wildberries.ru/catalog/…) или "
+            "напиши, что ищешь.")
+        return
+    if URL_RE.search(text):
+        await message.answer(
+            "Ссылки я понимаю только с Wildberries — пришли ссылку вида "
+            "wildberries.ru/catalog/… или артикул из карточки WB.")
         return
     await scenario_search(message, text[:120])
 

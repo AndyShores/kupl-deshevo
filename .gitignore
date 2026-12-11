@@ -1,5 +1,7 @@
 .env
 edge-profile/
+edge-relay-profile/
+avito-cookies.json
 *.db
 *.db-wal
 *.db-shm

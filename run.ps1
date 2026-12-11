@@ -20,5 +20,6 @@ function Start-One($script, $pidName, $logName) {
     else { "${pidName}: запущен, pid-файл ещё не создан (см. $logName)" }
 }
 
+Start-One "relay.py" "relay.pid" "relay.log"
 Start-One "token_daemon.py" "token_daemon.pid" "token_daemon.log"
 Start-One "bot.py" "bot.pid" "bot.log"

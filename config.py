@@ -83,6 +83,21 @@ WB_QUERY = (
 )
 WB_BASE = "https://www.wildberries.ru"
 
+# --- Ozon/Avito browser relay ---
+RELAY_PORT = int(os.getenv("RELAY_PORT", "9077"))
+RELAY_CDP_PORT = int(os.getenv("RELAY_CDP_PORT", "9335"))
+EDGE_RELAY_PROFILE_DIR = PROJECT_DIR / "edge-relay-profile"
+RELAY_URL = f"http://127.0.0.1:{RELAY_PORT}"
+OZON_BASE = "https://www.ozon.ru"
+AVITO_BASE = "https://www.avito.ru"
+AVITO_COOKIES_FILE = PROJECT_DIR / "avito-cookies.json"
+OZON_FETCH_TIMEOUT = float(os.getenv("OZON_FETCH_TIMEOUT", "60"))
+
+# --- кеш Ozon (секунды) ---
+OZON_CARD_TTL = int(os.getenv("OZON_CARD_TTL", "10800"))
+OZON_SELLERS_TTL = int(os.getenv("OZON_SELLERS_TTL", "3600"))
+OZON_REVIEWS_TTL = int(os.getenv("OZON_REVIEWS_TTL", "86400"))
+
 # TTL куки-токена (фактическая жизнь 25–35 мин; берём консервативно)
 TOKEN_TTL_SEC = int(os.getenv("TOKEN_TTL_SEC", "1200"))
 # Как часто демон переснимает/продлевает куки
@@ -109,3 +124,4 @@ WATCH_DROP_PCT = float(os.getenv("WATCH_DROP_PCT", "10"))
 
 def ensure_dirs() -> None:
     EDGE_PROFILE_DIR.mkdir(exist_ok=True)
+    EDGE_RELAY_PROFILE_DIR.mkdir(exist_ok=True)

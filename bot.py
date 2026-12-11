@@ -28,6 +28,7 @@ from aiogram.types import (BotCommand, CallbackQuery, InlineKeyboardButton,
                            InlineKeyboardMarkup, Message)
 
 import config
+import ozon_api
 import store
 import verdict
 import wb_api
@@ -88,6 +89,21 @@ def buy_watch_kb(nm, subscribed: bool = False) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[[
         watch_btn,
         InlineKeyboardButton(text="🛒 Купить на WB", url=catalog_url(nm))]])
+
+
+def ozon_url(sku) -> str:
+    return f"https://www.ozon.ru/product/{sku}/"
+
+
+def ozon_kb(sku, subscribed: bool = False) -> InlineKeyboardMarkup:
+    """Кнопки карточки Ozon."""
+    watch_btn = (InlineKeyboardButton(text="✅ В подписке", callback_data="w_done")
+                 if subscribed else
+                 InlineKeyboardButton(text="🔔 Следить за ценой",
+                                      callback_data=f"oz:{sku}"))
+    return InlineKeyboardMarkup(inline_keyboard=[[
+        watch_btn,
+        InlineKeyboardButton(text="🛒 Купить на Ozon", url=ozon_url(sku))]])
 
 
 def risk_flags(brand, rating, feedbacks) -> list[str]:
@@ -244,6 +260,74 @@ async def scenario_item(message: Message, nm: int) -> None:
                          reply_markup=buy_watch_kb(nm))
 
 
+# ---------------- сценарий «карточка Ozon» ----------------
+
+async def scenario_ozon_item(message: Message, sku: int) -> None:
+    await message.answer("🔎 Смотрю товар на Ozon…")
+    try:
+        card_data = await ozon_api.card(sku)
+    except ozon_api.OzonError as e:
+        await message.answer(
+            f"😕 Ozon сейчас не отвечает ({esc(str(e)[:100])}). "
+            "Попробуй через пару минут.")
+        return
+
+    name = card_data.get("name") or f"Товар {sku}"
+    brand = card_data.get("brand") or ""
+    rating = card_data.get("rating")
+    feedbacks = card_data.get("feedbacks")
+    price_u = card_data.get("price_u")
+    card_price = card_data.get("card_price_u")
+
+    sellers = None
+    try:
+        sellers = await ozon_api.sellers(sku)
+    except ozon_api.OzonError:
+        pass
+    min_u = (sellers or {}).get("min_price_u")
+    cnt = (sellers or {}).get("count") or 0
+
+    rv = []
+    try:
+        rv = (await ozon_api.reviews(sku)).get("reviews") or []
+    except ozon_api.OzonError:
+        pass
+
+    head = [f"🛍 <b>{esc(name)}</b>",
+            f"Ozon · артикул <code>{sku}</code> · бренд: {esc(brand or '—')} · "
+            f"⭐ {esc(rating or '—')}, отзывов {esc(feedbacks or 0)}"]
+    if price_u:
+        line = f"💰 Цена сейчас: <b>{money(price_u)}</b>"
+        if card_price and card_price < price_u:
+            line += f" · с картой Ozon: {money(card_price)}"
+        head.append(line)
+    elif card_price:
+        head.append(f"💰 Цена с картой Ozon: <b>{money(card_price)}</b>")
+    else:
+        head.append("💰 Цену сейчас Ozon не показывает.")
+    if card_data.get("available") is False:
+        head.append("⚠️ Сейчас нет в наличии.")
+    if min_u and price_u and min_u < price_u:
+        head.append(f"🔻 У других продавцов: {money(min_u)} ({cnt} предл.)")
+    elif min_u and cnt:
+        head.append(f"🔻 Ещё {cnt} предложений от {money(min_u)}")
+    flags = risk_flags(brand, rating, feedbacks)
+    for f in flags:
+        head.append("⚠️ " + esc(f))
+    if rv:
+        sample = (rv[0].get("text") or "")[:200]
+        if sample:
+            head.append(f"💬 Отзыв покупателя: «{esc(sample)}»")
+
+    text = await verdict.item_verdict(name, brand, rating, feedbacks, price_u,
+                                      min_u, [], rv, flags)
+    head.append("\n📋 <b>Стоит ли брать сейчас</b>")
+    head.append(md_safe(text))
+
+    await message.answer("\n".join(head), parse_mode=ParseMode.HTML,
+                         reply_markup=ozon_kb(sku))
+
+
 # ---------------- сценарий «подбор» ----------------
 
 def norm_product(p: dict) -> dict:
@@ -318,14 +402,13 @@ async def scenario_search(message: Message, query: str) -> None:
 
 START_TEXT = (
     "👋 Привет! Я «Купи дешевле» — твой помощник, который не даёт переплачивать "
-    "на Wildberries.\n\n"
-    "Пришли <b>ссылку на товар или артикул</b> — сравню цены всех продавцов этого же "
+    "на Wildberries и Ozon.\n\n"
+    "Пришли <b>ссылку на товар</b> или артикул — сравню цены всех продавцов этого же "
     "товара, проверю отзывы на накрутки и скажу, брать сейчас или подождать.\n"
     "Напиши, <b>что ищешь</b> («наушники до 3000») — соберу лучшее по цене и рейтингу.\n"
     "Кнопка <b>«🔔 Следить за ценой»</b> или <code>/цена &lt;артикул&gt;</code> — сообщу, "
     "когда цена упадёт больше чем на 10%.\n\n"
-    "⚙️ Вердикты считаю по живым ценам, отзывам и нашей истории наблюдений. "
-    "Ozon — скоро."
+    "⚙️ Вердикты считаю по живым ценам, отзывам и нашей истории наблюдений."
 )
 
 
@@ -409,17 +492,46 @@ async def on_watch_cb(query: CallbackQuery) -> None:
         f"🔔 Слежу за «{esc(title[:60])}», база {money(price_u)}.")
 
 
+async def on_ozon_watch_cb(query: CallbackQuery) -> None:
+    """Кнопка «🔔 Следить за ценой» на карточке Ozon."""
+    sku = int(query.data.split(":", 1)[1])
+    card_data = None
+    try:
+        card_data = await ozon_api.card(sku)
+    except ozon_api.OzonError:
+        pass
+    price_u = ((card_data or {}).get("price_u")
+               or (card_data or {}).get("card_price_u"))
+    if not price_u:
+        await query.answer("Сейчас не вижу цену — попробуй через пару минут")
+        return
+    added = store.ozon_watch_add(query.from_user.id, sku, price_u)
+    await query.answer("Уже в подписке" if not added else "Готово — сообщу при падении цены")
+    title = (card_data or {}).get("name") or f"Ozon {sku}"
+    await query.message.answer(
+        f"🔔 Слежу за «{esc(title[:60])}» на Ozon, база {money(price_u)}.")
+
+
 async def cmd_mysubs(message: Message) -> None:
-    rows = [w for w in store.watch_list() if w["user_id"] == message.from_user.id]
-    if not rows:
-        await message.answer("Подписок нет. Добавь: /цена <артикул>")
+    uid = message.from_user.id
+    wb_rows = [w for w in store.watch_list() if w["user_id"] == uid]
+    oz_rows = [w for w in store.ozon_watch_list() if w["user_id"] == uid]
+    if not wb_rows and not oz_rows:
+        await message.answer("Подписок нет. Добавь: /цена <артикул> или кнопкой на карточке.")
         return
     lines = ["<b>Мои подписки:</b>"]
-    for w in rows:
+    for w in wb_rows:
         base = money(w["base_price_u"])
         last = money(w["last_price_u"]) if w["last_price_u"] else "—"
         lines.append(f"• <a href=\"{catalog_url(w['nm'])}\"><code>{w['nm']}</code></a>: "
                      f"база {base}, последняя {last}")
+    if oz_rows:
+        lines.append("\n<b>Ozon:</b>")
+        for w in oz_rows:
+            base = money(w["base_price_u"])
+            last = money(w["last_price_u"]) if w["last_price_u"] else "—"
+            lines.append(f"• <a href=\"{ozon_url(w['sku'])}\"><code>{w['sku']}</code></a>: "
+                         f"база {base}, последняя {last}")
     await message.answer("\n".join(lines), parse_mode=ParseMode.HTML)
 
 
@@ -429,9 +541,12 @@ async def cmd_unsub(message: Message, command: CommandObject) -> None:
         await message.answer("Так: /отписаться 734458915 или /отписаться все")
         return
     if arg.lower() in ("все", "all"):
-        n = store.watch_remove(message.from_user.id)
+        n = (store.watch_remove(message.from_user.id)
+             + store.ozon_watch_remove(message.from_user.id))
     elif arg.isdigit():
-        n = store.watch_remove(message.from_user.id, int(arg))
+        nm = int(arg)
+        n = (store.watch_remove(message.from_user.id, nm)
+             + store.ozon_watch_remove(message.from_user.id, nm))
     else:
         await message.answer("Нужен артикул или слово «все».")
         return
@@ -451,11 +566,7 @@ async def on_text(message: Message) -> None:
         return
     om = OZON_RE.search(text)
     if om:
-        await message.answer(
-            f"🧩 Это ссылка на Ozon (артикул {om.group(1)}). Пока я умею "
-            "только Wildberries — Ozon в разработке и скоро появится. "
-            "Пришли пока артикул WB (вид wildberries.ru/catalog/…) или "
-            "напиши, что ищешь.")
+        await scenario_ozon_item(message, int(om.group(1)))
         return
     if URL_RE.search(text):
         await message.answer(
@@ -502,6 +613,36 @@ async def watch_loop(bot: Bot) -> None:
                         log.warning("watch notify %s: %s", w["user_id"], e)
                 store.watch_update(w["user_id"], nm, price_u)
                 await asyncio.sleep(2)
+
+            # Ozon-подписки проверяем через браузерный релей
+            for w in store.ozon_watch_list():
+                sku = w["sku"]
+                try:
+                    card_data = await ozon_api.card(sku, force=True)
+                except ozon_api.OzonError:
+                    continue
+                price_u = (card_data.get("price_u")
+                           or card_data.get("card_price_u"))
+                if not price_u:
+                    continue
+                base = w["base_price_u"] or price_u
+                if price_u <= base * (1 - config.WATCH_DROP_PCT / 100):
+                    diff = round((1 - price_u / base) * 100)
+                    try:
+                        await bot.send_message(
+                            w["user_id"],
+                            f"📉 Дешевле на {diff}% на Ozon!\n"
+                            f"{esc((card_data.get('name') or f'Ozon {sku}')[:60])}\n"
+                            f"Было (твоя база): {money(base)} → стало: "
+                            f"<b>{money(price_u)}</b>",
+                            parse_mode=ParseMode.HTML,
+                            reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+                                InlineKeyboardButton(text="🛒 Купить на Ozon",
+                                                     url=ozon_url(sku))]]))
+                    except Exception as e:
+                        log.warning("ozon watch notify %s: %s", w["user_id"], e)
+                store.ozon_watch_update(w["user_id"], sku, price_u)
+                await asyncio.sleep(3)
         except Exception as e:
             log.error("watch_loop: %s", e)
         await asyncio.sleep(config.WATCH_INTERVAL_SEC)
@@ -565,6 +706,7 @@ async def main() -> None:
     dp.callback_query.register(on_watch_cb, F.data.startswith("w:"))
     dp.callback_query.register(
         lambda q: q.answer(), F.data == "w_done")  # кнопка «✅ В подписке»
+    dp.callback_query.register(on_ozon_watch_cb, F.data.startswith("oz:"))
     await bot.set_my_commands([
         BotCommand(command="start", description="Начать"),
         BotCommand(command="price", description="Следить за ценой артикула"),

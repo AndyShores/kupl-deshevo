@@ -60,6 +60,31 @@ CREATE TABLE IF NOT EXISTS watches(
     updated_ts REAL NOT NULL,
     UNIQUE(user_id, nm)
 );
+CREATE TABLE IF NOT EXISTS ozon_card_cache(
+    sku INTEGER PRIMARY KEY,
+    ts REAL NOT NULL,
+    payload_json TEXT
+);
+CREATE TABLE IF NOT EXISTS ozon_sellers_cache(
+    sku INTEGER PRIMARY KEY,
+    ts REAL NOT NULL,
+    payload_json TEXT
+);
+CREATE TABLE IF NOT EXISTS ozon_reviews_cache(
+    sku INTEGER PRIMARY KEY,
+    ts REAL NOT NULL,
+    payload_json TEXT
+);
+CREATE TABLE IF NOT EXISTS ozon_watches(
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL,
+    sku INTEGER NOT NULL,
+    base_price_u INTEGER NOT NULL,
+    last_price_u INTEGER,
+    created_ts REAL NOT NULL,
+    updated_ts REAL NOT NULL,
+    UNIQUE(user_id, sku)
+);
 """
 
 
@@ -315,6 +340,63 @@ def watch_remove(user_id: int, nm: int | None = None) -> int:
             cur = con.execute("DELETE FROM watches WHERE user_id=?", (user_id,))
         else:
             cur = con.execute("DELETE FROM watches WHERE user_id=? AND nm=?", (user_id, nm))
+        con.commit()
+        return cur.rowcount
+    finally:
+        con.close()
+
+
+# ---------------- подписки Ozon (аналогично WB) ----------------
+
+def ozon_watch_add(user_id: int, sku: int, base_price_u: int) -> bool:
+    now = time.time()
+    con = db()
+    try:
+        cur = con.execute(
+            "INSERT INTO ozon_watches(user_id, sku, base_price_u, last_price_u, created_ts, updated_ts) "
+            "VALUES(?,?,?,?,?,?) ON CONFLICT(user_id, sku) DO UPDATE SET "
+            "base_price_u=excluded.base_price_u, last_price_u=excluded.last_price_u, "
+            "updated_ts=excluded.updated_ts",
+            (user_id, sku, base_price_u, base_price_u, now, now),
+        )
+        con.commit()
+        return cur.lastrowid is not None
+    finally:
+        con.close()
+
+
+def ozon_watch_list() -> list[dict]:
+    con = db()
+    try:
+        rows = con.execute(
+            "SELECT user_id, sku, base_price_u, last_price_u FROM ozon_watches"
+        ).fetchall()
+    finally:
+        con.close()
+    return [dict(zip(("user_id", "sku", "base_price_u", "last_price_u"), r))
+            for r in rows]
+
+
+def ozon_watch_update(user_id: int, sku: int, last_price_u: int) -> None:
+    con = db()
+    try:
+        con.execute(
+            "UPDATE ozon_watches SET last_price_u=?, updated_ts=? WHERE user_id=? AND sku=?",
+            (last_price_u, time.time(), user_id, sku),
+        )
+        con.commit()
+    finally:
+        con.close()
+
+
+def ozon_watch_remove(user_id: int, sku: int | None = None) -> int:
+    con = db()
+    try:
+        if sku is None:
+            cur = con.execute("DELETE FROM ozon_watches WHERE user_id=?", (user_id,))
+        else:
+            cur = con.execute("DELETE FROM ozon_watches WHERE user_id=? AND sku=?",
+                              (user_id, sku))
         con.commit()
         return cur.rowcount
     finally:

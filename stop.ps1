@@ -17,6 +17,7 @@ function Stop-One($pidName) {
 }
 
 Stop-One "bot.pid"
+Stop-One "relay.pid"          # релей: taskkill /T закроет и его Edge
 Stop-One "token_daemon.pid"   # сам демон при SIGTERM закрывает свой Edge
 # добить Edge, если остался осиротевшим
 $EdgePid = Join-Path $Project "edge.pid"

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import sqlite3
 import threading
@@ -10,6 +11,8 @@ import time
 from pathlib import Path
 
 import config
+
+log = logging.getLogger(__name__)
 
 _lock = threading.RLock()
 
@@ -188,6 +191,20 @@ CREATE TABLE IF NOT EXISTS user_pay_prefs(
     pending_method TEXT,
     ts REAL
 );
+-- Статистика пользования (13.12.2026): все события бота для /stats.
+-- ts — unix-секунды (целые), чтобы дневная группировка была детерминированной.
+CREATE TABLE IF NOT EXISTS events(
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts INTEGER NOT NULL,
+    user_id INTEGER,
+    event TEXT NOT NULL,
+    platform TEXT,
+    city TEXT,
+    method TEXT,
+    payload TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_events_event_ts ON events(event, ts);
+CREATE INDEX IF NOT EXISTS idx_events_user_ts ON events(user_id, ts);
 """
 
 
@@ -982,3 +999,135 @@ def pay_pending_clear(user_id: int) -> None:
         con.commit()
     finally:
         con.close()
+
+
+# ---------------- статистика пользования (события) ----------------
+
+def event_log(user_id: int | None, event: str, platform: str | None = None,
+              city: str | None = None, method: str | None = None,
+              payload: str | None = None) -> None:
+    """Записать одно событие для /stats. НИКОГДА не бросает исключений —
+    статистика не должна ронять хендлеры."""
+    try:
+        con = db()
+        try:
+            con.execute(
+                "INSERT INTO events(ts, user_id, event, platform, city, "
+                "method, payload) VALUES(?,?,?,?,?,?,?)",
+                (int(time.time()), user_id, event, platform, city, method,
+                 payload))
+            con.commit()
+        finally:
+            con.close()
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _events_since(days: int) -> int:
+    """Unix-граница периода «последние N дней»."""
+    return int(time.time()) - int(days) * 86400
+
+
+def stats_period(days: int) -> dict:
+    """Уникальные пользователи, всего событий и счётчики по типам за период."""
+    since = _events_since(days)
+    con = db()
+    try:
+        users, total = con.execute(
+            "SELECT COUNT(DISTINCT user_id), COUNT(*) FROM events "
+            "WHERE ts>=?", (since,)).fetchone()
+        by_event = dict(con.execute(
+            "SELECT event, COUNT(*) FROM events WHERE ts>=? "
+            "GROUP BY event", (since,)).fetchall())
+    finally:
+        con.close()
+    return {"users": users or 0, "events": total or 0,
+            "by_event": by_event}
+
+
+def stats_dau(days: int = 7) -> float:
+    """DAU: среднее дневных уникальных пользователей за последние N дней."""
+    con = db()
+    try:
+        rows = con.execute(
+            "SELECT COUNT(DISTINCT user_id) FROM events "
+            "WHERE ts>=? GROUP BY ts/86400", (_events_since(days),)
+        ).fetchall()
+    finally:
+        con.close()
+    if not rows:
+        return 0.0
+    return round(sum(r[0] for r in rows) / len(rows), 2)
+
+
+def stats_wau(days: int = 7) -> int:
+    """WAU: уникальные пользователи за последние N дней."""
+    con = db()
+    try:
+        row = con.execute(
+            "SELECT COUNT(DISTINCT user_id) FROM events WHERE ts>=?",
+            (_events_since(days),)).fetchone()
+    finally:
+        con.close()
+    return row[0] or 0
+
+
+FUNNEL_EVENTS = ("start", "card", "compare", "watch_add", "pay_start",
+                 "pay_ok")
+
+
+def stats_funnel(days: int = 30) -> dict:
+    """Воронка start → card → compare → watch_add → pay_start → pay_ok."""
+    since = _events_since(days)
+    con = db()
+    try:
+        rows = dict(con.execute(
+            "SELECT event, COUNT(*) FROM events WHERE ts>=? AND event IN ("
+            + ",".join("?" * len(FUNNEL_EVENTS)) + ") GROUP BY event",
+            (since, *FUNNEL_EVENTS)).fetchall())
+    finally:
+        con.close()
+    return {e: rows.get(e, 0) for e in FUNNEL_EVENTS}
+
+
+def stats_platforms(days: int = 30) -> dict:
+    """Разрез по площадкам (wb/ozon/avito/yandex): события и уникальные
+    пользователи за период."""
+    since = _events_since(days)
+    con = db()
+    try:
+        rows = con.execute(
+            "SELECT platform, COUNT(*), COUNT(DISTINCT user_id) FROM events "
+            "WHERE ts>=? AND platform IS NOT NULL AND platform<>'' "
+            "GROUP BY platform", (since,)).fetchall()
+    finally:
+        con.close()
+    return {r[0]: {"events": r[1], "users": r[2]} for r in rows}
+
+
+def stats_cities(limit: int = 10, days: int = 30) -> list:
+    """Топ-N городов по числу уникальных пользователей (город не пустой)."""
+    con = db()
+    try:
+        rows = con.execute(
+            "SELECT city, COUNT(DISTINCT user_id) AS u FROM events "
+            "WHERE ts>=? AND city IS NOT NULL AND TRIM(city)<>'' "
+            "GROUP BY city ORDER BY u DESC, city ASC LIMIT ?",
+            (_events_since(days), int(limit))).fetchall()
+    finally:
+        con.close()
+    return [(r[0], r[1]) for r in rows]
+
+
+def prune_events(keep_days: int) -> None:
+    """Удалить события старше keep_days дней. Не бросает исключений."""
+    try:
+        con = db()
+        try:
+            con.execute("DELETE FROM events WHERE ts<?",
+                        (_events_since(keep_days),))
+            con.commit()
+        finally:
+            con.close()
+    except Exception:  # noqa: BLE001
+        pass

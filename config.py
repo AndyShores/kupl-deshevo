@@ -168,6 +168,8 @@ AUTO_COMPARE = os.getenv("AUTO_COMPARE", "1") == "1"
 # Город для сравнения доставки и сроков, пока пользователь не ответил на
 # вопрос при /start (или не задал /city).
 DEFAULT_CITY = os.getenv("DEFAULT_CITY", "Москва")
+# Сколько дней хранить события статистики (таблица events, /stats).
+EVENTS_KEEP_DAYS = int(os.getenv("EVENTS_KEEP_DAYS", "90"))
 
 
 def ensure_dirs() -> None:

@@ -473,6 +473,7 @@ async def scenario_item(message: Message, nm: int) -> None:
     await message.answer("\n".join(head), parse_mode=ParseMode.HTML,
                          reply_markup=None if config.AUTO_COMPARE
                          else buy_watch_kb(nm))
+    store.event_log(message.from_user.id, "card", platform="wb")
     text = await verdict.item_verdict(name, brand, rating, feedbacks, price_u,
                                       min_price_u, history, rv_list, flags,
                                       params_text=wb_params)
@@ -560,6 +561,7 @@ async def scenario_ozon_item(message: Message, sku: int) -> None:
     await message.answer("\n".join(head), parse_mode=ParseMode.HTML,
                          reply_markup=None if config.AUTO_COMPARE
                          else ozon_kb(sku))
+    store.event_log(message.from_user.id, "card", platform="ozon")
     specs_text = card_data.get("characteristics") or ""
     text = await verdict.item_verdict(name, brand, rating, feedbacks, eff_u,
                                       min_u, [], rv, flags,
@@ -629,6 +631,7 @@ async def scenario_yandex_item(message: Message, url: str) -> None:
     await message.answer("\n".join(head), parse_mode=ParseMode.HTML,
                          reply_markup=None if config.AUTO_COMPARE
                          else yandex_kb(it["url"], it.get("id"), subscribed))
+    store.event_log(message.from_user.id, "card", platform="yandex")
     text = await verdict.item_verdict(name, brand, rating, rating_count,
                                       price_u, None, [], [], flags,
                                       params_text=specs_text)
@@ -739,6 +742,7 @@ async def scenario_avito_item(message: Message, url: str) -> None:
     await message.answer("\n".join(head), parse_mode=ParseMode.HTML,
                          reply_markup=None if config.AUTO_COMPARE
                          else avito_kb(it["url"], aid, subscribed))
+    store.event_log(message.from_user.id, "card", platform="avito")
     text = await verdict.avito_verdict(it["title"], price_u, med, mn, cnt,
                                        verdict_flags,
                                        it.get("params") or "",
@@ -844,6 +848,7 @@ START_TEXT = (
 async def cmd_start(message: Message) -> None:
     await message.answer(START_TEXT, parse_mode=ParseMode.HTML)
     uid = message.from_user.id
+    store.event_log(uid, "start", city=store.user_city_get(uid))
     # Знакомство: спрашиваем город один раз (решение владельца 12.12.2026) —
     # он понадобится для сравнения доставки и сроков. Не пристаём повторно.
     if not store.user_city_get(uid) and not store.user_city_asked(uid):
@@ -912,6 +917,7 @@ async def cmd_price(message: Message, command: CommandObject) -> None:
         await _tariff_blocked_message(message, used, limit)
         return
     store.watch_add(message.from_user.id, nm, price_u)
+    store.event_log(message.from_user.id, "watch_add", platform="wb")
     name = (card_data or {}).get("name") or f"Товар {nm}"
     await message.answer(
         f"🔔 Подписал тебя на цену «{esc(name[:60])}». База: <b>{money(price_u)}</b>. "
@@ -950,6 +956,7 @@ async def on_watch_cb(query: CallbackQuery) -> None:
         await _tariff_blocked_cb(query, used, limit)
         return
     added = store.watch_add(query.from_user.id, nm, price_u)
+    store.event_log(query.from_user.id, "watch_add", platform="wb")
     await query.answer("Уже в подписке" if not added else "Готово — сообщу при падении цены")
     title = (card_data or {}).get("name") or f"Товар {nm}"
     await query.message.answer(  # отдельное подтверждение, чтоб кнопку не трогать
@@ -974,6 +981,7 @@ async def on_ozon_watch_cb(query: CallbackQuery) -> None:
         await _tariff_blocked_cb(query, used, limit)
         return
     added = store.ozon_watch_add(query.from_user.id, sku, price_u)
+    store.event_log(query.from_user.id, "watch_add", platform="ozon")
     await query.answer("Уже в подписке" if not added else "Готово — сообщу при падении цены")
     title = (card_data or {}).get("name") or f"Ozon {sku}"
     await query.message.answer(
@@ -1001,6 +1009,7 @@ async def on_avito_watch_cb(query: CallbackQuery) -> None:
         await _tariff_blocked_cb(query, used, limit)
         return
     added = store.avito_watch_add(query.from_user.id, item_id, url, price_u)
+    store.event_log(query.from_user.id, "watch_add", platform="avito")
     await query.answer("Уже в подписке" if not added else "Готово — сообщу при падении цены")
     title = (it or {}).get("title") or f"Авито {item_id}"
     await query.message.answer(
@@ -1028,6 +1037,7 @@ async def on_yandex_watch_cb(query: CallbackQuery) -> None:
         await _tariff_blocked_cb(query, used, limit)
         return
     added = store.yandex_watch_add(query.from_user.id, item_id, url, price_u)
+    store.event_log(query.from_user.id, "watch_add", platform="yandex")
     await query.answer("Уже в подписке" if not added else "Готово — сообщу при падении цены")
     title = (it or {}).get("title") or f"Яндекс {item_id}"
     await query.message.answer(
@@ -1192,6 +1202,8 @@ async def _send_compare(message, name: str,
     kb = _compare_kb(offers, best, watch_cb, source_url or "", src_label)
     await message.answer("\n".join(head), parse_mode=ParseMode.HTML,
                          disable_web_page_preview=True, reply_markup=kb)
+    store.event_log(getattr(message.from_user, "id", None), "compare",
+                    platform=src_key)
 
 
 async def _auto_compare(message: Message, name: str, platform: str,
@@ -1414,7 +1426,8 @@ def _plan_amount(plan: str) -> int:
             else config.TARIFF_UNLIM_PRICE_K)
 
 
-async def _tbank_activate(bot: Bot, payment_id: int, status: str) -> None:
+async def _tbank_activate(bot: Bot, payment_id: int, status: str,
+                          method: str = "sbp") -> None:
     """CONFIRMED → активировать тариф ровно один раз (защита от двойного)."""
     row = store.tbank_pay_get(payment_id)
     if not row or payment_id in _TBANK_APPLIED:
@@ -1422,6 +1435,7 @@ async def _tbank_activate(bot: Bot, payment_id: int, status: str) -> None:
     _TBANK_APPLIED.add(payment_id)
     store.tbank_pay_set_status(payment_id, status)
     store.tariff_apply(row["user_id"], row["plan"], 0)
+    store.event_log(row["user_id"], "pay_ok", method=method)
     try:
         await bot.send_message(
             row["user_id"],
@@ -1432,7 +1446,8 @@ async def _tbank_activate(bot: Bot, payment_id: int, status: str) -> None:
         log.warning("tbank notify %s: %s", row["user_id"], e)
 
 
-async def _poll_tbank(bot: Bot, payment_id: int) -> None:
+async def _poll_tbank(bot: Bot, payment_id: int,
+                      method: str = "sbp") -> None:
     """Фоновый GetState до CONFIRMED/отказа (TBANK_POLL_MIN минут)."""
     deadline = time.time() + config.TBANK_POLL_MIN * 60
     while time.time() < deadline:
@@ -1442,7 +1457,7 @@ async def _poll_tbank(bot: Bot, payment_id: int) -> None:
         except tbank_api.TbankError:
             continue
         if st == tbank_api.ST_CONFIRMED:
-            await _tbank_activate(bot, payment_id, st)
+            await _tbank_activate(bot, payment_id, st, method)
             return
         if st in tbank_api.ST_FAILED:
             store.tbank_pay_set_status(payment_id, st)
@@ -1464,6 +1479,7 @@ async def _start_sbp_payment(bot: Bot, chat_id: int, uid: int, plan: str,
     pid = int(r["PaymentId"])
     url = str(r.get("PaymentURL") or "")
     store.tbank_pay_add(pid, uid, plan, amount)
+    store.event_log(uid, "pay_start", method="sbp")
     try:
         payload = await tbank_api.get_qr(pid)
     except tbank_api.TbankError as e:
@@ -1544,19 +1560,20 @@ async def _start_card_payment(bot: Bot, chat_id: int, uid: int, plan: str,
     pid = int(r["PaymentId"])
     url = str(r.get("PaymentURL") or "")
     store.tbank_pay_add(pid, uid, plan, amount)
+    store.event_log(uid, "pay_start", method="card")
     kb_rows = []
     if url:
         kb_rows.append([InlineKeyboardButton(text="💳 Перейти к оплате",
                                              url=url)])
     kb_rows.append([InlineKeyboardButton(
-        text="✅ Я оплатил", callback_data=f"tariff:sbpcheck:{pid}")])
+        text="✅ Я оплатил", callback_data=f"tariff:sbpcheck:{pid}:card")])
     await bot.send_message(
         chat_id,
         f"💳 Тариф «{label}» — {amount // 100} ₽\n"
         "Оплати картой на защищённой странице Т-Банка. Чек 54-ФЗ придёт на "
         f"{email}.\nПосле оплаты нажми «✅ Я оплатил».",
         reply_markup=InlineKeyboardMarkup(inline_keyboard=kb_rows))
-    asyncio.create_task(_poll_tbank(bot, pid))
+    asyncio.create_task(_poll_tbank(bot, pid, "card"))
 
 
 async def on_tariff_card_cb(query: CallbackQuery) -> None:
@@ -1586,6 +1603,7 @@ async def on_tariff_sbp_check_cb(query: CallbackQuery) -> None:
     except (IndexError, ValueError):
         await query.answer("Не понял платёж")
         return
+    method = parts[3] if len(parts) > 3 else "sbp"
     try:
         st = await tbank_api.get_state(pid)
     except tbank_api.TbankError:
@@ -1593,7 +1611,7 @@ async def on_tariff_sbp_check_cb(query: CallbackQuery) -> None:
                            show_alert=True)
         return
     if st == tbank_api.ST_CONFIRMED:
-        await _tbank_activate(query.bot, pid, st)
+        await _tbank_activate(query.bot, pid, st, method)
         await query.answer("Оплата подтверждена, тариф активирован ✅")
     elif st in tbank_api.ST_FAILED:
         store.tbank_pay_set_status(pid, st)
@@ -1630,6 +1648,7 @@ async def on_successful_payment(message: Message) -> None:
                              "напиши владельцу, разберёмся.")
         return
     row = store.tariff_apply(message.from_user.id, plan, pay.total_amount)
+    store.event_log(message.from_user.id, "pay_ok", method="stars")
     days = max(1, round((row["expires_ts"] - time.time()) / 86400))
     till = datetime.fromtimestamp(row["expires_ts"]).strftime("%d.%m.%Y")
     await message.answer(
@@ -1698,6 +1717,55 @@ async def cmd_unsub(message: Message, command: CommandObject) -> None:
         await message.answer("Нужен артикул или слово «все».")
         return
     await message.answer("Убрал подписок: " + str(n))
+
+
+_PLATFORM_LABELS = {"wb": "WB", "ozon": "Ozon", "avito": "Авито",
+                    "yandex": "Яндекс Маркет"}
+
+
+async def cmd_stats(message: Message) -> None:
+    """/stats и /статистика — статистика пользования, строго для админов."""
+    uid = message.from_user.id
+    if uid not in config.get_admin_ids():
+        await message.answer("Статистика доступна только владельцу бота.")
+        return
+    p7 = store.stats_period(7)
+    p30 = store.stats_period(30)
+    funnel = store.stats_funnel(30)
+    plats = store.stats_platforms(30)
+    cities = store.stats_cities(10, 30)
+    lines = [
+        "<b>📊 Статистика бота «Купи дешевле»</b>",
+        "",
+        f"<b>За 7 дней:</b> пользователей {p7['users']}, событий "
+        f"{p7['events']}",
+        f"<b>За 30 дней:</b> пользователей {p30['users']}, событий "
+        f"{p30['events']}",
+        f"DAU (среднее за 7 дн.): {store.stats_dau(7)} · "
+        f"WAU (уникальные за 7 дн.): {store.stats_wau(7)}",
+        "",
+        "<b>Воронка (30 дней):</b>",
+    ]
+    for e in store.FUNNEL_EVENTS:
+        lines.append(f"• {e}: {funnel[e]}")
+    lines.append("")
+    lines.append("<b>Площадки (30 дней):</b>")
+    if plats:
+        for k in ("wb", "ozon", "avito", "yandex"):
+            if k in plats:
+                lines.append(f"• {_PLATFORM_LABELS[k]}: событий "
+                             f"{plats[k]['events']}, пользователей "
+                             f"{plats[k]['users']}")
+    else:
+        lines.append("• нет данных")
+    lines.append("")
+    lines.append("<b>Топ-10 городов (30 дней):</b>")
+    if cities:
+        for i, (city, u) in enumerate(cities, 1):
+            lines.append(f"{i}. {esc(city)} — {u} польз.")
+    else:
+        lines.append("• нет данных")
+    await message.answer("\n".join(lines), parse_mode=ParseMode.HTML)
 
 
 def _looks_like_city(text: str) -> bool:
@@ -1986,6 +2054,7 @@ def make_bot() -> Bot:
 async def main() -> None:
     setup_logging()
     store.init_db()
+    store.prune_events(config.EVENTS_KEEP_DAYS)
     store.bootstrap_token_from_secrets()
     store.signal_refresh()  # пусть демон сразу снимет свежие куки
     bot = make_bot()
@@ -2005,6 +2074,7 @@ async def main() -> None:
     dp.message.register(cmd_compare, Command("сравнить", "compare"))
     dp.message.register(cmd_tariff, Command("tariff", "тариф"))
     dp.message.register(cmd_city, Command("city", "город"))
+    dp.message.register(cmd_stats, Command("stats", "статистика"))
     dp.message.register(on_successful_payment, F.successful_payment)
     dp.pre_checkout_query.register(on_pre_checkout)
     dp.message.register(on_text, F.text)

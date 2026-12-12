@@ -315,6 +315,10 @@ def compare_summary(name: str, offers: list[dict],
         else:
             lines.append(f"🏆 Лучший вариант без предупреждений: "
                          f"{best['label']} — {money(best['price_u'])}.")
+            if best["platform"] == "avito":
+                lines.append("ℹ️ Авито — в основном частые и б/у объявления: "
+                             "низкая цена может означать б/у состояние, "
+                             "проверь лот и продавца перед покупкой.")
             if source_price_u:
                 if best["price_u"] < source_price_u:
                     save = source_price_u - best["price_u"]

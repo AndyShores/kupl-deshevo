@@ -155,6 +155,42 @@ def _mem_compatible(src: set[str], cand: str) -> bool:
     return bool(src & ct)
 
 
+# Маркетинговый шум названия: не определяет товар, требовать его в кандидате
+# нельзя («для дома» есть не в каждом честном заголовке того же лота).
+_TITLE_FLUFF = {"дома", "дом", "квартиры", "офиса", "дачи", "подарок",
+                "подарка", "купить", "недорого", "распродажа", "акция"}
+_SIG_WORD_RE = re.compile(r"[a-zа-яё]{4,}", re.I)
+
+
+def _sig_words(text: str) -> set[str]:
+    """Значимые слова названия (без шума и общих категорий avito_api)."""
+    out: set[str] = set()
+    for w in _SIG_WORD_RE.findall(text or ""):
+        w = w.lower()
+        if w in _TITLE_FLUFF or w in avito_api._GENERIC:
+            continue
+        out.add(w)
+    return out
+
+
+def _stem(word: str) -> str:
+    """Корень-подстрока, терпимая к падежам: камин→ками, аромадиффузор→аромад."""
+    return word if len(word) <= 4 else word[:max(4, min(6, len(word) - 2))]
+
+
+def _strict_title_match(title: str, cand: str) -> bool:
+    """Для товара БЕЗ модели: кандидат повторяет все значимые слова исходного
+    названия (стемы терпят падежи). Иначе поиск скатывается в общую категорию:
+    на «увлажнитель воздуха для дома камин аромадиффузор» выдаёт «просто
+    увлажнитель» или «с эффектом пламени» без диффузора (жалоба владельца
+    12.12.2026 «вообще другие товары находит»)."""
+    sig = _sig_words(title)
+    if len(sig) < 3:
+        return True
+    cl = (cand or "").lower()
+    return all(_stem(w) in cl for w in sig)
+
+
 def _similar(title: str, cand: str, cand_brand: str = "",
              src_spec_text: str = "") -> bool:
     """Похож ли кандидат: модель (is_similar) + бренд для брендовых запросов.
@@ -202,6 +238,10 @@ def _similar(title: str, cand: str, cand_brand: str = "",
             return False
     # Объёмы: конфликт явных параметров — другая конфигурация (4/64 ≠ 8/128).
     if not _mem_compatible(mem_tokens(full), cand):
+        return False
+    # Модели нет — строгая проверка названия (модельные товары уже закрыты
+    # фильтрами модели/диагонали/памяти выше).
+    if not mt and not _strict_title_match(title, cand):
         return False
     return True
 

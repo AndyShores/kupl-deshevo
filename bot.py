@@ -1078,6 +1078,7 @@ async def _send_compare(message, name: str,
             elif not o.get("is_source") and o.get("title"):
                 to_check.append((i, -1))
                 cands.append(o)
+        has_model = bool(cross.model_tokens(name + " " + (specs_text or "")))
         if cands:
             checked = await verdict.match_check(name, cands, specs_text or "")
             for k, (i, j) in enumerate(to_check):
@@ -1086,14 +1087,24 @@ async def _send_compare(message, name: str,
                         offers[i]["top"][j]["mismatch"] = True
                     else:
                         offers[i]["mismatch"] = True
+                elif checked[k] is None and not has_model:
+                    # Без модели детерминированных зацепок мало: «не знаю» от
+                    # LLM не должно попадать в пул 🏆 (кейс 12.12.2026:
+                    # «вообще другие товары находит»).
+                    if j >= 0:
+                        offers[i]["top"][j]["unverified"] = True
+                    else:
+                        offers[i]["unverified"] = True
         # Флаг площадки — по её лучшему предложению: влияет на 🏆 и экономию.
         for o in offers:
             top = o.get("top") or []
             if top and top[0].get("mismatch"):
                 o["mismatch"] = True
+            elif top and top[0].get("unverified"):
+                o["unverified"] = True
         best = next((o for o in offers
-                     if not o.get("suspicious") and not o.get("mismatch")),
-                    offers[0])
+                     if not o.get("suspicious") and not o.get("mismatch")
+                     and not o.get("unverified")), None)
         head.append("Где дешевле (топ по похожим; 🏆 — лучший без флага):")
         for o in offers:
             mark = " 🏆" if o is best else ""
@@ -1111,6 +1122,8 @@ async def _send_compare(message, name: str,
                 extra = f" (медиана {money(o['median_u'])})"
             if o.get("mismatch"):
                 extra += " ⚠️ возможно, другой товар"
+            elif o.get("unverified"):
+                extra += " ⚠️ не подтверждён как тот же товар"
             link = (f"<a href=\"{o['url']}\">открыть</a> "
                     if o.get("url") else "")
             head.append(f"• {o['label']}: <b>{money(o['price_u'])}</b>{mark} — "
@@ -1122,6 +1135,8 @@ async def _send_compare(message, name: str,
                     t_extra += " ⚠️ подозрительно дешево"
                 if t.get("mismatch"):
                     t_extra += " ⚠️ возможно, другой товар"
+                elif t.get("unverified"):
+                    t_extra += " ⚠️ не подтверждён как тот же товар"
                 if t.get("is_source"):
                     t_extra += " · исходная карточка"
                 t_link = (f" — <a href=\"{t['url']}\">открыть</a>"

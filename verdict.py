@@ -8,6 +8,7 @@ import re
 import aiohttp
 
 import config
+import cross
 
 log = logging.getLogger("verdict")
 
@@ -273,6 +274,11 @@ async def match_check(name: str, candidates: list[dict],
         "3) Если модели нет и характеристик мало — смотри назначение и "
         "базовые размеры из названия (плошка/тряпка/браслет/флешка — это "
         "разные товары).\n"
+        "4) Вид и категория: если в исходном названии есть слова вида/"
+        "функции (камин, пламя/огонь, аромадиффузор, ночник, подсветка, "
+        "музыка, складной, ретро…), у кандидата должны быть они же. "
+        "Кандидат шире категорией без специфики исходника («увлажнитель "
+        "воздуха» против «увлажнитель-камин аромадиффузор») — false.\n"
         "Аксессуары (чехол, плёнка, кабель, сумка, стилус), запчасти, "
         "реплики/копии и товары в комплекте — это ДРУГОЙ товар (false), "
         "даже если модель в названии упомянута.\n"
@@ -297,8 +303,9 @@ def compare_summary(name: str, offers: list[dict],
                 "возможно, товар там называется иначе. Проверь вручную."]
     susp = [o for o in offers if o.get("suspicious")]
     mism = [o for o in offers if o.get("mismatch")]
+    unv = [o for o in offers if o.get("unverified") and not o.get("mismatch")]
     safe = [o for o in offers if not o.get("suspicious")
-            and not o.get("mismatch")]
+            and not o.get("mismatch") and not o.get("unverified")]
     best = min(safe, key=lambda o: o["price_u"]) if safe else None
     lines: list[str] = []
     if best:
@@ -331,13 +338,26 @@ def compare_summary(name: str, offers: list[dict],
         lines.append("⚠️ Похоже, другой товар (не учитываю в итоге): "
                      + ", ".join(f"{o['label']} {money(o['price_u'])}"
                                  for o in mism) + ".")
+    if unv:
+        lines.append("⚠️ Не подтверждён как тот же товар (не учитываю "
+                     "в итоге): "
+                     + ", ".join(f"{o['label']} {money(o['price_u'])}"
+                                 for o in unv) + ".")
     if best and best.get("is_source"):
         lines.append("📋 Итог: остаться на своей карточке — надёжнее и "
                      "дешевле пока не нашлось.")
     elif best:
-        lines.append(f"📋 Итог: брать можно — {best['label']} "
-                     f"{money(best['price_u'])}; модель и параметры "
-                     "сошлись по проверке.")
+        if cross.model_tokens(name):
+            lines.append(f"📋 Итог: брать можно — {best['label']} "
+                         f"{money(best['price_u'])}; модель и параметры "
+                         "сошлись по проверке.")
+        else:
+            lines.append(f"📋 Итог: брать можно — {best['label']} "
+                         f"{money(best['price_u'])}; совпало по названию и "
+                         "характеристикам; фото сверь вручную.")
+    elif unv or mism:
+        lines.append("📋 Итог: точного совпадения не нашлось — ссылки выше "
+                     "ближайшие по названию, сверь вручную перед покупкой.")
     else:
         lines.append("📋 Итог: не спешить — сначала сверь подозрительные "
                      "лоты вручную.")

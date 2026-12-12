@@ -83,8 +83,10 @@ def model_tokens(text: str) -> set[str]:
 # 65H8GUX проходит как «та же модель» и попадает в сравнение.
 _TV_RE = re.compile(r"телевизор|\btv\b|smart[ -]?tv|монитор|display", re.I)
 _SIZE_RE = re.compile(
-    r'(?<![\d.])(\d{2,3})\s*(?:"|”|″|дюйм(?:а|ов|ы)?|inch(?:es)?|in\b)',
+    r'(?<![\d.])(\d{2,3})[-\s]*(?:"|”|″|дюйм(?:а|ов|ы)?|inch(?:es)?|in\b)',
     re.I)
+_SPLIT_MODEL_SIZE_RE = re.compile(
+    r"(?<![\d.])(\d{2,3})\s+(?=[A-Za-z][A-Za-z0-9]{2,})")
 
 
 def _tv_like(text: str) -> bool:
@@ -96,6 +98,11 @@ def size_tokens(text: str, tv_context: bool = False) -> set[str]:
         return set()
     out: set[str] = set()
     for m in _SIZE_RE.finditer(text or ""):
+        value = int(m.group(1))
+        if 10 <= value <= 120:
+            out.add(str(value))
+    # Модель с отбитой диагональю: «65 H8GUX» — тоже 65 дюймов.
+    for m in _SPLIT_MODEL_SIZE_RE.finditer(text or ""):
         value = int(m.group(1))
         if 10 <= value <= 120:
             out.add(str(value))

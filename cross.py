@@ -40,7 +40,9 @@ _LATIN_WORD_RE = re.compile(r"[a-z]{4,}")
 
 _TECH_NOT_BRAND = {"pcie", "egpu", "oculink", "wifi", "smart", "oled",
                    "nvme", "hdmi", "type", "size", "color", "black",
-                   "white", "grey", "gray", "blue", "red", "green"}
+                   "white", "grey", "gray", "blue", "red", "green",
+                   "google", "android", "miniled", "qled", "led", "uhd",
+                   "dolby", "atmos", "hdr", "hdr10", "memc", "evo"}
 
 
 def brand_tokens(text: str) -> set[str]:
@@ -52,18 +54,69 @@ def brand_tokens(text: str) -> set[str]:
 
 # Модельные токены: латиница+цифры — A11, S24, X130, RTX4070. Только они
 # несут модель; «64 ГБ», «8.7», «4/64» — нет. Стоп-лист — общие техно-
-# обозначения, которые моделью не являются.
-_MODEL_TOKEN_RE = re.compile(r"[A-Za-z]{1,5}\d{1,5}")
+# обозначения, которые моделью не являются. Токен может начинаться с цифр:
+# телевизор Haier 75H8GUX — это модель целиком, а не «H8».
+_MODEL_TOKEN_RE = re.compile(r"(?<![A-Za-z0-9])([A-Za-z0-9]{2,16})(?![A-Za-z0-9])")
 _MODEL_STOP = {"wifi5", "wifi6", "wifi7", "usb2", "usb3", "usb4", "ip67",
                "ip68", "5g", "4g", "3d", "uhd", "fhd", "qhd", "nvme4",
-               "am4", "am5", "bt5", "gen4", "gen3"}
+               "am4", "am5", "bt5", "gen4", "gen3", "4k", "8k", "2k",
+               "hdr10", "8bit", "10bit"}
+_UNIT_TOKEN_RE = re.compile(
+    r"\d+(?:gb|tb|mb|mah|hz|гб|тб|гц|вт|мм|см|кг|g|w|г|мг|л)$", re.I)
 
 
 def model_tokens(text: str) -> set[str]:
-    """Токены модели из названия (a11, s24, x130…). Пусто — фильтр выключен."""
-    return {m.group(0).lower()
-            for m in _MODEL_TOKEN_RE.finditer(text or "")
-            if m.group(0).lower() not in _MODEL_STOP}
+    """Токены модели из названия (a11, s24, x130, 75h8gux…)."""
+    out: set[str] = set()
+    for m in _MODEL_TOKEN_RE.finditer(text or ""):
+        tok = m.group(1).lower()
+        if not re.search(r"[a-z]", tok) or not re.search(r"\d", tok):
+            continue
+        if tok in _MODEL_STOP or _UNIT_TOKEN_RE.fullmatch(tok):
+            continue
+        out.add(tok)
+    return out
+
+
+# Диагональ ТВ/монитора: «75"», «65 дюймов», «55 inch». Для телевизоров
+# первые две цифры модели (75H8GUX) тоже считаем диагональю — иначе
+# 65H8GUX проходит как «та же модель» и попадает в сравнение.
+_TV_RE = re.compile(r"телевизор|\btv\b|smart[ -]?tv|монитор|display", re.I)
+_SIZE_RE = re.compile(
+    r'(?<![\d.])(\d{2,3})\s*(?:"|”|″|дюйм(?:а|ов|ы)?|inch(?:es)?|in\b)',
+    re.I)
+
+
+def _tv_like(text: str) -> bool:
+    return bool(_TV_RE.search(text or ""))
+
+
+def size_tokens(text: str, tv_context: bool = False) -> set[str]:
+    if not (tv_context or _tv_like(text)):
+        return set()
+    out: set[str] = set()
+    for m in _SIZE_RE.finditer(text or ""):
+        value = int(m.group(1))
+        if 10 <= value <= 120:
+            out.add(str(value))
+    for tok in model_tokens(text):
+        m = re.fullmatch(r"(\d{2})[a-z][a-z0-9]*", tok)
+        if m:
+            value = int(m.group(1))
+            if 10 <= value <= 120:
+                out.add(str(value))
+    return out
+
+
+def _model_cores(tokens: set[str]) -> set[str]:
+    """Модель без ведущей диагонали: 75h8gux → h8gux (для ТВ/мониторов)."""
+    out: set[str] = set()
+    for tok in tokens:
+        if len(tok) >= 4 and tok[:2].isdigit() and tok[2].isalpha():
+            out.add(tok[2:])
+        else:
+            out.add(tok)
+    return out
 
 
 # Объёмы памяти/накопителя: «4/64», «128 ГБ», «1 ТБ», «8/256». Если объёмы
@@ -115,12 +168,23 @@ def _similar(title: str, cand: str, cand_brand: str = "") -> bool:
                    or bool(bt & brand_tokens(cand_brand))):
         return False
     # Модельный фильтр (жалоба владельца 12.12: «слишком много других
-    # товаров»): если в исходном названии есть модель (A11), кандидат без
-    # неё — почти наверняка другая модель линейки (A9/S6 Lite…). Аксессуары
-    # («чехол для … A11») проходят фильтр — их отсекает LLM match_check.
+    # товаров»): если в исходном названии есть модель (A11, 75H8GUX),
+    # кандидат без неё — другая модель линейки. Для ТВ/мониторов модель
+    # сравниваем без ведущей диагонали (75h8gux ≡ h8gux), а саму диагональ
+    # проверяем отдельно: 65H8GUX при исходных 75 — другой товар.
     mt = model_tokens(title)
-    if mt and not (mt & model_tokens(cand)):
-        return False
+    tv = _tv_like(title)
+    if mt:
+        cmt = model_tokens(cand)
+        if not (mt & cmt):
+            same_core = tv and bool(_model_cores(mt) & _model_cores(cmt))
+            if not same_core:
+                return False
+    st = size_tokens(title, tv)
+    if st:
+        cs = size_tokens(cand, tv)
+        if cs and not (st & cs):
+            return False
     # Объёмы: конфликт явных параметров — другая конфигурация (4/64 ≠ 8/128).
     if not _mem_compatible(mem_tokens(title), cand):
         return False

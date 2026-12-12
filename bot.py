@@ -230,7 +230,7 @@ def avito_new_account_flag(seller_since, now_year: int | None = None) -> str | N
 
 
 async def _answer_card_photo(message, photo_url: str | None, name: str,
-                             download_first: bool = False) -> None:
+                             download_first: bool = False) -> bool:
     """Фото товара отдельным сообщением перед текстом карточки.
 
     Обычно Telegram сам скачивает картинку по URL; если CDN для него закрыт
@@ -239,26 +239,28 @@ async def _answer_card_photo(message, photo_url: str | None, name: str,
     украшение, карточка приедет текстом.
     """
     if not photo_url:
-        return
+        return False
     caption = f"🛍 {str(name or '')[:180]}"
     if not download_first:
         try:
             await message.answer_photo(photo=photo_url, caption=caption)
-            return
+            return True
         except Exception as e:  # noqa: BLE001
             log.info("фото по URL не прошло (%s): %s — пробую файлом",
                      str(photo_url)[:80], e)
     got = await _download_photo(photo_url)
     if not got:
-        return
+        return False
     data, ext = got
     try:
         await message.answer_photo(
             photo=BufferedInputFile(data, filename=f"photo{ext}"),
             caption=caption)
+        return True
     except Exception as e:  # noqa: BLE001
         log.info("фото файлом не отправлено (%s): %s",
                  str(photo_url)[:80], e)
+        return False
 
 
 # ---------------- сценарий «артикул» ----------------
@@ -368,12 +370,13 @@ async def scenario_item(message: Message, nm: int) -> None:
     root = card_data.get("root")
 
     # фото товара (CDN WB; хост basket ищется один раз на vol и кешируется)
+    has_photo = False
     if (card_data.get("pics") or 0) > 0:
         try:
             photo = await wb_api.photo_url(nm)
         except Exception:  # noqa: BLE001
             photo = None
-        await _answer_card_photo(message, photo, name)
+        has_photo = await _answer_card_photo(message, photo, name)
 
     # цена: из кеша поиска, иначе живым поиском по названию
     price_u = _pick_price(nm, card_data)
@@ -411,9 +414,9 @@ async def scenario_item(message: Message, nm: int) -> None:
     history = store.last_own_prices(nm, limit=20)
     flags = risk_flags(brand, rating, feedbacks)
 
-    head = [f"🛍 <b>{esc(name)}</b>",
-            f"Артикул: <code>{nm}</code> · бренд: {esc(brand or '—')} · "
-            f"⭐ {esc(rating or '—')}, отзывов {esc(feedbacks or 0)}"]
+    head = ([] if has_photo else [f"🛍 <b>{esc(name)}</b>"])
+    head += [f"Артикул: <code>{nm}</code> · бренд: {esc(brand or '—')} · "
+             f"⭐ {esc(rating or '—')}, отзывов {esc(feedbacks or 0)}"]
     wallet_u = _wallet_price(price_u)
     if price_u and min_price_u and min_price_u < price_u:
         diff = round((1 - min_price_u / price_u) * 100)
@@ -492,7 +495,7 @@ async def scenario_ozon_item(message: Message, sku: int) -> None:
     # 12.12.2026: вердикт игнорировал цену с картой и занижал/завышал экономию).
     eff_u = min((p for p in (price_u, card_price) if p), default=None)
 
-    await _answer_card_photo(message, card_data.get("photo"), name)
+    has_photo = await _answer_card_photo(message, card_data.get("photo"), name)
 
     sellers = None
     try:
@@ -512,9 +515,9 @@ async def scenario_ozon_item(message: Message, sku: int) -> None:
     except (ozon_api.OzonError, asyncio.TimeoutError):
         pass
 
-    head = [f"🛍 <b>{esc(name)}</b>",
-            f"Ozon · артикул <code>{sku}</code> · бренд: {esc(brand or '—')} · "
-            f"⭐ {esc(rating or '—')}, отзывов {esc(feedbacks or 0)}"]
+    head = ([] if has_photo else [f"🛍 <b>{esc(name)}</b>"])
+    head += [f"Ozon · артикул <code>{sku}</code> · бренд: {esc(brand or '—')} · "
+             f"⭐ {esc(rating or '—')}, отзывов {esc(feedbacks or 0)}"]
     if price_u:
         line = f"💰 Цена сейчас: <b>{money(price_u)}</b>"
         if card_price and card_price < price_u:
@@ -577,11 +580,11 @@ async def scenario_yandex_item(message: Message, url: str) -> None:
     price_u = it.get("price_u")
     old_u = it.get("old_price_u")
 
-    await _answer_card_photo(message, it.get("photo"), name)
+    has_photo = await _answer_card_photo(message, it.get("photo"), name)
 
-    head = [f"🛍 <b>{esc(name)}</b>",
-            f"Яндекс Маркет · артикул <code>{esc(it.get('id') or '—')}</code> · "
-            f"⭐ {esc(rating or '—')}, оценок {esc(rating_count or '—')}"]
+    head = ([] if has_photo else [f"🛍 <b>{esc(name)}</b>"])
+    head += [f"Яндекс Маркет · артикул <code>{esc(it.get('id') or '—')}</code> · "
+             f"⭐ {esc(rating or '—')}, оценок {esc(rating_count or '—')}"]
     line = f"💰 Цена сейчас: <b>{money(price_u)}</b>"
     if it.get("pay_badge"):
         line += " (при оплате картой Яндекс Пэй)"
@@ -624,8 +627,8 @@ async def scenario_avito_item(message: Message, url: str) -> None:
             "Попробуй через пару минут или пришли ссылку ещё раз.")
         return
 
-    await _answer_card_photo(message, it.get("photo"), it["title"],
-                             download_first=True)  # CDN Авито для Telegram закрыт
+    has_photo = await _answer_card_photo(message, it.get("photo"), it["title"],
+                                         download_first=True)  # CDN Авито для Telegram закрыт
 
     price_u = it.get("price_u")
     prices, med, mn, cnt = [], None, None, 0
@@ -644,9 +647,9 @@ async def scenario_avito_item(message: Message, url: str) -> None:
     except avito_api.AvitoError:
         pass
 
-    head = [f"🛍 <b>{esc(it['title'])}</b>",
-            "Авито" + (f" · № {esc(it['id'])}" if it.get("id") else "")
-            + (f" · {esc(it['date'])}" if it.get("date") else "")]
+    head = ([] if has_photo else [f"🛍 <b>{esc(it['title'])}</b>"])
+    head += ["Авито" + (f" · № {esc(it['id'])}" if it.get("id") else "")
+             + (f" · {esc(it['date'])}" if it.get("date") else "")]
     if it.get("seller"):
         seller_line = f"👤 Продавец: {esc(it['seller'])}"
         if it.get("seller_rating"):
@@ -1015,17 +1018,24 @@ CMP_PLATFORMS = {"wb": "wb", "oz": "ozon", "ym": "yandex", "av": "avito"}
 async def _send_compare(message, name: str,
                         source_platform: str | None = None,
                         source_price_u: int | None = None,
-                        source_url: str = "") -> None:
-    await message.answer(
-        f"🔀 Ищу «{esc(name[:70])}» на WB, Ozon, Авито и Яндекс Маркете. "
-        "Это займёт до минуты…")
+                        source_url: str = "",
+                        echo_name: bool = False) -> None:
+    if echo_name:
+        await message.answer(
+            f"🔀 Ищу «{esc(name[:70])}» на WB, Ozon, Авито и Яндекс Маркете. "
+            "Это займёт до минуты…")
+    else:
+        # После карточки название уже показано под фото — не дублируем его.
+        await message.answer(
+            "🔀 Сравниваю цены на WB, Ozon, Авито и Яндекс Маркете. "
+            "Это займёт до минуты…")
     src_key = CMP_PLATFORMS.get(source_platform or "", source_platform)
     source = None
     if src_key and source_price_u:
         source = {"platform": src_key, "price_u": source_price_u,
                   "url": source_url or "", "title": name}
     offers = await cross.offers(name, source)
-    head = [f"🔀 <b>{esc(name[:90])}</b>"]
+    head: list[str] = []
     if offers:
         offers = sorted(offers, key=lambda o: o["price_u"])
         # LLM-проверка ВСЕХ выводимых предложений (топ по площадкам, кроме
@@ -1136,7 +1146,7 @@ async def cmd_compare(message: Message, command: CommandObject) -> None:
     if not arg:
         await message.answer("Так: /сравнить наушники AirPods Pro 3")
         return
-    await _send_compare(message, arg[:120])
+    await _send_compare(message, arg[:120], echo_name=True)
 
 
 # ---------------- тарифы отслеживания ----------------

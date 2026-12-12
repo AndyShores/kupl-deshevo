@@ -66,6 +66,33 @@ def model_tokens(text: str) -> set[str]:
             if m.group(0).lower() not in _MODEL_STOP}
 
 
+# Объёмы памяти/накопителя: «4/64», «128 ГБ», «1 ТБ», «8/256». Если объёмы
+# указаны и в исходнике, и в кандидате, но не сходятся — это другая
+# конфигурация того же товара (4/64 ≠ 8/128). Если кандидат объём не
+# указывает — верим коду модели (решение владельца 12.12.2026).
+_MEM_RE = re.compile(r"(\d{1,4})\s*/\s*(\d{1,4})|(\d{1,4})\s*(gb|гб|tb|тб)",
+                     re.I)
+
+
+def mem_tokens(text: str) -> set[str]:
+    out: set[str] = set()
+    for m in _MEM_RE.finditer(text or ""):
+        if m.group(1):
+            out.update({m.group(1), m.group(2)})
+        else:
+            out.add(m.group(3))
+    return out
+
+
+def _mem_compatible(src: set[str], cand: str) -> bool:
+    """Нет ли конфликта объёмов: кандидат не указывает — совместим;
+    указывает — его объёмы должны пересекаться с исходными."""
+    ct = mem_tokens(cand)
+    if not src or not ct:
+        return True
+    return bool(src & ct)
+
+
 def _similar(title: str, cand: str, cand_brand: str = "") -> bool:
     """Похож ли кандидат: модель (is_similar) + бренд для брендовых запросов.
 
@@ -93,6 +120,9 @@ def _similar(title: str, cand: str, cand_brand: str = "") -> bool:
     # («чехол для … A11») проходят фильтр — их отсекает LLM match_check.
     mt = model_tokens(title)
     if mt and not (mt & model_tokens(cand)):
+        return False
+    # Объёмы: конфликт явных параметров — другая конфигурация (4/64 ≠ 8/128).
+    if not _mem_compatible(mem_tokens(title), cand):
         return False
     return True
 

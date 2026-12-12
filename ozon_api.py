@@ -254,6 +254,20 @@ async def card(sku: int, force: bool = False) -> dict:
     sku_w = _by_prefix(w, "webDetailSKU") or {}
     card_sku = sku_w.get("copyText")
 
+    # короткие характеристики (диагональ, память, материал…) — для точного
+    # мэтчинга «те же параметры» (12.12.2026): берём из webShortCharacteristics
+    char_w = _by_prefix(w, "webShortCharacteristics") or {}
+    char_parts: list[str] = []
+    for ch in char_w.get("characteristics") or []:
+        title = "".join(t.get("content") or ""
+                        for t in (ch.get("title") or {}).get("textRs") or [])
+        vals = [v.get("text") or "" for v in ch.get("values") or []
+                if v.get("text")]
+        if not title or not vals or title.startswith("Обязательные программы"):
+            continue
+        char_parts.append(f"{title}: {', '.join(vals)}")
+    characteristics = "; ".join(char_parts)
+
     # главное фото: webGallery.coverImage → images[0].src → JSON-LD image[0]
     gal = _by_prefix(w, "webGallery") or {}
     photo = str(gal.get("coverImage") or "")
@@ -279,6 +293,7 @@ async def card(sku: int, force: bool = False) -> dict:
         "rating": rating,
         "feedbacks": feedbacks,
         "photo": photo or None,
+        "characteristics": characteristics,
         "url": f"{config.OZON_BASE}/product/{sku}/",
     }
     store.cache_set("ozon_card_cache", "sku", sku, data)

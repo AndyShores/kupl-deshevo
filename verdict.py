@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Вердикты: LLM (gptoss20b, прямой HTTP) + шаблонный фолбэк без LLM."""
+"""Вердикты: локальная LLM (qwen4-unbound-q8, прямой HTTP) + шаблонный фолбэк."""
 from __future__ import annotations
 
 import logging
@@ -71,7 +71,8 @@ async def llm_chat(prompt: str, temperature: float = 0.4,
 
 def build_item_prompt(name: str, brand: str, rating, feedbacks,
                       price_u: int | None, min_price_u: int | None,
-                      history: list[tuple], reviews_txt: str) -> str:
+                      history: list[tuple], reviews_txt: str,
+                      params_text: str = "") -> str:
     parts = [
         f"Товар: {name} (бренд {brand or 'нет данных'}).",
         f"Рейтинг {rating}, отзывов {feedbacks}.",
@@ -92,8 +93,12 @@ def build_item_prompt(name: str, brand: str, rating, feedbacks,
                          f"{', '.join(money(p) for p in old[:8])}.")
     if reviews_txt:
         parts.append("Отзывы: " + reviews_txt[:600])
-    parts.append("Дай вердикт: брать сейчас или подождать, почему. "
-                 "Отметь риски если мало отзывов или no-name бренд.")
+    if params_text:
+        parts.append("Параметры из карточки: " + params_text[:400])
+    parts.append("Опиши товар по фактам: качество из отзывов, история цены, "
+                 "риски (мало отзывов, no-name бренд, признаки копии). "
+                 "Рекомендацию «покупать или нет» НЕ давай — она будет "
+                 "отдельно, после сравнения цен на площадках.")
     return " ".join(parts)
 
 
@@ -110,8 +115,7 @@ def fallback_item_verdict(name, brand, rating, feedbacks, price_u, min_price_u,
         lines.append(f"💡 Тот же товар у других продавцов: {money(min_price_u)} — "
                      f"дешевле на {diff}%.")
     elif min_price_u and price_u and min_price_u >= price_u:
-        lines.append("✅ Это уже минимальная цена среди дубликатов — "
-                     "брать можно.")
+        lines.append("✅ Это уже минимальная цена среди дубликатов.")
     if history:
         old = [p for _, p, _ in history if p and p != price_u]
         if old:
@@ -130,10 +134,10 @@ def fallback_item_verdict(name, brand, rating, feedbacks, price_u, min_price_u,
 
 
 async def item_verdict(name, brand, rating, feedbacks, price_u, min_price_u,
-                       history, reviews_list, flags) -> str:
+                       history, reviews_list, flags, params_text="") -> str:
     reviews_txt = " / ".join(r.get("text", "") for r in (reviews_list or [])[:4])
     prompt = build_item_prompt(name, brand, rating, feedbacks, price_u,
-                               min_price_u, history, reviews_txt)
+                               min_price_u, history, reviews_txt, params_text)
     text = await llm_chat(prompt)
     if text:
         return text
@@ -194,9 +198,11 @@ def build_avito_prompt(title: str, price_u, median_u, min_u, cnt: int,
         parts.append("Характеристики: " + params[:300].replace("\n", " "))
     if desc:
         parts.append("Описание: " + desc[:400].replace("\n", " "))
-    parts.append("Дай вердикт: брать, торговаться или пропустить — и что "
-                 "обязательно проверить у продавца до оплаты. Не упоминай "
-                 "другие маркетплейсы и не выдумывай цифры.")
+    parts.append("Опиши по фактам: насколько объявление честное и выгодно ли "
+                 "оно относительно похожих лотов, что обязательно проверить "
+                 "у продавца до оплаты. Рекомендацию «покупать или нет» НЕ "
+                 "давай — она будет отдельно, после сравнения цен. "
+                 "Не упоминай другие маркетплейсы и не выдумывай цифры.")
     return " ".join(parts)
 
 
@@ -242,7 +248,8 @@ def _parse_bool_list(text: str, n: int) -> list[bool | None]:
     return out
 
 
-async def match_check(name: str, candidates: list[dict]) -> list[bool | None]:
+async def match_check(name: str, candidates: list[dict],
+                      src_params: str = "") -> list[bool | None]:
     """Тот ли товар в каждом кандидате: [{label,title},…] → [True/False/None].
 
     None — LLM недоступна или не смогла определить по названию (маркер
@@ -251,88 +258,87 @@ async def match_check(name: str, candidates: list[dict]) -> list[bool | None]:
     n = len(candidates)
     if not n or not config.GPT_API_KEY:
         return [None] * n
-    lines = [f"{i}. [{c.get('label') or ''}] «{str(c.get('title') or '')[:120]}»"
+    lines = [f"{i}. [{c.get('label') or ''}] «{str(c.get('title') or '')[:140]}»"
              for i, c in enumerate(candidates, 1)]
     prompt = (
-        f"Исходный товар: «{str(name)[:150]}».\n"
-        "Кандидаты из поиска на маркетплейсах:\n" + "\n".join(lines) + "\n"
-        "Для каждого кандидата ответь: это ТОТ ЖЕ товар? Совпадать должны "
-        "модель, поколение и объём памяти/размер (4/64 ≠ 8/128; A11 ≠ A9, "
-        "A16, S6 Lite). Аксессуары (чехол, плёнка, кабель, сумка, стилус), "
-        "запчасти, реплики/копии и товары в комплекте с другим — это ДРУГОЙ "
-        "товар (false), даже если модель в названии упомянута.\n"
+        f"Исходный товар: «{str(name)[:160]}».\n"
+        + (f"Его параметры из карточки: {src_params[:500]}\n" if src_params else "")
+        + "Кандидаты из поиска на маркетплейсах:\n" + "\n".join(lines) + "\n"
+        "Для каждого кандидата реши: это ТОТ ЖЕ товар? Приоритет проверки:\n"
+        "1) Модель/код (A11, S24, 75H8GUX, 1000XM5) — если в исходнике есть "
+        "модель, кандидат с другой моделью или без неё — false. Диагональ "
+        "телевизора — часть модели: 65H8GUX ≠ 75H8GUX.\n"
+        "2) Характеристики из карточки (объём памяти 4/64 ≠ 8/128, диагональ, "
+        "разрешение, материал) — явное расхождение = false.\n"
+        "3) Если модели нет и характеристик мало — смотри назначение и "
+        "базовые размеры из названия (плошка/тряпка/браслет/флешка — это "
+        "разные товары).\n"
+        "Аксессуары (чехол, плёнка, кабель, сумка, стилус), запчасти, "
+        "реплики/копии и товары в комплекте — это ДРУГОЙ товар (false), "
+        "даже если модель в названии упомянута.\n"
         "true — тот же товар, false — другой товар/аксессуар/копия, "
         "null — по названию нельзя определить.\n"
         f"Ответь ТОЛЬКО JSON-массивом длиной {n} из true/false/null, "
         "без пояснений. Пример: [true,false,null]")
-    # max_tokens с запасом: gptoss20b — reasoning-модель, на коротком бюджете
-    # всё уходит в внутренние размышления и контент приходит пустым (проверено).
-    # На большой батч (топы площадок — до 12 кандидатов) бюджет растёт.
     mt = max(500, min(1600, 300 + 100 * n))
     text = await llm_chat(prompt, temperature=0.0, max_tokens=mt)
     return _parse_bool_list(text, n)
 
 
-# ---------------- вердикт «где дешевле» (кросс-платформенный) ----------------
+# ---------------- итог сравнения (детерминированный, без второй LLM) ----------------
 
-def fallback_compare_verdict(name: str, offers: list[dict]) -> str:
+def compare_summary(name: str, offers: list[dict],
+                    source_price_u: int | None = None) -> list[str]:
+    """Единый итог сравнения: цифры, а не мнение. Вторая LLM-версия убрана,
+    чтобы итог не противоречил карточке (жалоба владельца 12.12.2026:
+    «покупайте», а потом «не покупайте»)."""
     if not offers:
-        return ("Похожих предложений на других площадках не нашлось — "
-                "возможно, товар там называется иначе. Проверь вручную.")
-    safe = [o for o in offers
-            if not o.get("suspicious") and not o.get("mismatch")] or offers
-    best = min(safe, key=lambda o: o["price_u"])
-    parts = [f"Дешевле всего без подозрительных лотов — {best['label']}: "
-             f"{money(best['price_u'])}."]
+        return ["Похожих предложений на других площадках не нашлось — "
+                "возможно, товар там называется иначе. Проверь вручную."]
     susp = [o for o in offers if o.get("suspicious")]
-    if susp:
-        parts.append("Подозрительно дешёвые: " + ", ".join(
-            f"{o['label']} {money(o['price_u'])}" for o in susp)
-            + " — вероятно копии, проверь продавца.")
     mism = [o for o in offers if o.get("mismatch")]
+    safe = [o for o in offers if not o.get("suspicious")
+            and not o.get("mismatch")]
+    best = min(safe, key=lambda o: o["price_u"]) if safe else None
+    lines: list[str] = []
+    if best:
+        if best.get("is_source"):
+            lines.append("✅ Твоя карточка и так лучшая из надёжных: "
+                         f"{money(best['price_u'])}.")
+        else:
+            lines.append(f"🏆 Лучший вариант без предупреждений: "
+                         f"{best['label']} — {money(best['price_u'])}.")
+            if source_price_u:
+                if best["price_u"] < source_price_u:
+                    save = source_price_u - best["price_u"]
+                    pct = max(1, round(save / source_price_u * 100))
+                    lines.append(f"💡 Против твоей карточки "
+                                 f"({money(source_price_u)}) экономия "
+                                 f"{money(save)} (−{pct}%).")
+                else:
+                    lines.append("💡 Твоя карточка не дороже лучшего "
+                                 "найденного.")
+    else:
+        lines.append("🤔 Все найденные предложения с предупреждениями — "
+                     "надёжного среди них нет.")
+        if source_price_u:
+            lines.append(f"Пока ориентир — твоя карточка: "
+                         f"{money(source_price_u)}.")
+    if susp:
+        lines.append("⚠️ Подозрительно дёшево, возможно копии: " + ", ".join(
+            f"{o['label']} {money(o['price_u'])}" for o in susp) + ".")
     if mism:
-        parts.append("Возможно, другой товар: " + ", ".join(
-            o["label"] for o in mism) + " — сверь название перед покупкой.")
-    worst = max(safe, key=lambda o: o["price_u"])
-    if worst["price_u"] > best["price_u"]:
-        diff = round((1 - best["price_u"] / worst["price_u"]) * 100)
-        parts.append(f"Разброс без флагов — до {diff}%.")
-    return " ".join(parts)
-
-
-def _tops_text(o: dict) -> str:
-    """Остальные топ-предложения площадки — строка для промпта LLM-вердикта."""
-    parts = []
-    for t in (o.get("top") or [])[1:]:
-        s = money(t.get("price_u"))
-        if t.get("suspicious"):
-            s += " (подозрительно дешево)"
-        if t.get("mismatch"):
-            s += " (возможно, другой товар)"
-        if t.get("is_source"):
-            s += " (исходная карточка)"
-        parts.append(s)
-    if not parts:
-        return ""
-    return ", ещё варианты: " + ", ".join(parts)
-
-
-async def compare_verdict(name: str, offers: list[dict]) -> str:
-    if not offers:
-        return fallback_compare_verdict(name, offers)
-    rows = "\n".join(
-        f"- {o['label']}: минимум {money(o['price_u'])}, "
-        f"медиана {money(o['median_u']) if o.get('median_u') else '—'}"
-        f"{' (подозрительно дешево, похоже на копию)' if o.get('suspicious') else ''}"
-        f"{' (возможно, другой товар)' if o.get('mismatch') else ''}"
-        f" ({o.get('title', '')[:70]})"
-        f"{_tops_text(o)}"
-        for o in sorted(offers, key=lambda x: x["price_u"]))
-    prompt = (f"Товар: {name}\nЦены на площадках (живые данные):\n{rows}\n"
-              "Скажи, где покупать и почему — 2–4 предложения. Учитывай цену, "
-              "медиану, риски площадки, подозрительно низкие цены и пометки "
-              "«возможно, другой товар». Не выдумывай других цен.")
-    text = await llm_chat(prompt)
-    if text:
-        return text
-    return fallback_compare_verdict(name, offers)
+        lines.append("⚠️ Похоже, другой товар (не учитываю в итоге): "
+                     + ", ".join(f"{o['label']} {money(o['price_u'])}"
+                                 for o in mism) + ".")
+    if best and best.get("is_source"):
+        lines.append("📋 Итог: остаться на своей карточке — надёжнее и "
+                     "дешевле пока не нашлось.")
+    elif best:
+        lines.append(f"📋 Итог: брать можно — {best['label']} "
+                     f"{money(best['price_u'])}; модель и параметры "
+                     "сошлись по проверке.")
+    else:
+        lines.append("📋 Итог: не спешить — сначала сверь подозрительные "
+                     "лоты вручную.")
+    return lines

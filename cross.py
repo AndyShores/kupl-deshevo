@@ -74,6 +74,8 @@ def model_tokens(text: str) -> set[str]:
             continue
         if tok in _MODEL_STOP or _UNIT_TOKEN_RE.fullmatch(tok):
             continue
+        if re.fullmatch(r"\d+x\d+", tok) or re.fullmatch(r"\d+p", tok):
+            continue  # разрешение экрана (3840x2160, 1080p) — не модель
         out.add(tok)
     return out
 
@@ -153,8 +155,13 @@ def _mem_compatible(src: set[str], cand: str) -> bool:
     return bool(src & ct)
 
 
-def _similar(title: str, cand: str, cand_brand: str = "") -> bool:
+def _similar(title: str, cand: str, cand_brand: str = "",
+             src_spec_text: str = "") -> bool:
     """Похож ли кандидат: модель (is_similar) + бренд для брендовых запросов.
+
+    Кроме названия фильтр видит параметры исходной карточки (src_spec_text —
+    характеристики Ozon/Авито/Yandex): модель, диагональ, память проверяются
+    по ним тоже.
 
     Детерминированное брендовое правило (12.12.2026): если в исходном
     названии есть латинский брендовый токен (SUITBASE, Nike…), кандидат
@@ -165,12 +172,13 @@ def _similar(title: str, cand: str, cand_brand: str = "") -> bool:
     (названия WB часто без бренда). Кириллические бренды не трогаем —
     для них остаётся LLM.
     """
+    full = " ".join(x for x in (title, src_spec_text) if x)
     try:
         if not avito_api.is_similar(title, cand):
             return False
     except Exception:
         return False
-    bt = brand_tokens(title)
+    bt = brand_tokens(full)
     if bt and not (bool(bt & brand_tokens(cand))
                    or bool(bt & brand_tokens(cand_brand))):
         return False
@@ -179,23 +187,44 @@ def _similar(title: str, cand: str, cand_brand: str = "") -> bool:
     # кандидат без неё — другая модель линейки. Для ТВ/мониторов модель
     # сравниваем без ведущей диагонали (75h8gux ≡ h8gux), а саму диагональ
     # проверяем отдельно: 65H8GUX при исходных 75 — другой товар.
-    mt = model_tokens(title)
-    tv = _tv_like(title)
+    mt = model_tokens(full)
+    tv = _tv_like(full)
     if mt:
         cmt = model_tokens(cand)
         if not (mt & cmt):
             same_core = tv and bool(_model_cores(mt) & _model_cores(cmt))
             if not same_core:
                 return False
-    st = size_tokens(title, tv)
+    st = size_tokens(full, tv)
     if st:
         cs = size_tokens(cand, tv)
         if cs and not (st & cs):
             return False
     # Объёмы: конфликт явных параметров — другая конфигурация (4/64 ≠ 8/128).
-    if not _mem_compatible(mem_tokens(title), cand):
+    if not _mem_compatible(mem_tokens(full), cand):
         return False
     return True
+
+
+def spec_line(title: str, extra: str = "") -> str:
+    """Одна строка «что понял из карточки» для шапки сравнения.
+
+    Даёт владельцу прозрачную структуру: по каким параметрам ищем.
+    """
+    txt = " ".join(x for x in (title, extra) if x)
+    mt = model_tokens(txt)
+    st = size_tokens(txt, True) or size_tokens(txt)
+    mem = mem_tokens(txt)
+    parts: list[str] = []
+    if mt:
+        parts.append("модель " + ", ".join(sorted(mt)))
+    if st:
+        parts.append("диагональ " + ", ".join(sorted(st, key=int)) + "″")
+    if mem:
+        parts.append("память " + "/".join(sorted(mem)) + " ГБ")
+    if parts:
+        return "Сравнение по: " + " · ".join(parts)
+    return "Модели в карточке нет — сравнение по характеристикам и названию"
 
 
 def _median(prices: list[int]) -> int | None:
@@ -274,9 +303,14 @@ def _inject_source(matches: list[tuple[int, dict]], source: dict | None,
         return matches
     url = source.get("url") or ""
     src_num = _url_num(url)
-    for p, obj in matches:
+    for i, (p, obj) in enumerate(matches):
         obj_url = obj.get("url") or ""
         if url and (obj_url == url or (src_num and _url_num(obj_url) == src_num)):
+            # Поиск нашёл ту же самую карточку: верим свежей цене из карточки,
+            # а не кэшу поиска (иначе ссылка та же, а цена другая —
+            # жалоба владельца 12.12.2026 «предложил мою же ссылку»).
+            matches = list(matches)
+            matches[i] = (int(price), obj)
             return matches
         if p == price and _similar(source.get("title") or "",
                                    obj.get("title") or ""):
@@ -316,10 +350,13 @@ async def offers(title: str, source: dict | None = None) -> list[dict]:
     suspicious,top:[{price_u,title,url,suspicious,is_source}]}].
 
     source — исходная карточка {"platform": wb|ozon|avito|yandex,
-    "price_u": int, "url": str, "title": str}; её цена участвует в
-    сравнении своей площадки.
+    "price_u": int, "url": str, "title": str, "params": str}; её цена
+    участвует в сравнении своей площадки, params — характеристики карточки
+    (модель/диагональ/память) для точного мэтчинга.
     """
     q = query_for(title)
+    src_spec = (source or {}).get("params") or ""
+    cmp_name = (source or {}).get("title") or title
     out: list[dict] = []
     label = {"wb": "Wildberries", "ozon": "Ozon",
              "avito": "Авито", "yandex": "Яндекс Маркет"}
@@ -330,7 +367,8 @@ async def offers(title: str, source: dict | None = None) -> list[dict]:
         for p in prods:
             price = p.get("salePriceU")
             name = p.get("name") or ""
-            if not price or not _similar(title, name, p.get("brand") or ""):
+            if not price or not _similar(cmp_name, name, p.get("brand") or "",
+                                         src_spec):
                 continue
             matches.append((int(price), {
                 "title": name,
@@ -348,7 +386,8 @@ async def offers(title: str, source: dict | None = None) -> list[dict]:
     try:
         items = await ozon_api.search(q)
         matches = [(int(it["price_u"]), it) for it in items
-                   if it.get("price_u") and _similar(title, it.get("title") or "")]
+                   if it.get("price_u")
+                   and _similar(cmp_name, it.get("title") or "", "", src_spec)]
     except ozon_api.OzonError as e:
         log.info("cross ozon: %s", e)
     item = _mark_source(
@@ -361,7 +400,8 @@ async def offers(title: str, source: dict | None = None) -> list[dict]:
     try:
         items = await avito_api.search(q, 40)
         matches = [(int(it["price_u"]), it) for it in items
-                   if it.get("price_u") and _similar(title, it.get("title") or "")]
+                   if it.get("price_u")
+                   and _similar(cmp_name, it.get("title") or "", "", src_spec)]
     except avito_api.AvitoError as e:
         log.info("cross avito: %s", e)
     item = _mark_source(
@@ -375,7 +415,8 @@ async def offers(title: str, source: dict | None = None) -> list[dict]:
     try:
         items = await yandex_api.search(q)
         matches = [(int(it["price_u"]), it) for it in items
-                   if it.get("price_u") and _similar(title, it.get("title") or "")]
+                   if it.get("price_u")
+                   and _similar(cmp_name, it.get("title") or "", "", src_spec)]
     except yandex_api.YandexError as e:
         log.info("cross yandex: %s", e)
     item = _mark_source(

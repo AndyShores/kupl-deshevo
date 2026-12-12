@@ -1377,8 +1377,22 @@ async def _start_sbp_payment(bot: Bot, chat_id: int, uid: int, plan: str,
     try:
         payload = await tbank_api.get_qr(pid)
     except tbank_api.TbankError as e:
+        # СБП не включён на терминале (ErrorCode 3001 «Способ оплаты для
+        # SBP не найден» — настройка в ЛК Т-Бизнеса). Не теряем платёж:
+        # отдаём карточную ссылку, poll и активация работают как обычно.
+        log.warning("GetQr %s: %s", pid, e)
+        kb = InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(text="✅ Я оплатил",
+                                  callback_data=f"tariff:sbpcheck:{pid}")],
+            [InlineKeyboardButton(text="💳 Перейти к оплате", url=url)],
+        ])
         await bot.send_message(
-            chat_id, f"😕 Банк не выдал QR СБП: {esc(str(e)[:120])}")
+            chat_id,
+            f"💳 Тариф «{label}» — {amount // 100} ₽\n"
+            "Оплати картой или через СБП на странице банка. Чек 54-ФЗ "
+            f"Т-Банк пришлёт на {email}.\nПосле оплаты нажми «✅ Я оплатил».",
+            reply_markup=kb)
+        asyncio.create_task(_poll_tbank(bot, pid))
         return
     kb_rows = [[InlineKeyboardButton(
         text="✅ Я оплатил", callback_data=f"tariff:sbpcheck:{pid}")]]

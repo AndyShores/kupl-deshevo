@@ -117,7 +117,8 @@ async def get_qr(payment_id: int, data_type: str = "PAYLOAD") -> str:
     datatype=IMAGE — готовая картинка base64 на стороне банка.
     """
     data = await _post("GetQr", {"PaymentId": int(payment_id),
-                                 "DataType": data_type})
+                                 "DataType": data_type,
+                                 "PaymentMethod": "SBP"})
     return str(data.get("Data") or "")
 
 

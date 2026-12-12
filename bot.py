@@ -471,14 +471,15 @@ async def scenario_item(message: Message, nm: int) -> None:
         wb_params_parts.append(f"вес {w} г")
     wb_params = " ".join(p for p in wb_params_parts if p)
     await message.answer("\n".join(head), parse_mode=ParseMode.HTML,
-                         reply_markup=buy_watch_kb(nm))
+                         reply_markup=None if config.AUTO_COMPARE
+                         else buy_watch_kb(nm))
     text = await verdict.item_verdict(name, brand, rating, feedbacks, price_u,
                                       min_price_u, history, rv_list, flags,
                                       params_text=wb_params)
     await message.answer("📋 <b>О товаре</b>\n" + md_safe(text),
                          parse_mode=ParseMode.HTML)
     await _auto_compare(message, name, "wb", price_u, catalog_url(nm),
-                        wb_params)
+                        wb_params, f"w:{nm}")
 
 
 # ---------------- сценарий «карточка Ozon» ----------------
@@ -557,7 +558,8 @@ async def scenario_ozon_item(message: Message, sku: int) -> None:
             head.append(f"💬 Отзыв покупателя: «{esc(sample)}»")
 
     await message.answer("\n".join(head), parse_mode=ParseMode.HTML,
-                         reply_markup=ozon_kb(sku))
+                         reply_markup=None if config.AUTO_COMPARE
+                         else ozon_kb(sku))
     specs_text = card_data.get("characteristics") or ""
     text = await verdict.item_verdict(name, brand, rating, feedbacks, eff_u,
                                       min_u, [], rv, flags,
@@ -565,7 +567,7 @@ async def scenario_ozon_item(message: Message, sku: int) -> None:
     await message.answer("📋 <b>О товаре</b>\n" + md_safe(text),
                          parse_mode=ParseMode.HTML)
     await _auto_compare(message, name, "ozon", eff_u, ozon_url(sku),
-                        specs_text)
+                        specs_text, f"oz:{sku}")
 
 
 # ---------------- сценарий «карточка Яндекс Маркета» ----------------
@@ -625,14 +627,15 @@ async def scenario_yandex_item(message: Message, url: str) -> None:
         head.append("⚠️ " + esc(f))
 
     await message.answer("\n".join(head), parse_mode=ParseMode.HTML,
-                         reply_markup=yandex_kb(it["url"], it.get("id"),
-                                                subscribed))
+                         reply_markup=None if config.AUTO_COMPARE
+                         else yandex_kb(it["url"], it.get("id"), subscribed))
     text = await verdict.item_verdict(name, brand, rating, rating_count,
                                       price_u, None, [], [], flags,
                                       params_text=specs_text)
     await message.answer("📋 <b>О товаре</b>\n" + md_safe(text),
                          parse_mode=ParseMode.HTML)
-    await _auto_compare(message, name, "yandex", price_u, url, specs_text)
+    await _auto_compare(message, name, "yandex", price_u, url, specs_text,
+                        f"ym:{it['id']}" if it.get("id") else None)
 
 
 # ---------------- сценарий «карточка Авито» ----------------
@@ -734,7 +737,8 @@ async def scenario_avito_item(message: Message, url: str) -> None:
     verdict_flags = flags + ([] if it.get("has_delivery")
                              else ["нет Авито Доставки"])
     await message.answer("\n".join(head), parse_mode=ParseMode.HTML,
-                         reply_markup=avito_kb(it["url"], aid, subscribed))
+                         reply_markup=None if config.AUTO_COMPARE
+                         else avito_kb(it["url"], aid, subscribed))
     text = await verdict.avito_verdict(it["title"], price_u, med, mn, cnt,
                                        verdict_flags,
                                        it.get("params") or "",
@@ -744,7 +748,7 @@ async def scenario_avito_item(message: Message, url: str) -> None:
     avito_params = " ".join(x for x in (it.get("params") or "",
                                         it.get("desc") or "") if x)
     await _auto_compare(message, it["title"], "avito", price_u, it["url"],
-                        avito_params)
+                        avito_params, f"av:{aid}" if aid else None)
 
 
 # ---------------- сценарий «подбор» ----------------
@@ -1038,12 +1042,44 @@ async def on_yandex_watch_cb(query: CallbackQuery) -> None:
 CMP_PLATFORMS = {"wb": "wb", "oz": "ozon", "ym": "yandex", "av": "avito"}
 
 
+def _compare_kb(offers: list[dict], best: dict | None,
+                watch_cb: str | None, source_url: str = "",
+                source_label: str = "") -> InlineKeyboardMarkup | None:
+    """Кнопки ПОД ПОСЛЕДНИМ ПОСТОМ сценария (сообщение сравнения): следить
+    за ценой исходной карточки + купить на площадке лучшего предложения и
+    на следующей дешёвой площадке (решение владельца 13.12.2026: «купить на
+    авито + купить на одной из платформ где дешевле»)."""
+    rows: list[list[InlineKeyboardButton]] = []
+    if watch_cb:
+        rows.append([InlineKeyboardButton(text="🔔 Следить за ценой",
+                                          callback_data=watch_cb)])
+    buys: list[dict] = []
+    if best is not None:
+        buys.append(best)
+    elif offers:
+        buys.append(offers[0])
+    for o in offers:
+        if len(buys) >= 2:
+            break
+        if all(o is not b for b in buys) and o.get("url"):
+            buys.append(o)
+    for o in buys:
+        if o.get("url"):
+            rows.append([InlineKeyboardButton(
+                text=f"🛒 Купить на {o['label']}", url=o["url"])])
+    if not buys and source_url:
+        rows.append([InlineKeyboardButton(
+            text=f"🛒 Купить на {source_label}", url=source_url)])
+    return InlineKeyboardMarkup(inline_keyboard=rows) if rows else None
+
+
 async def _send_compare(message, name: str,
                         source_platform: str | None = None,
                         source_price_u: int | None = None,
                         source_url: str = "",
                         specs_text: str = "",
-                        echo_name: bool = False) -> None:
+                        echo_name: bool = False,
+                        watch_cb: str | None = None) -> None:
     if echo_name:
         await message.answer(
             f"🔀 Ищу «{esc(name[:70])}» на WB, Ozon, Авито и Яндекс Маркете. "
@@ -1061,6 +1097,7 @@ async def _send_compare(message, name: str,
                   "params": specs_text or ""}
     offers = await cross.offers(name, source)
     head: list[str] = ["🔍 " + cross.spec_line(name, specs_text or "")]
+    best: dict | None = None
     if offers:
         offers = sorted(offers, key=lambda o: o["price_u"])
         # LLM-проверка ВСЕХ выводимых предложений (топ по площадкам, кроме
@@ -1150,13 +1187,17 @@ async def _send_compare(message, name: str,
     # Без превью ссылок: Telegram иначе рисует под сообщением огромную
     # карточку-превью первой ссылки («открыть»), и текст «съезжает»
     # (жалоба владельца 12.12.2026).
+    src_label = {"wb": "Wildberries", "ozon": "Ozon", "avito": "Авито",
+                 "yandex": "Яндекс Маркет"}.get(src_key or "", "")
+    kb = _compare_kb(offers, best, watch_cb, source_url or "", src_label)
     await message.answer("\n".join(head), parse_mode=ParseMode.HTML,
-                         disable_web_page_preview=True)
+                         disable_web_page_preview=True, reply_markup=kb)
 
 
 async def _auto_compare(message: Message, name: str, platform: str,
                         price_u: int | None, url: str,
-                        specs_text: str = "") -> None:
+                        specs_text: str = "",
+                        watch_cb: str | None = None) -> None:
     """Автосравнение после карточки (решение владельца 12.12.2026): то же, что
     кнопка «🔀 Где ещё дешевле», но без нажатия. Ошибка сравнения не должна
     ронять сценарий карточки — карточка и вердикт уже отданы."""
@@ -1164,7 +1205,7 @@ async def _auto_compare(message: Message, name: str, platform: str,
         return
     try:
         await _send_compare(message, name, platform, price_u, url,
-                            specs_text)
+                            specs_text, watch_cb=watch_cb)
     except Exception as e:  # noqa: BLE001
         log.warning("auto-compare %s %s: %s", platform, url[:60], e)
 

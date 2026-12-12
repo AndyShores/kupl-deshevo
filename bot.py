@@ -1078,7 +1078,7 @@ async def _send_compare(message, name: str,
             elif not o.get("is_source") and o.get("title"):
                 to_check.append((i, -1))
                 cands.append(o)
-        has_model = bool(cross.model_tokens(name + " " + (specs_text or "")))
+        has_model = bool(cross.model_tokens(name))
         if cands:
             checked = await verdict.match_check(name, cands, specs_text or "")
             for k, (i, j) in enumerate(to_check):

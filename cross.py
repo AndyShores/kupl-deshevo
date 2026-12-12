@@ -60,14 +60,32 @@ _MODEL_TOKEN_RE = re.compile(r"(?<![A-Za-z0-9])([A-Za-z0-9]{2,16})(?![A-Za-z0-9]
 _MODEL_STOP = {"wifi5", "wifi6", "wifi7", "usb2", "usb3", "usb4", "ip67",
                "ip68", "5g", "4g", "3d", "uhd", "fhd", "qhd", "nvme4",
                "am4", "am5", "bt5", "gen4", "gen3", "4k", "8k", "2k",
-               "hdr10", "8bit", "10bit"}
+               "hdr10", "8bit", "10bit",
+               # Чипы/платформы из характеристик — не модель товара
+               # (кейс 12.12.2026: iPhone 17 Pro Max «модель a19» из A19 Pro).
+               "a19", "a18", "a17", "a16", "a15", "a14", "a13", "a12",
+               "m1", "m2", "m3", "m4", "bionic"}
 _UNIT_TOKEN_RE = re.compile(
     r"\d+(?:gb|tb|mb|mah|hz|гб|тб|гц|вт|мм|см|кг|g|w|г|мг|л)$", re.I)
 
+# Линейки телефонов: «iPhone 17 Pro Max» — это код модели целиком, хотя
+# обычных алфанумерических токенов в нём нет. Без этого смартфон считался
+# «без модели» и сравнение скользило в строгий гейт названия.
+_LINE_RE = re.compile(
+    r"\b(iphone\s?\d{1,2}(?:\s?(?:pro|max|plus|lite|ultra|mini|e|s)){0,2}"
+    r"|redmi\s?note\s?\d{1,2}(?:\s?(?:pro|plus|lite))?"
+    r"|galaxy\s?[a-z]\s?\d{1,2}(?:\s?(?:ultra|plus|fe|lite))?"
+    r"|pixel\s?\d{1,2}(?:\s?(?:pro|a|xl))?"
+    r"|honor\s?\d{1,2}(?:\s?(?:pro|plus|lite))?"
+    r"|mate\s?\d{1,2}(?:\s?pro)?)",
+    re.I)
+
 
 def model_tokens(text: str) -> set[str]:
-    """Токены модели из названия (a11, s24, x130, 75h8gux…)."""
+    """Токены модели из названия (a11, s24, x130, 75h8gux, iphone17promax…)."""
     out: set[str] = set()
+    for m in _LINE_RE.finditer(text or ""):
+        out.add(re.sub(r"\s+", "", m.group(1)).lower())
     for m in _MODEL_TOKEN_RE.finditer(text or ""):
         tok = m.group(1).lower()
         if not re.search(r"[a-z]", tok) or not re.search(r"\d", tok):
@@ -178,14 +196,30 @@ def _stem(word: str) -> str:
     return word if len(word) <= 4 else word[:max(4, min(6, len(word) - 2))]
 
 
+# Слова, которые строгий гейт названия НЕ требует от кандидата: категория
+# (любой смартфон назовут смартфоном), связь/спеки, цвета — их отсутствие
+# не признак другого товара (кейс 12.12.2026: карточка iPhone не нашла
+# ничего из-за слов «смартфон», «esim», «оранжевый»).
+_GATE_SKIP = {
+    "смартфон", "телефон", "ноутбук", "ультрабук", "планшет", "телевизор",
+    "монитор", "наушники", "гарнитура", "часы", "смартчасы", "фотоаппарат",
+    "esim", "sim", "nanosim", "bluetooth", "wifi",
+    "оранжевый", "черный", "чёрный", "белый", "синий", "голубой",
+    "красный", "зеленый", "зелёный", "желтый", "жёлтый", "розовый",
+    "серый", "фиолетовый", "бирюзовый", "бежевый", "золотой",
+    "серебристый", "прозрачный", "коричневый",
+}
+
+
 def _strict_title_match(title: str, cand: str) -> bool:
     """Для товара БЕЗ модели: кандидат повторяет все значимые слова исходного
-    названия (стемы терпят падежи). Иначе поиск скатывается в общую категорию:
-    на «увлажнитель воздуха для дома камин аромадиффузор» выдаёт «просто
+    названия (стемы терпят падежи), кроме категории/цветов/спеков из
+    _GATE_SKIP. Иначе поиск скатывается в общую категорию: на
+    «увлажнитель воздуха для дома камин аромадиффузор» выдаёт «просто
     увлажнитель» или «с эффектом пламени» без диффузора (жалоба владельца
     12.12.2026 «вообще другие товары находит»)."""
-    sig = _sig_words(title)
-    if len(sig) < 3:
+    sig = _sig_words(title) - _GATE_SKIP
+    if len(sig) < 2:
         return True
     cl = (cand or "").lower()
     return all(_stem(w) in cl for w in sig)
@@ -219,19 +253,21 @@ def _similar(title: str, cand: str, cand_brand: str = "",
                    or bool(bt & brand_tokens(cand_brand))):
         return False
     # Модельный фильтр (жалоба владельца 12.12: «слишком много других
-    # товаров»): если в исходном названии есть модель (A11, 75H8GUX),
-    # кандидат без неё — другая модель линейки. Для ТВ/мониторов модель
-    # сравниваем без ведущей диагонали (75h8gux ≡ h8gux), а саму диагональ
-    # проверяем отдельно: 65H8GUX при исходных 75 — другой товар.
-    mt = model_tokens(full)
-    tv = _tv_like(full)
+    # товаров»): если в исходном названии есть модель (A11, 75H8GUX,
+    # iphone17promax), кандидат без неё — другая модель линейки. Модель и
+    # диагональ берём ИЗ НАЗВАНИЯ: характеристики карточки содержат чипы
+    # (A19 Pro) и прочее, что моделью товара не является. Для ТВ/мониторов
+    # модель сравниваем без ведущей диагонали (75h8gux ≡ h8gux), а саму
+    # диагональ проверяем отдельно: 65H8GUX при исходных 75 — другой товар.
+    mt = model_tokens(title)
+    tv = _tv_like(title)
     if mt:
         cmt = model_tokens(cand)
         if not (mt & cmt):
             same_core = tv and bool(_model_cores(mt) & _model_cores(cmt))
             if not same_core:
                 return False
-    st = size_tokens(full, tv)
+    st = size_tokens(title, tv)
     if st:
         cs = size_tokens(cand, tv)
         if cs and not (st & cs):
@@ -252,8 +288,8 @@ def spec_line(title: str, extra: str = "") -> str:
     Даёт владельцу прозрачную структуру: по каким параметрам ищем.
     """
     txt = " ".join(x for x in (title, extra) if x)
-    mt = model_tokens(txt)
-    st = size_tokens(txt, True) or size_tokens(txt)
+    mt = model_tokens(title)
+    st = size_tokens(title)
     mem = mem_tokens(txt)
     parts: list[str] = []
     if mt:

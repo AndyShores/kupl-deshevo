@@ -43,8 +43,10 @@ def _sign(params: dict, password: str) -> str:
     # алфавиту СОВМЕСТНО (Password встаёт перед TerminalKey), значения
     # конкатенируются, берётся SHA-256. ВАЖНО: пароль НЕ дописывается в
     # конец строки — старый вариант v1 даёт другой хэш и ошибку 204
-    # (пара владельца из ЛК была верной, 12.12.2026).
-    data = {k: params[k] for k in params if k != "Token"}
+    # (пара владельца из ЛК была верной, 12.12.2026). Вложенные объекты
+    # (Receipt/Items/DATA/Shops) в подпись не входят.
+    skip = {"Token", "Receipt", "Data", "DATA", "Shops"}
+    data = {k: params[k] for k in params if k not in skip}
     data["Password"] = password
     return hashlib.sha256(
         "".join(str(data[k]) for k in sorted(data)).encode("utf-8")).hexdigest()
@@ -68,12 +70,30 @@ async def _post(method: str, params: dict) -> dict:
     return data
 
 
-async def init(order_id: str, amount_k: int, description: str = "") -> dict:
-    """Создать платёж на amount_k копеек. Возвращает {PaymentId, PaymentURL}."""
+async def init(order_id: str, amount_k: int, description: str = "",
+               email: str = "") -> dict:
+    """Создать платёж на amount_k копеек. Возвращает {PaymentId, PaymentURL}.
+
+    email — на него Т-Банк пришлёт чек (54-ФЗ; терминал владельца требует
+    Receipt в каждом Init — без него ErrorCode 309)."""
     p: dict = {"OrderId": str(order_id)[:64], "Amount": int(amount_k),
                "Language": "ru"}
     if description:
         p["Description"] = description[:120]
+    p["Receipt"] = {
+        "Taxation": config.TBANK_TAXATION,
+        "Items": [{
+            "Name": (description or f"Заказ {order_id}")[:128],
+            "Price": int(amount_k),
+            "Quantity": 1,
+            "Amount": int(amount_k),
+            "PaymentMethod": "full_prepayment",
+            "PaymentObject": "service",
+            "Tax": config.TBANK_TAX,
+        }],
+    }
+    if email:
+        p["Receipt"]["Email"] = email[:64]
     return await _post("Init", p)
 
 

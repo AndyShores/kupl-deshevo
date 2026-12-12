@@ -155,6 +155,10 @@ YOOKASSA_PROVIDER_TOKEN = os.getenv("YOOKASSA_PROVIDER_TOKEN", "")
 # рублёвые кнопки скрыты. Тестовый терминал оканчивается на DEMO.
 TBANK_TERMINAL_KEY = os.getenv("TBANK_TERMINAL_KEY", "")
 TBANK_PASSWORD = os.getenv("TBANK_PASSWORD", "")
+# Чек 54-ФЗ в Receipt каждого Init (терминал владельца требует Receipt):
+# режим налогообложения и ставка НДС для позиции.
+TBANK_TAXATION = os.getenv("TBANK_TAXATION", "usn_income")
+TBANK_TAX = os.getenv("TBANK_TAX", "none")
 # Сколько минут фоновая задача ждёт подтверждения платежа Т-Банка
 TBANK_POLL_MIN = int(os.getenv("TBANK_POLL_MIN", "10"))
 # Автосравнение после каждой карточки (решение владельца 12.12.2026): после

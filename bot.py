@@ -1432,6 +1432,11 @@ async def _tbank_activate(bot: Bot, payment_id: int, status: str,
     row = store.tbank_pay_get(payment_id)
     if not row or payment_id in _TBANK_APPLIED:
         return
+    if (row["status"] or "") == status:
+        # персистентная защита: уже активирован до рестарта процесса —
+        # повторное «Я оплатил» не должно продлевать тариф второй раз
+        _TBANK_APPLIED.add(payment_id)
+        return
     _TBANK_APPLIED.add(payment_id)
     store.tbank_pay_set_status(payment_id, status)
     store.tariff_apply(row["user_id"], row["plan"], 0)

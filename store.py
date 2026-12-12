@@ -185,6 +185,7 @@ CREATE TABLE IF NOT EXISTS user_pay_prefs(
     user_id INTEGER PRIMARY KEY,
     email TEXT,
     pending_plan TEXT,
+    pending_method TEXT,
     ts REAL
 );
 """
@@ -201,6 +202,13 @@ def init_db() -> None:
     con = db()
     try:
         con.executescript(_SCHEMA)
+        # Миграция 13.12.2026: способ отложенной оплаты (sbp/card) — для
+        # явной карточной кнопки боевого терминала. Идемпотентно.
+        cols = [r[1] for r in con.execute(
+            "PRAGMA table_info(user_pay_prefs)").fetchall()]
+        if cols and "pending_method" not in cols:
+            con.execute("ALTER TABLE user_pay_prefs "
+                        "ADD COLUMN pending_method TEXT")
         con.commit()
     finally:
         con.close()
@@ -923,13 +931,16 @@ def pay_prefs_get(user_id: int) -> dict:
     con = db()
     try:
         row = con.execute(
-            "SELECT email, pending_plan FROM user_pay_prefs WHERE user_id=?",
+            "SELECT email, pending_plan, pending_method "
+            "FROM user_pay_prefs WHERE user_id=?",
             (user_id,)).fetchone()
     finally:
         con.close()
     if not row:
-        return {"email": None, "pending_plan": None}
-    return {"email": row[0] or None, "pending_plan": row[1] or None}
+        return {"email": None, "pending_plan": None,
+                "pending_method": "sbp"}
+    return {"email": row[0] or None, "pending_plan": row[1] or None,
+            "pending_method": row[2] or "sbp"}
 
 
 def pay_email_set(user_id: int, email: str) -> None:
@@ -945,14 +956,15 @@ def pay_email_set(user_id: int, email: str) -> None:
         con.close()
 
 
-def pay_pending_set(user_id: int, plan: str) -> None:
+def pay_pending_set(user_id: int, plan: str, method: str = "sbp") -> None:
     con = db()
     try:
         con.execute(
-            "INSERT INTO user_pay_prefs(user_id, pending_plan, ts) "
-            "VALUES(?,?,?) ON CONFLICT(user_id) DO UPDATE SET "
-            "pending_plan=excluded.pending_plan, ts=excluded.ts",
-            (user_id, plan, time.time()))
+            "INSERT INTO user_pay_prefs(user_id, pending_plan, "
+            "pending_method, ts) VALUES(?,?,?,?) ON CONFLICT(user_id) "
+            "DO UPDATE SET pending_plan=excluded.pending_plan, "
+            "pending_method=excluded.pending_method, ts=excluded.ts",
+            (user_id, plan, method, time.time()))
         con.commit()
     finally:
         con.close()
@@ -962,9 +974,10 @@ def pay_pending_clear(user_id: int) -> None:
     con = db()
     try:
         con.execute(
-            "INSERT INTO user_pay_prefs(user_id, pending_plan, ts) "
-            "VALUES(?,NULL,?) ON CONFLICT(user_id) DO UPDATE SET "
-            "pending_plan=NULL, ts=excluded.ts",
+            "INSERT INTO user_pay_prefs(user_id, pending_plan, "
+            "pending_method, ts) VALUES(?,NULL,NULL,?) "
+            "ON CONFLICT(user_id) DO UPDATE SET pending_plan=NULL, "
+            "pending_method=NULL, ts=excluded.ts",
             (user_id, time.time()))
         con.commit()
     finally:

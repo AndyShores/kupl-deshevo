@@ -1270,6 +1270,16 @@ def tariff_kb(urls: dict[str, str]) -> InlineKeyboardMarkup:
             text=(f"💳 {TARIFF_LABELS['unlim']} — "
                   f"{config.TARIFF_UNLIM_PRICE_K // 100} ₽ · СБП"),
             callback_data="tariff:sbp:unlim")])
+        # Явная карта боевым терминалом Т-Банка (решение владельца 13.12.2026):
+        # оплата на защищённой странице банка, без QR.
+        rows.append([InlineKeyboardButton(
+            text=(f"💳 {TARIFF_LABELS['pro5']} — "
+                  f"{config.TARIFF_PRO5_PRICE_K // 100} ₽ · Карта"),
+            callback_data="tariff:card:pro5")])
+        rows.append([InlineKeyboardButton(
+            text=(f"💳 {TARIFF_LABELS['unlim']} — "
+                  f"{config.TARIFF_UNLIM_PRICE_K // 100} ₽ · Карта"),
+            callback_data="tariff:card:unlim")])
     rows.append([InlineKeyboardButton(
         text=f"⭐ {TARIFF_LABELS['pro5']} — {config.TARIFF_PRO5_STARS}",
         url=urls["pro5"])])
@@ -1311,7 +1321,8 @@ async def cmd_tariff(message: Message) -> None:
         f"{config.TARIFF_DAYS} дней.",
     ]
     if tbank_api.enabled():
-        head.append("Оплата: СБП — QR прямо в чате (чек пришлёт Т-Банк), "
+        head.append("Оплата: СБП — QR прямо в чате, карта — на странице "
+                    "банка (обе через боевой терминал Т-Банка, чек 54-ФЗ), "
                     "или звёзды Telegram.")
     elif config.YOOKASSA_PROVIDER_TOKEN:
         head.append("Оплата: звёзды Telegram или карта/СБП (счета ниже).")
@@ -1517,6 +1528,57 @@ async def on_tariff_sbp_cb(query: CallbackQuery) -> None:
                              prefs["email"])
 
 
+async def _start_card_payment(bot: Bot, chat_id: int, uid: int, plan: str,
+                              email: str) -> None:
+    """Карта через боевой терминал Т-Банка: Init → ссылка на страницу банка."""
+    amount = _plan_amount(plan)
+    label = TARIFF_LABELS.get(plan, plan)
+    order_id = f"tg{uid}-{plan}-c{int(time.time())}"[:64]
+    try:
+        r = await tbank_api.init(order_id, amount, f"Тариф «{label}»",
+                                 email=email)
+    except tbank_api.TbankError as e:
+        await bot.send_message(
+            chat_id, f"😕 Не смог выставить счёт: {esc(str(e)[:120])}")
+        return
+    pid = int(r["PaymentId"])
+    url = str(r.get("PaymentURL") or "")
+    store.tbank_pay_add(pid, uid, plan, amount)
+    kb_rows = []
+    if url:
+        kb_rows.append([InlineKeyboardButton(text="💳 Перейти к оплате",
+                                             url=url)])
+    kb_rows.append([InlineKeyboardButton(
+        text="✅ Я оплатил", callback_data=f"tariff:sbpcheck:{pid}")])
+    await bot.send_message(
+        chat_id,
+        f"💳 Тариф «{label}» — {amount // 100} ₽\n"
+        "Оплати картой на защищённой странице Т-Банка. Чек 54-ФЗ придёт на "
+        f"{email}.\nПосле оплаты нажми «✅ Я оплатил».",
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=kb_rows))
+    asyncio.create_task(_poll_tbank(bot, pid))
+
+
+async def on_tariff_card_cb(query: CallbackQuery) -> None:
+    parts = (query.data or "").split(":")
+    plan = parts[2] if len(parts) > 2 else ""
+    if plan not in TARIFF_LABELS:
+        await query.answer("Неизвестный тариф")
+        return
+    uid = query.from_user.id
+    prefs = store.pay_prefs_get(uid)
+    if not prefs["email"]:
+        store.pay_pending_set(uid, plan, "card")
+        await query.answer()
+        await query.message.answer(
+            "📍 Для чека 54-ФЗ нужен e-mail — пришли его одним сообщением, "
+            "и я сразу дам ссылку на оплату картой.")
+        return
+    await query.answer("Готовлю ссылку на оплату картой…")
+    await _start_card_payment(query.bot, query.message.chat.id, uid, plan,
+                              prefs["email"])
+
+
 async def on_tariff_sbp_check_cb(query: CallbackQuery) -> None:
     parts = (query.data or "").split(":")
     try:
@@ -1668,8 +1730,16 @@ async def on_text(message: Message) -> None:
         plan = pp["pending_plan"]
         store.pay_email_set(uid, text)
         store.pay_pending_clear(uid)
-        await message.answer("📧 Записал — готовлю QR для оплаты через СБП…")
-        await _start_sbp_payment(message.bot, message.chat.id, uid, plan, text)
+        if pp["pending_method"] == "card":
+            await message.answer("📧 Записал — готовлю ссылку на оплату "
+                                 "картой…")
+            await _start_card_payment(message.bot, message.chat.id, uid,
+                                      plan, text)
+        else:
+            await message.answer("📧 Записал — готовлю QR для оплаты через "
+                                 "СБП…")
+            await _start_sbp_payment(message.bot, message.chat.id, uid,
+                                     plan, text)
         return
     m = NM_RE.search(text)
     if m:
@@ -1949,6 +2019,8 @@ async def main() -> None:
                                F.data.startswith("tariff:sbpcheck:"))
     dp.callback_query.register(on_tariff_sbp_cb,
                                F.data.startswith("tariff:sbp:"))
+    dp.callback_query.register(on_tariff_card_cb,
+                               F.data.startswith("tariff:card:"))
     await bot.set_my_commands([
         BotCommand(command="start", description="Начать"),
         BotCommand(command="price", description="Следить за ценой артикула"),

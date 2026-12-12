@@ -50,6 +50,22 @@ def brand_tokens(text: str) -> set[str]:
             if w not in stop}
 
 
+# Модельные токены: латиница+цифры — A11, S24, X130, RTX4070. Только они
+# несут модель; «64 ГБ», «8.7», «4/64» — нет. Стоп-лист — общие техно-
+# обозначения, которые моделью не являются.
+_MODEL_TOKEN_RE = re.compile(r"[A-Za-z]{1,5}\d{1,5}")
+_MODEL_STOP = {"wifi5", "wifi6", "wifi7", "usb2", "usb3", "usb4", "ip67",
+               "ip68", "5g", "4g", "3d", "uhd", "fhd", "qhd", "nvme4",
+               "am4", "am5", "bt5", "gen4", "gen3"}
+
+
+def model_tokens(text: str) -> set[str]:
+    """Токены модели из названия (a11, s24, x130…). Пусто — фильтр выключен."""
+    return {m.group(0).lower()
+            for m in _MODEL_TOKEN_RE.finditer(text or "")
+            if m.group(0).lower() not in _MODEL_STOP}
+
+
 def _similar(title: str, cand: str, cand_brand: str = "") -> bool:
     """Похож ли кандидат: модель (is_similar) + бренд для брендовых запросов.
 
@@ -68,9 +84,17 @@ def _similar(title: str, cand: str, cand_brand: str = "") -> bool:
     except Exception:
         return False
     bt = brand_tokens(title)
-    if not bt:
-        return True
-    return bool(bt & brand_tokens(cand)) or bool(bt & brand_tokens(cand_brand))
+    if bt and not (bool(bt & brand_tokens(cand))
+                   or bool(bt & brand_tokens(cand_brand))):
+        return False
+    # Модельный фильтр (жалоба владельца 12.12: «слишком много других
+    # товаров»): если в исходном названии есть модель (A11), кандидат без
+    # неё — почти наверняка другая модель линейки (A9/S6 Lite…). Аксессуары
+    # («чехол для … A11») проходят фильтр — их отсекает LLM match_check.
+    mt = model_tokens(title)
+    if mt and not (mt & model_tokens(cand)):
+        return False
+    return True
 
 
 def _median(prices: list[int]) -> int | None:

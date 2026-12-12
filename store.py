@@ -178,6 +178,15 @@ CREATE TABLE IF NOT EXISTS user_prefs(
     city TEXT,
     city_asked INTEGER NOT NULL DEFAULT 0
 );
+-- Платёжные предпочтения (12.12.2026): e-mail для чека 54-ФЗ (обязателен
+-- для Receipt Т-Банка) и тариф, который ждёт этот e-mail после нажатия кнопки
+-- оплаты СБП, чтобы продолжить оплату после ответа.
+CREATE TABLE IF NOT EXISTS user_pay_prefs(
+    user_id INTEGER PRIMARY KEY,
+    email TEXT,
+    pending_plan TEXT,
+    ts REAL
+);
 """
 
 
@@ -903,6 +912,60 @@ def user_city_ask_clear(user_id: int) -> None:
             "INSERT INTO user_prefs(user_id, city, city_asked) "
             "VALUES(?,NULL,0) ON CONFLICT(user_id) DO UPDATE SET city_asked=0",
             (user_id,))
+        con.commit()
+    finally:
+        con.close()
+
+
+# ---------------- платёжные предпочтения (e-mail для чека) ----------------
+
+def pay_prefs_get(user_id: int) -> dict:
+    con = db()
+    try:
+        row = con.execute(
+            "SELECT email, pending_plan FROM user_pay_prefs WHERE user_id=?",
+            (user_id,)).fetchone()
+    finally:
+        con.close()
+    if not row:
+        return {"email": None, "pending_plan": None}
+    return {"email": row[0] or None, "pending_plan": row[1] or None}
+
+
+def pay_email_set(user_id: int, email: str) -> None:
+    con = db()
+    try:
+        con.execute(
+            "INSERT INTO user_pay_prefs(user_id, email, ts) VALUES(?,?,?) "
+            "ON CONFLICT(user_id) DO UPDATE SET email=excluded.email, "
+            "ts=excluded.ts",
+            (user_id, email.strip()[:64], time.time()))
+        con.commit()
+    finally:
+        con.close()
+
+
+def pay_pending_set(user_id: int, plan: str) -> None:
+    con = db()
+    try:
+        con.execute(
+            "INSERT INTO user_pay_prefs(user_id, pending_plan, ts) "
+            "VALUES(?,?,?) ON CONFLICT(user_id) DO UPDATE SET "
+            "pending_plan=excluded.pending_plan, ts=excluded.ts",
+            (user_id, plan, time.time()))
+        con.commit()
+    finally:
+        con.close()
+
+
+def pay_pending_clear(user_id: int) -> None:
+    con = db()
+    try:
+        con.execute(
+            "INSERT INTO user_pay_prefs(user_id, pending_plan, ts) "
+            "VALUES(?,NULL,?) ON CONFLICT(user_id) DO UPDATE SET "
+            "pending_plan=NULL, ts=excluded.ts",
+            (user_id, time.time()))
         con.commit()
     finally:
         con.close()

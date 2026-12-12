@@ -44,9 +44,16 @@ def _sign(params: dict, password: str) -> str:
     # конкатенируются, берётся SHA-256. ВАЖНО: пароль НЕ дописывается в
     # конец строки — старый вариант v1 даёт другой хэш и ошибку 204
     # (пара владельца из ЛК была верной, 12.12.2026). Вложенные объекты
-    # (Receipt/Items/DATA/Shops) в подпись не входят.
+    # (Receipt/Items/DATA/Shops) в подпись не входят; булевы значения —
+    # строками true/false в нижнем регистре.
     skip = {"Token", "Receipt", "Data", "DATA", "Shops"}
-    data = {k: params[k] for k in params if k not in skip}
+
+    def sv(v):
+        if isinstance(v, bool):
+            return "true" if v else "false"
+        return str(v)
+
+    data = {k: sv(params[k]) for k in params if k not in skip}
     data["Password"] = password
     return hashlib.sha256(
         "".join(str(data[k]) for k in sorted(data)).encode("utf-8")).hexdigest()
@@ -101,6 +108,28 @@ async def get_state(payment_id: int) -> str:
     """Текущий статус платежа: NEW/…/CONFIRMED/REJECTED/REVERSED/…"""
     data = await _post("GetState", {"PaymentId": int(payment_id)})
     return str(data.get("Status") or "")
+
+
+async def get_qr(payment_id: int, data_type: str = "PAYLOAD") -> str:
+    """Сформировать динамический QR СБП: возвращает payload (ссылка NSPK).
+
+    datatype=PAYLOAD — строка для QR-генератора (её рисуем сами в боте).
+    datatype=IMAGE — готовая картинка base64 на стороне банка.
+    """
+    data = await _post("GetQr", {"PaymentId": int(payment_id),
+                                 "DataType": data_type})
+    return str(data.get("Data") or "")
+
+
+async def sbp_pay_test(payment_id: int, expired: bool = False,
+                       rejected: bool = False) -> dict:
+    """Тестовый терминал: эмуляция оплаты СБП (успех/таймаут/отказ).
+
+    Для боевого терминала не вызывать — это только тестовая среда.
+    """
+    return await _post("SbpPayTest", {"PaymentId": int(payment_id),
+                                      "IsDeadlineExpired": expired,
+                                      "IsRejected": rejected})
 
 
 async def cancel(payment_id: int, amount_k: int | None = None) -> str:

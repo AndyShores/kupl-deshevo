@@ -88,6 +88,12 @@ _GLOBAL_ACCESSORY = (
     "case", "case for", "cable", "cable for", "cover", "cover for",
     "charger", "charger for", "adapter", "adapter for", "holder", "holder for",
     "stand", "stand for", "strap", "strap for", "stylus", "pouch",
+    # НЕ САМ ТОВАР (арт-объекты/печатная продукция): «картина с флаконом Chanel»,
+    # «холст Девушка Губы Chanel» — карточки-картины, а не парфюм. Голова тайтла
+    # проверяется по корням (startswith + флексии), поэтому покрываются
+    # «картина/картины», «холст/холстная», «постеры» и т.п.
+    "картина", "холст", "постер", "плакат", "репродукция", "панно", "гобелен",
+    "открытка", "наклейка", "книга",
 )
 
 _cache: dict[str, dict] | None = None

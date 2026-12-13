@@ -1097,9 +1097,9 @@ async def _send_compare(message, name: str,
         store.event_log(getattr(message.from_user, "id", None), "compare",
                         platform=src_key)
         await message.answer(
-            f"🚫 «{esc(name[:70])}» — это аксессуар или запчасть, а не сам товар. "
-            "Сравниваю только целые товары: на аксессуары и запчасти "
-            "не подбираю аналоги.")
+            f"🚫 «{esc(name[:70])}» — это не сам товар (аксессуар, запчасть, "
+            "арт-объект или печатная продукция). Сравниваю только целые товары: "
+            "на аксессуары, запчасти и карточки-картины аналоги не подбираю.")
         return
     if echo_name:
         await message.answer(

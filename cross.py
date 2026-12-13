@@ -458,20 +458,56 @@ def _modifier_conflict(title: str, cand: str) -> bool:
     return bool(tw - cw or cw - tw)
 
 
+_WORD_SPLIT_RE = re.compile(r"[^0-9a-zа-я]+")
+
+
+def _norm_words(text: str) -> str:
+    """Нормализованная строка с пробелами по краям: lower, ё→е, разделители → пробел.
+
+    Нужна для матчинга ловушек ЦЕЛЫМИ СЛОВАМИ: подстрочный поиск ловил
+    «неактивированный» по «активированный» и «аналоговый» по «аналог».
+    """
+    t = (text or "").lower().replace("ё", "е")
+    return " " + " ".join(_WORD_SPLIT_RE.sub(" ", t).split()) + " "
+
+
+def _trap_hit(norm: str, pattern: str) -> bool:
+    """Ловушка сработала: фраза найдена целыми словами и не отрицается.
+
+    norm — уже нормализованный текст (_norm_words). Отрицание «не …»/«без …»
+    непосредственно перед фразой («не активированный», «без уценки») ловушку
+    не поднимает.
+    """
+    p = _norm_words(pattern).strip()
+    if not p:
+        return False
+    needle = " " + p + " "
+    i = norm.find(needle)
+    while i != -1:
+        prefix = norm[:i].rstrip()
+        if not (prefix.endswith(" не") or prefix.endswith(" без")):
+            return True
+        i = norm.find(needle, i + 1)
+    return False
+
+
 def _category_gate(title: str, cand: str) -> bool:
     """True → «разное»: категорийная ловушка (состояние/реплика/аксессуар)
     сработала на кандидате, а не на источнике. Паттерны — ТОЛЬКО из YAML
     (trap_patterns категории + глобальный предикат аксессуара); generic-фолбэк
-    — DEFAULT_STRATEGY (пустые списки = gate выключен)."""
+    — DEFAULT_STRATEGY (пустые списки = gate выключен).
+
+    Матчинг — по границам слов (_trap_hit), т.к. подстрока давала ложные
+    different на «неактивированный»/«аналоговый».
+    """
     key = strategies.classify(title=title or "")
     if key == "generic":
         key = strategies.classify(title=cand or "")
     s = strategies.get(key)
-    t = (title or "").lower()
-    c = (cand or "").lower()
+    nt = _norm_words(title)
+    nc = _norm_words(cand)
     for p in s.get("trap_patterns") or []:
-        p = str(p).lower()
-        if p and p in c and p not in t:
+        if _trap_hit(nc, p) and not _trap_hit(nt, p):
             return True
     if strategies.is_accessory(cand or ""):
         return True

@@ -65,11 +65,19 @@ DEFAULT_STRATEGY: dict = {
 # отсечения ИСТОЧНИКА. Это fallback; при загруженных YAML берётся объединение
 # с stop_patterns всех категорий.
 _GLOBAL_ACCESSORY = (
+    # кириллица: аксессуар/запчасть (признак «это не полный товар»)
     "аккумулятор для", "фильтр для", "зарядное устройство", "зарядка для",
-    "переходник", "адаптер", "чехол", "накладка", "плёнка для", "пленка для",
-    "стекло для", "защитное стекло", "кабель", "насадка", "щетка для",
-    "щётка для", "турбощетка", "пылевой мешок", "картридж", "чернила",
-    "амбушюры", "кронштейн", "пульт", "шнурки", "стельки", "hepa",
+    "переходник", "адаптер", "чехол", "чехлы для", "накладка", "плёнка для",
+    "пленка для", "стекло для", "защитное стекло", "кабель", "насадка",
+    "щетка для", "щётка для", "турбощетка", "пылевой мешок", "картридж",
+    "чернила", "амбушюры", "кронштейн", "пульт", "шнурки", "стельки", "hepa",
+    # дополнения F2: сумки/коврики/питание/запчасти/крепёж/подставки/стилус
+    "сумка для", "коврик для", "блок питания", "запчасти", "крепление для",
+    "держатель для", "подставка для", "ремешок для", "стилус",
+    # латиница: аксессуарные номинации (вариации с/без « for» дают один корень)
+    "case", "case for", "cable", "cable for", "cover", "cover for",
+    "charger", "charger for", "adapter", "adapter for", "holder", "holder for",
+    "stand", "stand for", "strap", "strap for", "stylus", "pouch",
 )
 
 _cache: dict[str, dict] | None = None
@@ -255,49 +263,92 @@ def classify(subject_id=None, subject_parent_id=None, title: str = "") -> str:
 
 
 def _accessory_core(pattern: str) -> str:
-    """Первое существительное паттерна аксессуара: «чехол для»→«чехол»,
-    «зарядное устройство»→«зарядное». Второе слово («для/на») — уточнение."""
+    """Паттерн ЦЕЛИКОМ без хвоста « для»/« на»/« for» (многословные корни
+    разрешены): «зарядное устройство для» → «зарядное устройство»,
+    «чехол» → «чехол»."""
     w = pattern.strip().lower()
-    for suf in (" для", " на"):
+    for suf in (" для", " на", " for"):
         if w.endswith(suf):
             w = w[: -len(suf)].rstrip()
             break
-    m = re.match(r"[a-zа-яё0-9][a-zа-яё0-9\-]*", w)
-    return m.group(0) if m else w
+    return w
 
 
-def _acc_head_token(title: str) -> str:
-    """Первое слово тайтла (кириллица/латиница/цифры/дефис)."""
-    t = title.strip().lower()
-    m = re.match(r"[a-zа-яё0-9][a-zа-яё0-9\-]*", t)
-    return m.group(0) if m else ""
+# Слова-разъёмы в начале тайтла: после них «голова» — первое содержательное
+# слово («USB-C кабель для iPhone» → «кабель»). «кабель» здесь НЕ разъём.
+_ACC_CONNECTORS = frozenset({
+    "usb", "type", "c", "rj45", "hdmi", "micro", "mini", "для",
+})
+
+# Флексии после совпавшего корня в startswith-сравнении («кабель»→«кабеля»).
+_ACC_SUFFIXES = frozenset({
+    "", "а", "я", "ы", "и", "у", "ю", "е", "о", "ой", "ей", "ый", "ий",
+    "ая", "ое", "ые", "ие", "ов", "ев", "ам", "ям", "ах", "ях", "ом", "ем",
+    "ок", "ная", "ное", "ные", "ный",
+})
+
+_RN_WORD_RE = re.compile(r"[a-zа-яё0-9]+")
+_VOWELS = frozenset("аеёиоуыэюя")
 
 
-def _acc_matches(head: str, core: str) -> bool:
-    """Голова тайтла = аксессуарный корень (точное совпадение или общий корень
-    5+ букв — терпимо к падежам: «насадки»/«насадка»)."""
-    if not core:
-        return False
+def _norm_word(w: str) -> str:
+    """Слово → lower + ё→е (единая норма для слов тайтла и корней)."""
+    return w.lower().replace("ё", "е")
+
+
+def _title_words(title: str) -> list[str]:
+    """Слова тайтла регуляркой [a-zа-яё0-9]+ (дефисы — разделители), lower, ё→е."""
+    return [_norm_word(m.group(0)) for m in _RN_WORD_RE.finditer((title or "").lower())]
+
+
+def _skeleton(w: str) -> str:
+    """Скелет согласных: гласные аеёиоуыэюя удалены — лечит чередование о/нуль:
+    «чехол»/«чехлы», «насадка»/«насадок», «сумка»/«сумок»."""
+    return "".join(c for c in w if c not in _VOWELS)
+
+
+def _acc_word_match(head: str, core: str) -> bool:
+    """Слово тайтла против слова корня: (а) равно; (б) h.startswith(c) и остаток —
+    флексия; (в) равенство скелетов согласных."""
     if head == core:
         return True
-    return len(head) >= 5 and len(core) >= 5 and head[:5] == core[:5]
+    if head.startswith(core) and head[len(core):] in _ACC_SUFFIXES:
+        return True
+    return _skeleton(head) == _skeleton(core)
+
+
+def _acc_core_matches(head_words: list[str], core_words: list[str]) -> bool:
+    """Все слова корня совпадают с соответствующими словами начала тайтла."""
+    if len(head_words) < len(core_words):
+        return False
+    return all(_acc_word_match(h, c) for h, c in zip(head_words, core_words))
 
 
 def is_accessory(title: str) -> bool:
-    """ИСТОЧНИК — аксессуар/запчасть? Предикат «аксессуар, а не полный товар»:
+    """ИСТОЧНИК — аксессуар/запчасть? Предикат «аксессуар, а не полный товар».
 
-    решает ГОЛОВА тайтла (товар НАЧИНАЕТСЯ с аксессуарного слова) или форма
-    «для <модель>» в начале. Полный товар с аксессуаром внутри названия
-    («…с насадками», «…с зарядным устройством в комплекте», «…чехол в подарок»)
-    НЕ отбрасывается — сравниваем только первое слово, а не любую подстроку.
+    Алгоритм (F2): слова тайтла — регуляркой [a-zа-яё0-9]+ (дефисы-разделители,
+    lower, ё→е); «для» в начале → аксессуар; ведущие токены-разъёмы
+    (usb/type/c/rj45/hdmi/micro/mini/для) пропускаются — «голова» = первое
+    содержательное слово; голова = аксессуарный корень, если ВСЕ слова корня
+    совпадают с соответствующими словами начала тайтла. Полный товар с
+    аксессуаром ВНУТРИ названия («…с насадками», «…чехол в подарок») не
+    отсекается — проверяется только начало.
     """
     if not title:
         return False
     load()  # гарантированно сливает stop_patterns категорий и их корни
-    t = title.strip().lower()
-    if not t:
+    words = _title_words(title)
+    if not words:
         return False
-    if t.startswith("для ") or t == "для":
+    if words[0] == "для":
         return True
-    head = _acc_head_token(t)
-    return any(_acc_matches(head, core) for core in _accessory_cores)
+    start = 0
+    while start < len(words) and words[start] in _ACC_CONNECTORS:
+        start += 1
+    head = words[start:]
+    for core in _accessory_cores:
+        cw = _title_words(core)
+        if cw and _acc_core_matches(head, cw):
+            return True
+    return False

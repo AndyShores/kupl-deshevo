@@ -1,0 +1,51 @@
+
+=== 1. py_compile ===
+    compile OK: strategies.py
+    compile OK: cross.py
+    compile OK: bot.py
+[OK] py_compile strategies.py + cross.py + bot.py
+
+=== 2. F2: is_accessory (матрица 22 случая) ===
+[OK] TRUE  : 'Чехол-книжка для iPhone 15 Pro Max' :: got True
+[OK] TRUE  : 'Чехлы для iPhone 15' :: got True
+[OK] TRUE  : 'Сумка для ноутбука 15.6' :: got True
+[OK] TRUE  : 'Коврик для мыши' :: got True
+[OK] TRUE  : 'Блок питания для ноутбука HP' :: got True
+[OK] TRUE  : 'Запчасти для роботов-пылесосов Dreame' :: got True
+[OK] TRUE  : 'Аккумулятор для ноутбука ASUS X515' :: got True
+[OK] TRUE  : 'Насадка для пылесоса Dyson V11' :: got True
+[OK] TRUE  : 'Кабель зарядки USB-C 2 м' :: got True
+[OK] TRUE  : 'USB-C кабель для iPhone 15' :: got True
+[OK] TRUE  : 'Cable USB-C for iPhone 15' :: got True
+[OK] TRUE  : 'Case for iPhone 15' :: got True
+[OK] TRUE  : 'Защитное стекло для iPhone 15' :: got True
+[OK] TRUE  : 'Фильтр HEPA для робота-пылесоса Xiaomi' :: got True
+[OK] TRUE  : 'Зарядка для iPhone' :: got True
+[OK] FALSE : 'Ноутбук ASUS VivoBook 15 с зарядным устройством в комплекте' :: got False
+[OK] FALSE : 'Робот-пылесос Dreame с насадками для мебели' :: got False
+[OK] FALSE : 'Смартфон Samsung Galaxy S24 с чехлом в подарок' :: got False
+[OK] FALSE : 'Наушники AirPods Pro 2 с кабелем USB-C' :: got False
+[OK] FALSE : 'Пылесос вертикальный с насадкой для ковров' :: got False
+[OK] FALSE : 'Зарядная станция EcoFlow 1000' :: got False
+[OK] FALSE : 'Стеклянный чайник 1.7 л' :: got False
+[OK] матрица: 15 TRUE + 7 FALSE
+
+=== 3. F3: classify (алиасы pixel/buds/airpods, galaxy z) ===
+[OK] classify 'Galaxy Buds 3 Pro' → naushniki :: got 'naushniki'
+[OK] classify 'Pixel Buds Pro' → naushniki :: got 'naushniki'
+[OK] classify 'Наушники AirPods Pro 2' → naushniki :: got 'naushniki'
+[OK] classify 'Google Pixel 8 Pro' → smartfony :: got 'smartfony'
+[OK] classify 'Galaxy Z Fold 6' → smartfony :: got 'smartfony'
+[OK] classify 'iPhone 15 Pro Max' → smartfony :: got 'smartfony'
+[OK] classify 'Samsung Galaxy S24 Ultra' → smartfony :: got 'smartfony'
+[OK] classify 'Робот-пылесос Xiaomi Robot Vacuum S40C' → pylesosy :: got 'pylesosy'
+[OK] Pixel Watch 3 → НЕ smartfony :: got 'generic'
+
+=== 4. F1: Refusal при пустой выдаче + классифицируемый тайтл ===
+[OK] предусловие: тайтл классифицируется как pylesosy :: got 'pylesosy'
+[OK] Refusal поднят при пустой WB-выдаче :: Wildberries отдал слишком мало результатов — не могу честно сравнить. Попробуй чуть позже.
+
+=== ИТОГ ===
+    всего проверок: 35
+    упало: 0
+    РЕЗУЛЬТАТ: OK

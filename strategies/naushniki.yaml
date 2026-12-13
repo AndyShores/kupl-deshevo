@@ -11,6 +11,8 @@ aliases:
   - earbuds
   - headphones
   - TWS
+  - buds
+  - airpods
 
 # subjectId из словаря 02/07; подтверждено дампом: 593 — 59/60 (518 — 1 элемент, гарнитуры [требует проверки]).
 wb_subject_ids:

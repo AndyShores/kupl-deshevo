@@ -77,6 +77,16 @@ def _category_from_items(items: list[dict]) -> str:
     return "generic"
 
 
+def _category_for(prods: list[dict], title: str = "") -> str:
+    """Категория для выбора порога/честного отказа (F1): subjectId выдачи;
+    пустая/generic выдача → фолбэк по тайтлу, иначе «generic» замораживает
+    категорию и честный отказ (Refusal) никогда не поднимается."""
+    k = _category_from_items(prods)
+    if not k or k == "generic":
+        k = strategies.classify(title=title)
+    return k
+
+
 def _fallback_query(title: str) -> str:
     """Generic-запрос без категорийных данных (прежнее поведение)."""
     q = avito_api.clean_query(title, limit=8)
@@ -572,8 +582,10 @@ async def offers(title: str, source: dict | None = None) -> list[dict]:
     category_key = "generic"
     try:
         prods, _ = await wb_api.search(q_wb)
-        # subjectId из выдачи → категория надёжнее тайтла (выбор стратегии/порогов).
-        category_key = _category_from_items(prods) or strategies.classify(title=title)
+        # Категория: subjectId выдачи надёжнее тайтла, но пустая/generic выдача не
+        # должна замораживать «generic» (иначе wb_bust глушится и честный отказ
+        # не поднимается) — фолбэк по тайтлу делает _category_for (F1).
+        category_key = _category_for(prods, title)
         # Нестабильность WB (находка 0, п.07): порог из honest_refusal категории,
         # ниже порога — переспрашиваем до _WB_RETRIES раз (свежие данные в обход кэша).
         fail_threshold, retries, pause = _wb_retry_cfg(category_key)
@@ -585,6 +597,10 @@ async def offers(title: str, source: dict | None = None) -> list[dict]:
                 prods, _ = await wb_api.search(q_wb, force=True)
             except wb_api.WbError:
                 break
+        # После ретраев выдача могла измениться — категорию и порог пересчитываем
+        # от свежего ответа (retry мог дать subjectId или отдать пустоту).
+        category_key = _category_for(prods, title)
+        fail_threshold, _, _ = _wb_retry_cfg(category_key)
         if len(prods) <= fail_threshold and category_key != "generic":
             wb_bust = True
         for p in prods:

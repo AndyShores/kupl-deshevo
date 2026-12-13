@@ -11,13 +11,21 @@ aliases:
   - мобильный телефон
   - smartphone
   # ОДНОЗНАЧНЫЕ брендовые токены (после категорийных слов): срабатывают, только
-  # когда ни один категорийный алиас не совпал («Galaxy Buds»/«Galaxy Watch» —
-  # НЕ «galaxy s»/«galaxy a», поэтому остаются не-smartfony).
+  # когда ни один категорийный алиас не совпал. Pixel Buds/ Pixel Watch /
+  # Galaxy Buds не должны становиться smartfony — поэтому «pixel» без номера
+  # поколения отсутствует, а «galaxy» работает только с линейками S/A/Z.
   - iphone
-  - pixel
+  - pixel 5
+  - pixel 6
+  - pixel 7
+  - pixel 8
+  - pixel 9
+  - pixel 10
   - redmi note
   - galaxy s
   - galaxy a
+  - galaxy z fold
+  - galaxy z flip
 
 # subjectId из словаря 02/07; подтверждено дампом: 515 — 48/49 WB-элементов (единственный выброс 105 — аномалия выдачи).
 wb_subject_ids:

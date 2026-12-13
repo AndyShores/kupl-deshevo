@@ -66,3 +66,12 @@ brand_validation:
 honest_refusal:
   min_params_matched: 2          # бренд + модель (тип — при явном конфликте)
   min_search_results: 4          # n ≤ 3 = провал выдачи → ретрай/отказ (находка 0, 07)
+
+# Именованные модели: «AirPods Pro 2» — модель 'pro 2' без числового индекса,
+# который ловил бы обычный алфанумерический экстрактор (MTJV3 — артикул, не модель).
+model_words:
+  - token: airpodspro2
+    phrases:
+      - "airpods pro 2"
+      - "airpod pro 2"
+      - "airpods pro 2nd gen"

@@ -39,3 +39,13 @@ brand_validation:
 honest_refusal:
   min_params_matched: integer   # минимум совпавших identification_params для показа 🏆
   min_search_results: integer   # минимум кандидатов после фильтрации; ниже — ретрай/отказ (находка 0, 07: n≤3 = провал)
+
+model_words:                   # именованные модели БЕЗ цифр (кроссовки/наушники и т.п.)
+  - token: string              # канонический токен модели (af1, airpodspro2)
+    phrases:                  # фразы-распознаватели в тайтле (lower)
+      - string                # «air force 1», «af1», «air force 1 low»
+
+brand_aliases:                 # линейки/транслиты → канонический бренд (мэтчинг бренда)
+  string: string               # «vivobook» → «asus», «zenbook» → «asus»
+
+color_affects_identity: boolean  # цвет = отдельная модель (кроссовки/куртки), а не SKU-вариант

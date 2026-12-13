@@ -163,7 +163,10 @@ def is_accessory(title: str) -> bool:
 # Брендовый фильтр: латинские слова 4+ букв из названия считаем брендовыми
 # (suitbase, airpods, xiaomi), кроме модификаторов модели и технических
 # терминов. Технические/цветовые слова — не признак бренда (pcie, oculink…).
-_LATIN_WORD_RE = re.compile(r"[a-z]{4,}")
+# Брендовые слова — МАКСИМАЛЬНЫЕ латинские буквенные отрезки длиной 4+,
+# ограниченные НЕ буквой и НЕ цифрой: «ehauxpy» внутри «ue55m1ehauxpy» не берём
+# (это фрагмент модельного кода), а «airpods»/«samsung»/«asus» — берём.
+_LATIN_WORD_RE = re.compile(r"(?<![a-z0-9])[a-z]{4,}(?![a-z0-9])")
 
 _TECH_NOT_BRAND = {"pcie", "egpu", "oculink", "wifi", "smart", "oled",
                    "nvme", "hdmi", "type", "size", "color", "black",
@@ -181,12 +184,33 @@ _NOT_BRAND_EXTRA = {
     "tablet", "phone", "watch", "buds",
 }
 
+# Тех-термины, попадающие в длинные латинские токены карточек ноутбуков/ТВ
+# (intel/ryzen/graphics…) — не бренды. Дополняют _NOT_BRAND_EXTRA.
+_BRAND_STOP_EXTRA = {
+    "intel", "ryzen", "radeon", "geforce", "graphics", "true", "crystal",
+    "tizen", "iris", "series", "global", "core", "evo", "memory", "storage",
+    "ram", "ssd", "hdd", "nvidia", "amd", "qualcomm", "mediatek", "exynos",
+    "snapdragon", "bionic", "dolby", "hdr10", "uhd", "qhd", "fhd", "oled",
+}
+
 
 def brand_tokens(text: str) -> set[str]:
-    """Латинские брендовые токены текста (без модификаторов/техтерминов)."""
-    stop = avito_api._MODEL_CRITICAL | avito_api._GENERIC | _TECH_NOT_BRAND
-    return {w for w in _LATIN_WORD_RE.findall((text or "").lower())
-            if w not in stop}
+    """Латинские брендовые токены текста: не модификаторы/тех-термины,
+    не фрагменты модельных кодов («ehauxpy» из «ue55m1ehauxpy» отсечены
+    границей _LATIN_WORD_RE по цифре), с переводом алиасов линеек из YAML
+    («vivobook»→«asus»)."""
+    stop = (avito_api._MODEL_CRITICAL | avito_api._GENERIC | _TECH_NOT_BRAND
+            | _NOT_BRAND_EXTRA | _BRAND_STOP_EXTRA)
+    low = (text or "").lower()
+    raw = {w for w in _LATIN_WORD_RE.findall(low) if w not in stop}
+    # Слова, входящие в ИМЕНОВАННУЮ модель YAML («air force 1» → «force»),
+    # — не бренд, а часть модельного наименования.
+    for _tok, phrases in strategies.model_phrases():
+        for phr in phrases:
+            if phr and phr in low:
+                raw -= set(phr.split())
+    aliases = strategies.brand_aliases()
+    return {aliases.get(w, w) for w in raw}
 
 
 # Модельные токены: латиница+цифры — A11, S24, X130, RTX4070. Только они
@@ -205,6 +229,11 @@ _MODEL_STOP = {"wifi5", "wifi6", "wifi7", "usb2", "usb3", "usb4", "ip67",
 _UNIT_TOKEN_RE = re.compile(
     r"\d+(?:gb|tb|mb|mah|hz|гб|тб|гц|вт|мм|см|кг|g|w|г|мг|л)$", re.I)
 
+# Мобильные чипы Intel/AMD (Core 5 120U, Ryzen 3 3200U, 12500H, 7945HX) в
+# тайтлах ноутбуков — НЕ модель товара (иначе «X1504VA vs F1504VA» сошлись бы
+# по общему чипу «120u»). Суффиксы U/H/P (+HX/HS/G) однозначно маркируют чип.
+_CPU_TOKEN_RE = re.compile(r"\d{2,5}[uhp](?:[hsx0-9])?")
+
 # Линейки телефонов: «iPhone 17 Pro Max» — это код модели целиком, хотя
 # обычных алфанумерических токенов в нём нет. Без этого смартфон считался
 # «без модели» и сравнение скользило в строгий гейт названия.
@@ -219,8 +248,18 @@ _LINE_RE = re.compile(
 
 
 def model_tokens(text: str) -> set[str]:
-    """Токены модели из названия (a11, s24, x130, 75h8gux, iphone17promax…)."""
+    """Токены модели из названия: числовые (a11, s24, x130, 75h8gux,
+    iphone17promax…) + ИМЕНОВАННЫЕ модели без цифр из YAML
+    («air force 1»→af1, «airpods pro 2»→airpodspro2)."""
     out: set[str] = set()
+    t = (text or "").lower()
+    # Именованные модели (YAML отдаёт (канонический токен, фразы)).
+    for tok, phrases in strategies.model_phrases():
+        for phr in phrases:
+            if re.search(r"(?<![a-zа-яё0-9])" + re.escape(phr)
+                         + r"(?![a-zа-яё0-9])", t):
+                out.add(tok)
+                break
     for m in _LINE_RE.finditer(text or ""):
         out.add(re.sub(r"\s+", "", m.group(1)).lower())
     for m in _MODEL_TOKEN_RE.finditer(text or ""):
@@ -231,6 +270,8 @@ def model_tokens(text: str) -> set[str]:
             continue
         if re.fullmatch(r"\d+x\d+", tok) or re.fullmatch(r"\d+p", tok):
             continue  # разрешение экрана (3840x2160, 1080p) — не модель
+        if _CPU_TOKEN_RE.fullmatch(tok):
+            continue  # мобильный чип Intel/AMD (120u, 3200u, 12500h) — не модель
         out.add(tok)
     return out
 
@@ -362,58 +403,143 @@ def _strict_title_match(title: str, cand: str) -> bool:
     return all(_stem(w) in cl for w in sig)
 
 
+# Вариант-модификаторы модели: асимметрия «S40» vs «S40 Pro» — ДРУГАЯ модель.
+# «mini»/«gen» исключены — «Mini-LED»/«Gen 4» это тех-шум, а не вариант.
+_VARIANT_MODS = {"pro", "plus", "ultra", "max", "lite", "se", "slim", "neo"}
+
+# Цвет как SKU-вариант. Слова-цвета → канонический ключ (белы* ≡ white). Только
+# для категорий, где YAML говорит color_affects_identity (кроссовки/куртки).
+_COLOR_CANON = {
+    "black": "black", "черный": "black", "черная": "black", "черное": "black",
+    "черные": "black", "черного": "black", "черную": "black", "черном": "black",
+    "white": "white", "белый": "white", "белая": "white", "белое": "white",
+    "белые": "white", "белых": "white", "белого": "white", "белую": "white",
+    "белом": "white", "белой": "white",
+    "grey": "grey", "gray": "grey", "серый": "grey", "серая": "grey",
+    "серое": "grey", "серые": "grey", "серого": "grey",
+    "blue": "blue", "синий": "blue", "синяя": "blue", "синее": "blue",
+    "синие": "blue", "голубой": "lightblue", "голубая": "lightblue",
+    "голубое": "lightblue", "голубые": "lightblue",
+    "red": "red", "красный": "red", "красная": "red", "красное": "red",
+    "красные": "red", "rose": "red",
+    "green": "green", "зеленый": "green", "зеленая": "green",
+    "зеленое": "green", "зеленые": "green", "зелёный": "green",
+    "yellow": "yellow", "желтый": "yellow", "жёлтый": "yellow",
+    "pink": "pink", "розовый": "pink", "розовая": "pink", "розовое": "pink",
+    "розовые": "pink", "purple": "purple", "фиолетовый": "purple",
+    "фиолетовая": "purple", "фиолетовые": "purple", "brown": "brown",
+    "коричневый": "brown", "коричневая": "brown", "beige": "beige",
+    "бежевый": "beige", "бежевая": "beige", "orange": "orange",
+    "silver": "silver", "серебристый": "silver", "серебристая": "silver",
+    "gold": "gold", "золотой": "gold", "золотая": "gold", "золотое": "gold",
+    "titanium": "titanium", "титановый": "titanium", "graphite": "graphite",
+    "графитовый": "graphite", "графит": "graphite",
+}
+
+
+def _color_cores(text: str) -> set[str]:
+    """Канонические цвета из названия (русские флексии ≡ английским)."""
+    if not text:
+        return set()
+    out: set[str] = set()
+    for w in re.findall(r"[a-zа-яё]+", (text or "").lower().replace("ё", "е")):
+        c = _COLOR_CANON.get(w)
+        if c:
+            out.add(c)
+    return out
+
+
+def _modifier_conflict(title: str, cand: str) -> bool:
+    """Асимметрия вариант-модификаторов (pro/plus/ultra/max…) → другая модель."""
+    tw = {w for w in re.findall(r"[a-zа-яё]+", (title or "").lower())
+          if w in _VARIANT_MODS}
+    cw = {w for w in re.findall(r"[a-zа-яё]+", (cand or "").lower())
+          if w in _VARIANT_MODS}
+    return bool(tw - cw or cw - tw)
+
+
+def _category_gate(title: str, cand: str) -> bool:
+    """True → «разное»: категорийная ловушка (состояние/реплика/аксессуар)
+    сработала на кандидате, а не на источнике. Паттерны — ТОЛЬКО из YAML
+    (trap_patterns категории + глобальный предикат аксессуара); generic-фолбэк
+    — DEFAULT_STRATEGY (пустые списки = gate выключен)."""
+    key = strategies.classify(title=title or "")
+    if key == "generic":
+        key = strategies.classify(title=cand or "")
+    s = strategies.get(key)
+    t = (title or "").lower()
+    c = (cand or "").lower()
+    for p in s.get("trap_patterns") or []:
+        p = str(p).lower()
+        if p and p in c and p not in t:
+            return True
+    if strategies.is_accessory(cand or ""):
+        return True
+    return False
+
+
 def _similar(title: str, cand: str, cand_brand: str = "",
              src_spec_text: str = "") -> bool:
-    """Похож ли кандидат: модель (is_similar) + бренд для брендовых запросов.
+    """Покатегорийный фильтр «тот же товар» (precision-ориентированный).
 
-    Кроме названия фильтр видит параметры исходной карточки (src_spec_text —
-    характеристики Ozon/Авито/Yandex): модель, диагональ, память проверяются
-    по ним тоже.
-
-    Детерминированное брендовое правило (12.12.2026): если в исходном
-    названии есть латинский брендовый токен (SUITBASE, Nike…), кандидат
-    без него — другой товар (no-name «просто поло» за 350 ₽ не может быть
-    SUITBASE за 4 114 ₽). Раньше это решал только LLM match_check и
-    недетерминированно: безымянные лоты то флаговались, то становились 🏆
-    с «экономией −91%». Бренд из поля brand площадки тоже считается
-    (названия WB часто без бренда). Кириллические бренды не трогаем —
-    для них остаётся LLM.
+    Порядок гейтов — от самых дешёвых детерминированных к мягким:
+    1) категорийные ловушки (состояние/реплика/аксессуар, YAML) → разное;
+    2) конфликт объёмов памяти;
+    3) бренд (с алиасами линеек из YAML; если бренд источника не определён —
+       решение по модели);
+    4) диагональ;
+    5) ТОЧНОЕ совпадение модельного индекса → same (мягкая is_similar, режущая
+       модификаторы «Mini-LED»/«pro», здесь не применяется — она давала ложные
+       отказы на ТВ/пылесосах с идентичной моделью);
+    6) без точного совпадения модели — is_similar + строгая проверка названия.
     """
-    full = " ".join(x for x in (title, src_spec_text) if x)
-    try:
-        if not avito_api.is_similar(title, cand):
-            return False
-    except Exception:
+    # 1. категорийные ловушки (состояние/реплика/аксессуар кандидата)
+    if _category_gate(title, cand):
         return False
+    full = " ".join(x for x in (title, src_spec_text) if x)
+    # 2. объёмы памяти (конфликт явных параметров — другая конфигурация)
+    if not _mem_compatible(mem_tokens(full), cand):
+        return False
+    # 3. бренд: если источник заявляет бренд (латиницей), кандидат обязан
+    # его содержать (в названии или в поле brand). Кириллические бренды и
+    # нерознанные линейки (vivobook→asus) — через алиасы YAML / LLM.
     bt = brand_tokens(full)
     if bt and not (bool(bt & brand_tokens(cand))
                    or bool(bt & brand_tokens(cand_brand))):
         return False
-    # Модельный фильтр (жалоба владельца 12.12: «слишком много других
-    # товаров»): если в исходном названии есть модель (A11, 75H8GUX,
-    # iphone17promax), кандидат без неё — другая модель линейки. Модель и
-    # диагональ берём ИЗ НАЗВАНИЯ: характеристики карточки содержат чипы
-    # (A19 Pro) и прочее, что моделью товара не является. Для ТВ/мониторов
-    # модель сравниваем без ведущей диагонали (75h8gux ≡ h8gux), а саму
-    # диагональ проверяем отдельно: 65H8GUX при исходных 75 — другой товар.
+    # 4. модель и диагональ (модель — из названия; диагональ ТВ — отдельно)
     mt = model_tokens(title)
+    cmt = model_tokens(cand)
     tv = _tv_like(title)
-    if mt:
-        cmt = model_tokens(cand)
-        if not (mt & cmt):
-            same_core = tv and bool(_model_cores(mt) & _model_cores(cmt))
-            if not same_core:
-                return False
+    model_match = bool(mt & cmt)
+    if not model_match and tv and mt:
+        model_match = bool(_model_cores(mt) & _model_cores(cmt))
     st = size_tokens(title, tv)
     if st:
         cs = size_tokens(cand, tv)
         if cs and not (st & cs):
             return False
-    # Объёмы: конфликт явных параметров — другая конфигурация (4/64 ≠ 8/128).
-    if not _mem_compatible(mem_tokens(full), cand):
+    # 4b. вариант-модификаторы (pro/plus/ultra/max…) — асимметрия = другая модель.
+    # Только для КОРОТКИХ модельных кодов (S40 vs S40 Pro): у длинного уникального
+    # индекса (VS20B75ADR5 ≡ «Jet 75B pro VS20B75ADR5») «pro» — маркетинг, не вариант.
+    if mt and min(len(x) for x in mt) <= 8 and _modifier_conflict(title, cand):
         return False
-    # Модели нет — строгая проверка названия (модельные товары уже закрыты
-    # фильтрами модели/диагонали/памяти выше).
+    # 4c. цвет как SKU/идентичность: для категорий с color_affects_identity
+    # (кроссовки/куртки) разные цвета — разные модели (правило из YAML).
+    key = strategies.classify(title=title or "")
+    s = strategies.get(key)
+    if s.get("color_affects_identity") and _color_cores(title) and _color_cores(cand):
+        if _color_cores(title) != _color_cores(cand):
+            return False
+    # 5. точное совпадение модельного индекса — сильнейший сигнал «same»
+    if model_match:
+        return True
+    # 6. модели нет или она различается — мягкая проверка названия
+    try:
+        if not avito_api.is_similar(title, cand):
+            return False
+    except Exception:
+        return False
     if not mt and not _strict_title_match(title, cand):
         return False
     return True

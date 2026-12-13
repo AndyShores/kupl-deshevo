@@ -1,0 +1,83 @@
+# noutbuki.yaml — стратегия категории «ноутбуки» (волна 4-B)
+# Бренд-алиасы линеек: «Vivobook/X1504MA…» — линейка ASUS, бренд в тайтле
+# источника часто отсутствует, а модельный индекс X1504MA есть и у источника,
+# и у кандидата. brand_aliases переводит слово линейки в канонический бренд,
+# чтобы брендовый гейт не резал точное совпадение модели.
+
+category: noutbuki
+
+aliases:
+  - ноутбук
+  - ноутбуки
+  - ультрабук
+  - laptop
+  - notebook
+
+wb_subject_ids: []
+
+query_template:
+  wb: "ноутбук {brand} {model}"
+  ozon: "ноутбук {brand} {model}"
+
+identification_params:
+  - name: бренд
+    source: title_regex
+    required: true
+    normalize: brand_id
+  - name: модель
+    source: title_regex
+    required: true
+    normalize: lower
+
+compare_params:
+  - процессор
+  - объем_оперативной_памяти
+  - объем_накопителя
+
+stop_patterns:
+  - "сумка для"
+  - "чехол для"
+  - "зарядное устройство"
+  - "блок питания"
+  - "подставка"
+
+trap_patterns:
+  - "восстановленный"
+  - "б/у"
+  - "витринный"
+  - "реплика"
+  - "аналог"
+  - "некомплект"
+
+brand_validation:
+  required: true
+  whitelist_hint: "ASUS, Acer, Lenovo, HP, Dell, Apple, MSI, Honor, Huawei; транслиты: Асус, Леново"
+
+honest_refusal:
+  min_params_matched: 2
+  min_search_results: 4
+
+# Линейки → канонический бренд (мэтчинг бренда по слову линейки)
+brand_aliases:
+  vivobook: asus
+  zenbook: asus
+  "rog": asus
+  tuf: asus
+  ideapad: lenovo
+  thinkpad: lenovo
+  thinkbook: lenovo
+  legion: lenovo
+  yoga: lenovo
+  inspiron: dell
+  latitude: dell
+  vostro: dell
+  aspire: acer
+  nitro: acer
+  swift: acer
+  predator: acer
+  pavilion: hp
+  envy: hp
+  omnibook: hp
+  victus: hp
+  magbook: honor
+  matebook: huawei

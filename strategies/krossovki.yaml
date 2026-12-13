@@ -1,0 +1,70 @@
+# krossovki.yaml — стратегия категории «кроссовки» (волна 4-B)
+# Именованные модели-слова: у кроссовок модель часто БЕЗ цифр в обычном смысле
+# («Air Force 1» — цифра 1 отбрасывается алфанумерическим экстрактором модели,
+# т.к. Важно «1» как порядковый номер модели, а не характеристика). Правило —
+# только из YAML (model_words), в коде ничего категорийного не хардкодится.
+
+category: krossovki
+
+aliases:
+  - кроссовки
+  - кроссовка
+  - кроссовок
+  - кеды
+  - sneakers
+  - кроссы
+
+wb_subject_ids: []
+
+query_template:
+  wb: "кроссовки {brand} {model}"
+  ozon: "кроссовки {brand} {model}"
+
+identification_params:
+  - name: бренд
+    source: title_regex
+    required: true
+    normalize: lower
+  - name: модель
+    source: title_regex
+    required: true
+    normalize: lower
+  - name: размер
+    source: wb_sizes
+    required: true
+    normalize: digits
+
+compare_params:
+  - цвет
+
+stop_patterns:
+  - "шнурки"
+  - "стельки"
+  - "подошва"
+
+trap_patterns:
+  - "реплика"
+  - "копия"
+  - "аналог"
+
+brand_validation:
+  required: true
+  whitelist_hint: "Nike, Adidas, New Balance, Puma, Reebok, Asics; транслиты: Найк, Адидас"
+
+# Цвет — часть модельного индекса (colorway = отдельная модель), а не SKU-вариант
+color_affects_identity: true
+
+honest_refusal:
+  min_params_matched: 2
+  min_search_results: 4
+
+# Именованные модели: «Air Force 1» = «AF1» = «Air Force 1 Low» = «Air Force 1 '07»
+model_words:
+  - token: af1
+    phrases:
+      - "air force 1"
+      - "air force 1 low"
+      - "air force 1 mid"
+      - "air force 1 '07"
+      - "af1"
+      - "airforce1"

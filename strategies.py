@@ -46,6 +46,9 @@ _FALLBACK_TYPES = {
     "stop_patterns": "list[str]",
     "trap_patterns": "list[str]",
     "compare_params": "list[str]",
+    "model_words": "list[dict]",
+    "brand_aliases": "dict",
+    "color_affects_identity": "bool",
 }
 
 # Глобальные правила по умолчанию (применяются, когда каталога/файла/категории
@@ -352,3 +355,54 @@ def is_accessory(title: str) -> bool:
         if cw and _acc_core_matches(head, cw):
             return True
     return False
+
+
+# --- категорийные данные для мэтчинга (именованные модели / бренд-алиасы линеек) ---
+# Эти данные читаются ТОЛЬКО из strategies/*.yaml; в коде — лишь агрегация.
+
+_model_phrases_cache: list[tuple[str, tuple[str, ...]]] | None = None
+_brand_aliases_cache: dict[str, str] | None = None
+
+
+def model_phrases() -> list[tuple[str, tuple[str, ...]]]:
+    """[(canonical_token, (фразы, …))] — именованные модели БЕЗ цифр
+    («air force 1»→af1, «airpods pro 2»→airpodspro2). Объединение model_words
+    всех категорий; канонический токен один на категорию-модель."""
+    global _model_phrases_cache
+    if _model_phrases_cache is not None:
+        return _model_phrases_cache
+    load()
+    out: list[tuple[str, tuple[str, ...]]] = []
+    seen: set[str] = set()
+    for s in _cache.values():
+        for mw in s.get("model_words") or []:
+            if not isinstance(mw, dict):
+                continue
+            tok = (mw.get("token") or "").strip().lower()
+            ph = mw.get("phrases") or []
+            if not tok or not isinstance(ph, list):
+                continue
+            phs = tuple(str(p).strip().lower() for p in ph if str(p).strip())
+            if tok and phs and tok not in seen:
+                seen.add(tok)
+                out.append((tok, phs))
+    _model_phrases_cache = out
+    return out
+
+
+def brand_aliases() -> dict[str, str]:
+    """{слово-линейки/транслита: канонический бренд} из brand_aliases всех
+    категорий. Например «vivobook»→«asus» (линейка ноутбуков ASUS)."""
+    global _brand_aliases_cache
+    if _brand_aliases_cache is not None:
+        return _brand_aliases_cache
+    load()
+    out: dict[str, str] = {}
+    for s in _cache.values():
+        ba = s.get("brand_aliases") or {}
+        if isinstance(ba, dict):
+            for k, v in ba.items():
+                if isinstance(k, str) and isinstance(v, str) and k.strip():
+                    out.setdefault(str(k).strip().lower(), str(v).strip().lower())
+    _brand_aliases_cache = out
+    return out

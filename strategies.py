@@ -51,6 +51,13 @@ _FALLBACK_TYPES = {
     "color_affects_identity": "bool",
 }
 
+# Глобальные ловушки «тот же тип, но другой товар» (состояние/реплика) — общие
+# для всех категорий; мержатся к trap_patterns каждого YAML и к DEFAULT_STRATEGY.
+_GLOBAL_TRAPS = (
+    "восстановленный", "б/у", "активированный", "витринный", "уценка",
+    "некомплект", "реплика", "копия", "аналог", "по мотивам", "подделка",
+)
+
 # Глобальные правила по умолчанию (применяются, когда каталога/файла/категории
 # нет). Пустой query_template → вызывающая сторона использует старый generic-запрос.
 DEFAULT_STRATEGY: dict = {
@@ -59,7 +66,7 @@ DEFAULT_STRATEGY: dict = {
     "wb_subject_ids": [],
     "query_template": {"wb": "", "ozon": ""},
     "stop_patterns": [],
-    "trap_patterns": [],
+    "trap_patterns": list(_GLOBAL_TRAPS),
     "brand_validation": {"required": False, "whitelist_hint": ""},
     "honest_refusal": {"min_params_matched": 2, "min_search_results": 4},
 }
@@ -198,6 +205,13 @@ def load() -> dict[str, dict]:
                 log.warning("strategies: пропущен %s (%s)", path.name, why)
                 continue
             key = raw["category"].strip()
+            # мёржаем глобальные ловушки (состояние/реплика) к категорийным
+            raw.setdefault("trap_patterns", [])
+            if isinstance(raw["trap_patterns"], list):
+                merged = {str(p).strip().lower() for p in raw["trap_patterns"]
+                          if isinstance(p, str) and p.strip()}
+                merged |= {str(p).lower() for p in _GLOBAL_TRAPS}
+                raw["trap_patterns"] = sorted(merged)
             _cache[key] = raw
             _categories.append(key)
             for p in raw.get("stop_patterns") or []:

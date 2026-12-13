@@ -534,13 +534,17 @@ def _similar(title: str, cand: str, cand_brand: str = "",
     # 5. точное совпадение модельного индекса — сильнейший сигнал «same»
     if model_match:
         return True
-    # 6. модели нет или она различается — мягкая проверка названия
+    # 5b. у источника ЕСТЬ модель, но кандидат её не несёт или несёт другую —
+    # другой товар (мягкая is_similar тут бы дала ложный «same» по 2 общим словам).
+    if mt:
+        return False
+    # 6. модели у источника нет — мягкая проверка названия
     try:
         if not avito_api.is_similar(title, cand):
             return False
     except Exception:
         return False
-    if not mt and not _strict_title_match(title, cand):
+    if not _strict_title_match(title, cand):
         return False
     return True
 
@@ -593,19 +597,25 @@ def _finish(platform: str, label: str, matches: list[tuple[int, dict]],
     price_u, best = matches[0]
     med = _median([p for p, _ in matches])
     top: list[dict] = []
+    # Дедуп одного и того же товара на площадке: уже отсортировано по цене →
+    # первый (дешевле) остаётся, дороже-при-равном-ключе отбрасывается. Ключи:
+    # номер в URL / id-карточки (root/matchId) и нормализованный тайтл БЕЗ цвета.
     seen_num: set[str] = set()
-    seen_pt: set[tuple[int, str]] = set()
+    seen_title: set[str] = set()
     for p, obj in matches:
         t = str(obj.get(title_key) or "").strip()
         u = obj.get("url") or ""
-        num = _url_num(u)
+        num = _url_num(u) or str(obj.get("id") or obj.get("matchId")
+                              or obj.get("root") or "").strip()
+        norm_t = _norm_title_no_color(t)
         if num and num in seen_num:
             continue
-        if (p, t) in seen_pt:
+        if norm_t and norm_t in seen_title:
             continue
         if num:
             seen_num.add(num)
-        seen_pt.add((p, t))
+        if norm_t:
+            seen_title.add(norm_t)
         top.append({
             "price_u": p,
             "title": t,
@@ -630,6 +640,17 @@ def _finish(platform: str, label: str, matches: list[tuple[int, dict]],
 def _url_num(url: str) -> str:
     m = re.search(r"(\d{6,})", url or "")
     return m.group(1) if m else ""
+
+
+def _norm_title_no_color(title: str) -> str:
+    """Нормализованный тайтл БЕЗ цветовых слов (для дедупа: «S24 белый» ≡
+    «S24 чёрный» — один товар, разные SKU-варианты)."""
+    if not title:
+        return ""
+    words = [w for w in re.findall(r"[a-zа-яё0-9]+",
+                                    title.lower().replace("ё", "е"))
+             if w not in _COLOR_CANON]
+    return re.sub(r"\s+", " ", " ".join(words)).strip()
 
 
 def _inject_source(matches: list[tuple[int, dict]], source: dict | None,
@@ -738,6 +759,9 @@ async def offers(title: str, source: dict | None = None) -> list[dict]:
             matches.append((int(price), {
                 "title": name,
                 "url": f"https://www.wildberries.ru/catalog/{p.get('id')}/detail.aspx",
+                "id": p.get("id"),
+                "matchId": p.get("matchId"),
+                "root": p.get("root"),
             }))
     except wb_api.WbError as e:
         log.info("cross wb: %s", e)

@@ -17,20 +17,93 @@ brand площадки (названия WB часто без бренда): no-
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
 
 import avito_api
 import ozon_api
+import strategies
 import wb_api
 import yandex_api
 
 log = logging.getLogger("cross")
 
+# WB-выдача нестабильна (находка 0, п.07): n ≤ 3 — признак провального ответа.
+# Сколько результатов считаем провалом и сколько раз переспрашиваем.
+_WB_FAIL_THRESHOLD = 3
+_WB_RETRIES = 2
+_WB_RETRY_PAUSE = 2.5
 
-def query_for(title: str) -> str:
+
+def _fallback_query(title: str) -> str:
+    """Generic-запрос без категорийных данных (прежнее поведение)."""
     q = avito_api.clean_query(title, limit=8)
     return q or (title or "")[:80]
+
+
+def _pick_brand(title: str, brand: str = "") -> str:
+    """Бренд для запроса: явное поле brand, иначе первое латинское слово названия
+    (без модификаторов модели/тех-терминов), как brand_tokens в _similar."""
+    if brand and brand.strip():
+        return re.sub(r"\s+", " ", brand.strip().lower())
+    stop = avito_api._MODEL_CRITICAL | avito_api._GENERIC | _TECH_NOT_BRAND
+    words = [w for w in _LATIN_WORD_RE.findall((title or "").lower())
+             if w not in stop]
+    return words[0] if words else ""
+
+
+def _pick_model(title: str) -> str:
+    """Модельный токен (латиницей) для запроса; берём самый короткий — ядро
+    модели (s24, v11, 1000xm5); длинные линейки (iphone15promax) — единственный."""
+    mt = model_tokens(title)
+    return sorted(mt, key=len)[0] if mt else ""
+
+
+def query_for(title: str, brand: str = "", platform: str = "wb") -> str:
+    """Поисковый запрос по YAML-шаблону категории: категория → бренд → модель.
+
+    Категория определяется из названия (strategies.classify); для неё берётся
+    query_template[platform] (fallback: wb; нет шаблона → generic-запрос).
+    Категорийное слово — кириллицей и ПЕРВЫМ (находка 2, п.07), модель —
+    латиницей (находка 5). Стоп-слова категории применяются ФИЛЬТРОМ после
+    выдачи, а не в запросе (находка 3).
+    """
+    key = strategies.classify(title=title)
+    s = strategies.get(key) if key != "generic" else strategies.DEFAULT_STRATEGY
+    tmpl = ""
+    try:
+        qt = s.get("query_template") or {}
+        tmpl = qt.get(platform) or qt.get("wb") or ""
+    except Exception:  # noqa: BLE001
+        tmpl = ""
+    if tmpl:
+        q = _render_query(tmpl, title, brand, s)
+        if q and q != strategies.category_word(s):
+            return q
+    return _fallback_query(title)
+
+
+def _render_query(tmpl: str, title: str, brand: str, s: dict) -> str:
+    values = {
+        "category": strategies.category_word(s),
+        "brand": _pick_brand(title, brand),
+        "model": _pick_model(title),
+        "type": "",  # тип (робот/вертикальный/моющий) берётся из выдачи, не из тайтла
+    }
+    q = re.sub(r"\{(\w+)\}", lambda m: values.get(m.group(1), ""), tmpl)
+    return re.sub(r"\s+", " ", q).strip()
+
+
+def classify_product(title: str = "", subject_id=None,
+                     subject_parent_id=None) -> str:
+    """Товар → ключ категории или 'generic' (поисковая сторона, A2)."""
+    return strategies.classify(subject_id, subject_parent_id, title)
+
+
+def is_accessory(title: str) -> bool:
+    """ИСТОЧНИК — аксессуар/запчасть → сравнение не выполняется (A2, честный отказ)."""
+    return strategies.is_accessory(title)
 
 
 # Брендовый фильтр: латинские слова 4+ букв из названия считаем брендовыми
@@ -430,7 +503,10 @@ async def offers(title: str, source: dict | None = None) -> list[dict]:
     участвует в сравнении своей площадки, params — характеристики карточки
     (модель/диагональ/память) для точного мэтчинга.
     """
-    q = query_for(title)
+    q_wb = query_for(title, platform="wb")
+    q_oz = query_for(title, platform="ozon")
+    # Авито/Яндекс собственных шаблонов в YAML нет — тот же категорийный запрос.
+    q_other = q_wb
     src_spec = (source or {}).get("params") or ""
     cmp_name = (source or {}).get("title") or title
     out: list[dict] = []
@@ -439,7 +515,17 @@ async def offers(title: str, source: dict | None = None) -> list[dict]:
 
     matches: list[tuple[int, dict]] = []
     try:
-        prods, _ = await wb_api.search(q)
+        prods, _ = await wb_api.search(q_wb)
+        # Нестабильность WB (находка 0, п.07): n ≤ 3 — провал, переспрашиваем
+        # до _WB_RETRIES раз с паузой (свежие данные в обход кэша).
+        for _ in range(_WB_RETRIES):
+            if len(prods) > _WB_FAIL_THRESHOLD:
+                break
+            await asyncio.sleep(_WB_RETRY_PAUSE)
+            try:
+                prods, _ = await wb_api.search(q_wb, force=True)
+            except wb_api.WbError:
+                break
         for p in prods:
             price = p.get("salePriceU")
             name = p.get("name") or ""
@@ -460,7 +546,7 @@ async def offers(title: str, source: dict | None = None) -> list[dict]:
 
     matches = []
     try:
-        items = await ozon_api.search(q)
+        items = await ozon_api.search(q_oz)
         matches = [(int(it["price_u"]), it) for it in items
                    if it.get("price_u")
                    and _similar(cmp_name, it.get("title") or "", "", src_spec)]
@@ -474,7 +560,7 @@ async def offers(title: str, source: dict | None = None) -> list[dict]:
 
     matches = []
     try:
-        items = await avito_api.search(q, 40)
+        items = await avito_api.search(q_other, 40)
         matches = [(int(it["price_u"]), it) for it in items
                    if it.get("price_u")
                    and _similar(cmp_name, it.get("title") or "", "", src_spec)]
@@ -489,7 +575,7 @@ async def offers(title: str, source: dict | None = None) -> list[dict]:
 
     matches = []
     try:
-        items = await yandex_api.search(q)
+        items = await yandex_api.search(q_other)
         matches = [(int(it["price_u"]), it) for it in items
                    if it.get("price_u")
                    and _similar(cmp_name, it.get("title") or "", "", src_spec)]

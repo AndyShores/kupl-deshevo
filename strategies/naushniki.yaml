@@ -1,0 +1,66 @@
+# naushniki.yaml — стратегия категории «наушники» (пример, строго по _schema.yaml)
+# Источники: 02 (subjectId 593, meta.characteristics), 03 (Ozon-атомы, подделки AiPods), 07 (правила),
+# скриптовая сверка coverage*.py (покрытие в 06, раздел в.4).
+
+category: naushniki
+
+aliases:
+  - наушники
+  - наушник
+  - гарнитура
+  - earbuds
+  - headphones
+  - TWS
+
+# subjectId из словаря 02/07; подтверждено дампом: 593 — 59/60 (518 — 1 элемент, гарнитуры [требует проверки]).
+wb_subject_ids:
+  - 593
+
+query_template:
+  # категория→бренд→модель; модель латиницей (находки 2/5, 07).
+  wb: "наушники {brand} {model}"
+  ozon: "наушники {brand} {model}"
+
+identification_params:
+  - name: бренд
+    source: wb_search_field      # WB brand/brandId; Ozon карточка brand (бренд-атом в выдаче лишь 19/40 = 47%)
+    required: true
+    normalize: brand_id
+  - name: модель
+    source: title_regex          # слабый источник: WB name 18/60 (30%), Ozon тайтл 15/39 (38%) — часто без модели
+    required: true
+    normalize: lower
+  - name: тип
+    source: wb_characteristics   # WB «Вид наушников» 19/34 из 34 с хар-ками (57% всех); при явном конфликте — different
+    required: false
+    normalize: lower
+
+compare_params:
+  - тип_подключения              # WB «Тип подключения» 29/34
+  - беспроводные_интерфейсы      # WB «Беспроводные интерфейсы» 31/34
+  - комплектация                 # с кейсом, Pro/Lite — разная цена
+
+stop_patterns:
+  - "чехол"
+  - "амбушюры для"
+  - "аксессуар"
+  - "одиночный наушник"
+  - "левый наушник"
+  - "правый наушник"
+
+trap_patterns:
+  - "восстановленный"
+  - "б/у"
+  - "реплика"
+  - "копия"
+  - "аналог"
+  - "AiPods"
+  - "айрподс"
+
+brand_validation:
+  required: true                 # пустой бренд у ~50% WB-наушников (разд.4, 02); подделки AiPods (находка 4, 07)
+  whitelist_hint: "Apple, Sony, Samsung, JBL, Xiaomi, Huawei, Honor, Redmi, Nothing; транслиты: Эппл, Сони, ДжиБиЭл"
+
+honest_refusal:
+  min_params_matched: 2          # бренд + модель (тип — при явном конфликте)
+  min_search_results: 4          # n ≤ 3 = провал выдачи → ретрай/отказ (находка 0, 07)

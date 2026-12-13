@@ -1090,6 +1090,12 @@ async def _send_compare(message, name: str,
                         specs_text: str = "",
                         echo_name: bool = False,
                         watch_cb: str | None = None) -> None:
+    if cross.is_accessory(name):
+        await message.answer(
+            f"🚫 «{esc(name[:70])}» — это аксессуар или запчасть, а не сам товар. "
+            "Сравниваю только целые товары: на аксессуары и запчасти "
+            "не подбираю аналоги.")
+        return
     if echo_name:
         await message.answer(
             f"🔀 Ищу «{esc(name[:70])}» на WB, Ozon, Авито и Яндекс Маркете. "

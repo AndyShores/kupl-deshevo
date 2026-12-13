@@ -1,0 +1,68 @@
+# smartfony.yaml — стратегия категории «смартфоны» (пример, строго по _schema.yaml)
+# Источники значений: 02 (subjectId 515, meta.characteristics), 03 (Ozon-атомы), 07 (правила запросов),
+# скриптовая сверка coverage*.py (покрытие в 06-strategy-synthesis.md, раздел в.1).
+
+category: smartfony
+
+aliases:
+  - смартфон
+  - смартфоны
+  - телефон
+  - мобильный телефон
+  - smartphone
+
+# subjectId из словаря 02/07; подтверждено дампом: 515 — 48/49 WB-элементов (единственный выброс 105 — аномалия выдачи).
+wb_subject_ids:
+  - 515
+
+query_template:
+  # порядок строгий категория→бренд→модель (находка 2, 07); категорийное слово обязательно (находка 1);
+  # модель латиницей как в WB-выдаче (находка 5).
+  wb: "смартфон {brand} {model}"
+  ozon: "смартфон {brand} {model}"
+
+identification_params:
+  - name: бренд
+    source: wb_search_field      # WB: brand + brandId (числовой надёжнее текста); Ozon: карточка brand; иначе тайтл
+    required: true
+    normalize: brand_id
+  - name: модель
+    source: title_regex          # WB name 35/49, Ozon тайтл 22/40 несут модельный токен; вариант Pro/Plus/Ultra — ДРУГАЯ модель
+    required: true
+    normalize: lower
+  - name: объем_памяти
+    source: wb_characteristics   # WB «Объем встроенной памяти» 24/24 из 24 с хар-ками (49% всех); Ozon — только карточка; тайтл ГБ
+    required: true
+    normalize: digits
+
+compare_params:
+  - объем_оперативной_памяти     # WB «Объем оперативной памяти» 18/24
+  - цвет                         # вариант цены; WB-тайтл 28/49
+  - версия_ростест_или_глобал    # тот же товар, разная гарантия (05, п.3)
+  - комплектация
+
+stop_patterns:
+  - "чехол для"
+  - "стекло для"
+  - "защитное стекло"
+  - "плёнка для"
+  - "аккумулятор для"
+  - "зарядное устройство"
+  - "переходник"
+
+trap_patterns:
+  - "восстановленный"
+  - "активированный"
+  - "б/у"
+  - "реплика"
+  - "копия"
+  - "аналог"
+  - "AiPods"
+
+brand_validation:
+  required: true                 # премиум-электроника: реплика/«восстановленный» — репутационный убийца (находка 4, 07)
+  whitelist_hint: "Samsung, Apple, Xiaomi, Realme, Honor, Huawei, Nothing, Google; транслиты: Самсунг, Эппл, Реалми"
+
+honest_refusal:
+  min_params_matched: 3          # бренд + модель + объём памяти
+  min_search_results: 4          # n ≤ 3 = провал выдачи → ретрай/отказ (находка 0, 07)

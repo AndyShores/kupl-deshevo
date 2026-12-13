@@ -1,0 +1,70 @@
+# pylesosy.yaml — стратегия категории «пылесосы» (пример, строго по _schema.yaml)
+# Источники: 02 (subjectId 2791/710/1270/7005/1279, meta.characteristics), 03 (Ozon-атомы, ловушки),
+# 07 (правила, имитаторы TWO MILLIONS), скриптовая сверка coverage*.py (покрытие в 06, раздел в.6).
+
+category: pylesosy
+
+aliases:
+  - пылесос
+  - пылесосы
+  - робот-пылесос
+  - вертикальный пылесос
+  - vacuum
+
+# subjectId из дампа (фактические): 2791 — 25, 710 — 18, 7005 — 9, 1279 — 4, 1270 — 4.
+# Док.07 сужал до «вертикальные 710/1270» — неполно (роботы 2791 отбросились бы); аксессуарные 1279/7005 — с осторожностью.
+wb_subject_ids:
+  - 2791
+  - 710
+  - 1270
+  - 7005
+  - 1279
+
+query_template:
+  # категория→бренд→модель; «пылесос дайсон» → 12/12 subjectId 710, «dyson v11» → болото аксессуаров (находка 1, 07).
+  wb: "пылесос {brand} {model}"
+  ozon: "пылесос {brand} {model} {type}"
+
+identification_params:
+  - name: бренд
+    source: wb_search_field      # WB brand/brandId; Ozon карточка brand (бренд-атом в выдаче 13/40 = 32%)
+    required: true
+    normalize: brand_id
+  - name: модель
+    source: title_regex          # WB name 27/60, Ozon тайтл 27/40 несут модельный токен
+    required: true
+    normalize: lower
+  - name: тип
+    source: wb_characteristics   # WB «Тип пылесоса» 8/12, «Тип уборки» 11/12 из 12 с хар-ками (20% всех); робот/вертикальный/моющий
+    required: true
+    normalize: lower
+
+compare_params:
+  - объем_пылесборника           # WB «Объем пылесборника» 8/12
+  - мощность_всасывания          # WB «Мощность всасывания» 9/12
+  - питание                      # WB «Питание» 9/12
+  - комплектация                 # насадки; Dyson V11 vs V11 Absolute — разная цена (04)
+
+stop_patterns:
+  - "фильтр для"
+  - "пылевой мешок"
+  - "щетка для"
+  - "турбощетка"
+  - "комплектующие"
+  - "аккумулятор для"
+  - "насадка"
+
+trap_patterns:
+  - "восстановленный"
+  - "б/у"
+  - "аналог"
+  - "реплика"
+  - "TWO MILLIONS"               # имитатор Dyson, 6/12 в выдаче «дайсон» (находка 4, 07)
+
+brand_validation:
+  required: true                 # имитаторы «TWO MILLIONS» (находка 4, 07); пустой бренд у 33% WB-пылесосов (разд.4, 02)
+  whitelist_hint: "Dyson, Xiaomi, Dreame, Roborock, Tuvio, Polaris, Samsung, LG, Kitfort; транслиты: Дайсон, Ксяоми"
+
+honest_refusal:
+  min_params_matched: 3          # бренд + модель + тип
+  min_search_results: 4          # n ≤ 3 = провал выдачи → ретрай/отказ (находка 0, 07)

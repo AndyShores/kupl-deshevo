@@ -1,0 +1,49 @@
+
+=== 1. py_compile ===
+    compile OK: strategies.py
+    compile OK: cross.py
+    compile OK: bot.py
+[PASS] py_compile strategies.py + cross.py + bot.py
+
+=== 2. is_accessory: аксессуар, а не полный товар (замечание 3) ===
+[PASS] НЕ отбрасывается: 'Ноутбук 15.6 с зарядным устройством в компле' :: got False
+[PASS] НЕ отбрасывается: 'Робот-пылесос Xiaomi с насадками' :: got False
+[PASS] НЕ отбрасывается: 'Смартфон + чехол в подарок' :: got False
+[PASS] НЕ отбрасывается: 'Наушники с кабелем USB-C' :: got False
+[PASS] ОТБРАСЫВАЕТСЯ: 'Чехол для iPhone 15' :: got True
+[PASS] ОТБРАСЫВАЕТСЯ: 'Аккумулятор для ноутбука ASUS VivoBook' :: got True
+[PASS] ОТБРАСЫВАЕТСЯ: 'Кабель USB-C для Samsung Galaxy S24' :: got True
+[PASS] ОТБРАСЫВАЕТСЯ: 'Насадки для робота-пылесоса Dreame' :: got True
+
+=== 3. classify (дата-патч брендовые алиасы) ===
+[PASS] iPhone 15 Pro Max 256GB → smartfony
+[PASS] Samsung Galaxy S24 Ultra → smartfony
+[PASS] Galaxy Buds 3 Pro → НЕ smartfony (инвариант) :: got 'generic'
+    факт: Ноутбук ASUS X1504VA → 'generic' (noutbuki.yaml нет)
+
+=== 4. пороги из YAML (замечание 2) ===
+[PASS] smartfony.min_search_results == 4 :: got 4
+[PASS] _wb_retry_cfg('smartfony') → (3,2,2.5) :: (3, 2, 2.5)
+[PASS] min_search_results=10 → порог 9 (поведение меняется) :: (9, 2, 2.5)
+[PASS] _category_from_items subjectId=515 → smartfony
+
+=== 5. event_log на отказе (замечание 5, без сети/БД) ===
+[PASS] event_log вызван на аксессуарном отказе :: calls=1
+[PASS] событие `compare`, platform передан :: args[1]='compare' kw={'platform': None}
+[PASS] отказ-сообщение отправлено
+
+=== 6. enforced-отказ (замечание 4б) ===
+[PASS] Refusal поднят при провале WB-выдачи :: Wildberries отдал слишком мало результатов — не могу честно сравнить. Попробуй чуть позже.
+
+=== 7. _pick_model (замечание 6) ===
+[PASS] Samsung Galaxy S24 Ultra → s24 :: 's24'
+[PASS] обрывок «5l» не берётся как модель :: ''
+
+=== 8. _pick_brand (замечание 7) ===
+[PASS] Samsung Galaxy S24 → samsung :: 'samsung'
+[PASS] «gaming/dual/laptop» не бренд :: ''
+
+=== ИТОГ ===
+    всего проверок: 24
+    упало: 0
+    РЕЗУЛЬТАТ: OK

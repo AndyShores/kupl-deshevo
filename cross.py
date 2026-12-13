@@ -30,10 +30,51 @@ import yandex_api
 log = logging.getLogger("cross")
 
 # WB-выдача нестабильна (находка 0, п.07): n ≤ 3 — признак провального ответа.
-# Сколько результатов считаем провалом и сколько раз переспрашиваем.
+# Порог «провал» и число ретраев берутся из honest_refusal.min_search_results
+# категории (см. _wb_retry_cfg); ниже — фолбэк-константы, если категория generic
+# или схема не задала порог.
 _WB_FAIL_THRESHOLD = 3
 _WB_RETRIES = 2
 _WB_RETRY_PAUSE = 2.5
+
+
+class Refusal(Exception):
+    """Честный отказ сравнения (не ошибка сети): категорийное правило не пускает.
+
+    Ловится в bot.py и показывается человеку как «не могу честно сравнить»,
+    а не как «ничего не нашлось»."""
+
+
+def _min_search_results(key: str) -> int | None:
+    """honest_refusal.min_search_results категории (integer ≥1) или None."""
+    s = strategies.get(key) if key and key != "generic" else strategies.DEFAULT_STRATEGY
+    hr = s.get("honest_refusal") or {}
+    v = hr.get("min_search_results")
+    if isinstance(v, int) and not isinstance(v, bool) and v >= 1:
+        return int(v)
+    return None
+
+
+def _wb_retry_cfg(key: str) -> tuple[int, int, float]:
+    """(порог_провала, ретраи, пауза) для WB-выдачи из стратегии категории.
+
+    Порог = min_search_results − 1 (n≤порог → переспрашиваем); фолбэк — константы.
+    """
+    min_results = _min_search_results(key)
+    if min_results is not None:
+        return min_results - 1, _WB_RETRIES, _WB_RETRY_PAUSE
+    return _WB_FAIL_THRESHOLD, _WB_RETRIES, _WB_RETRY_PAUSE
+
+
+def _category_from_items(items: list[dict]) -> str:
+    """Категория по subjectId WB-выдачи (первое ненулевое совпадение)."""
+    for p in items or []:
+        sid = p.get("subjectId") if isinstance(p, dict) else None
+        if sid is not None:
+            k = strategies.classify(subject_id=sid)
+            if k != "generic":
+                return k
+    return "generic"
 
 
 def _fallback_query(title: str) -> str:
@@ -44,10 +85,11 @@ def _fallback_query(title: str) -> str:
 
 def _pick_brand(title: str, brand: str = "") -> str:
     """Бренд для запроса: явное поле brand, иначе первое латинское слово названия
-    (без модификаторов модели/тех-терминов), как brand_tokens в _similar."""
+    (без модификаторов модели/тех-терминов/маркетинга), как brand_tokens в _similar."""
     if brand and brand.strip():
         return re.sub(r"\s+", " ", brand.strip().lower())
-    stop = avito_api._MODEL_CRITICAL | avito_api._GENERIC | _TECH_NOT_BRAND
+    stop = (avito_api._MODEL_CRITICAL | avito_api._GENERIC
+            | _TECH_NOT_BRAND | _NOT_BRAND_EXTRA)
     words = [w for w in _LATIN_WORD_RE.findall((title or "").lower())
              if w not in stop]
     return words[0] if words else ""
@@ -55,8 +97,10 @@ def _pick_brand(title: str, brand: str = "") -> str:
 
 def _pick_model(title: str) -> str:
     """Модельный токен (латиницей) для запроса; берём самый короткий — ядро
-    модели (s24, v11, 1000xm5); длинные линейки (iphone15promax) — единственный."""
-    mt = model_tokens(title)
+    модели (s24, v11, 1000xm5); длинные линейки (iphone15promax) — единственный.
+    Обрывки единиц/характеристик длиной <3 симв. отбрасываются — на смешанных
+    тайтлах это «5l»/«4g», а не модель."""
+    mt = [t for t in model_tokens(title) if len(t) >= 3]
     return sorted(mt, key=len)[0] if mt else ""
 
 
@@ -116,6 +160,16 @@ _TECH_NOT_BRAND = {"pcie", "egpu", "oculink", "wifi", "smart", "oled",
                    "white", "grey", "gray", "blue", "red", "green",
                    "google", "android", "miniled", "qled", "led", "uhd",
                    "dolby", "atmos", "hdr", "hdr10", "memc", "evo"}
+
+# Маркетинг/тех-термины и категорийные слова, которые НЕ бренды, но часто стоят
+# первым латинским словом названия («dual», «gaming», «wireless», «laptop»…).
+_NOT_BRAND_EXTRA = {
+    "dual", "gaming", "wireless", "stereo", "mono", "digital", "turbo",
+    "speed", "original", "tempered", "magnetic", "protective",
+    "shockproof", "waterproof", "universal", "portable", "charging",
+    "cable", "cover", "clear", "glass", "crystal", "laptop", "notebook",
+    "tablet", "phone", "watch", "buds",
+}
 
 
 def brand_tokens(text: str) -> set[str]:
@@ -514,18 +568,25 @@ async def offers(title: str, source: dict | None = None) -> list[dict]:
              "avito": "Авито", "yandex": "Яндекс Маркет"}
 
     matches: list[tuple[int, dict]] = []
+    wb_bust = False  # WB-выдача дала слишком мало результатов (провал, находка 0)
+    category_key = "generic"
     try:
         prods, _ = await wb_api.search(q_wb)
-        # Нестабильность WB (находка 0, п.07): n ≤ 3 — провал, переспрашиваем
-        # до _WB_RETRIES раз с паузой (свежие данные в обход кэша).
-        for _ in range(_WB_RETRIES):
-            if len(prods) > _WB_FAIL_THRESHOLD:
+        # subjectId из выдачи → категория надёжнее тайтла (выбор стратегии/порогов).
+        category_key = _category_from_items(prods) or strategies.classify(title=title)
+        # Нестабильность WB (находка 0, п.07): порог из honest_refusal категории,
+        # ниже порога — переспрашиваем до _WB_RETRIES раз (свежие данные в обход кэша).
+        fail_threshold, retries, pause = _wb_retry_cfg(category_key)
+        for _ in range(retries):
+            if len(prods) > fail_threshold:
                 break
-            await asyncio.sleep(_WB_RETRY_PAUSE)
+            await asyncio.sleep(pause)
             try:
                 prods, _ = await wb_api.search(q_wb, force=True)
             except wb_api.WbError:
                 break
+        if len(prods) <= fail_threshold and category_key != "generic":
+            wb_bust = True
         for p in prods:
             price = p.get("salePriceU")
             name = p.get("name") or ""
@@ -587,5 +648,13 @@ async def offers(title: str, source: dict | None = None) -> list[dict]:
         source, "yandex")
     if item:
         out.append(item)
+
+    # Честный отказ (находка 0, 07): WB-выдача категории провалилась (n ≤ порог
+    # даже после ретраев) и похожих предложений не нашлось — это «не могу
+    # честно сравнить», а не «товара нет на других площадках».
+    if not out and wb_bust:
+        raise Refusal(
+            "Wildberries отдал слишком мало результатов — не могу честно "
+            "сравнить. Попробуй чуть позже.")
 
     return out

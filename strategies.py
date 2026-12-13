@@ -31,9 +31,22 @@ except ImportError:  # PyYAML отсутствует — живём без ка�
 
 _MODULE_DIR = Path(__file__).resolve().parent
 
+# Минимально обязательные ключи категории (нужны для классификации по тайтлу и
+# построения запроса). Требуемость поля _schema.yaml не описывает — там только
+# ТИПЫ, поэтому набор обязательных остаётся в коде как фолбэк.
 REQUIRED_KEYS = ("category", "aliases", "query_template")
-LIST_FIELDS = ("aliases", "wb_subject_ids", "stop_patterns", "trap_patterns",
-               "compare_params")
+
+# Типы полей по умолчанию (graceful degradation: _schema.yaml нет/не прочитан —
+# валидируем по этому договору, а при наличии схемы — по её типам).
+_FALLBACK_TYPES = {
+    "category": "str",
+    "aliases": "list[str]",
+    "wb_subject_ids": "list[int]",
+    "query_template": "dict",
+    "stop_patterns": "list[str]",
+    "trap_patterns": "list[str]",
+    "compare_params": "list[str]",
+}
 
 # Глобальные правила по умолчанию (применяются, когда каталога/файла/категории
 # нет). Пустой query_template → вызывающая сторона использует старый generic-запрос.
@@ -62,7 +75,8 @@ _GLOBAL_ACCESSORY = (
 _cache: dict[str, dict] | None = None
 _categories: list[str] = []
 _accessory_patterns: tuple[str, ...] = _GLOBAL_ACCESSORY
-_schema_keys: set[str] | None = None
+_accessory_cores: tuple[str, ...] = ()
+_schema_types: dict[str, str] | None = None
 
 
 def strategies_dir() -> Path:
@@ -73,7 +87,24 @@ def strategies_dir() -> Path:
     return _MODULE_DIR / "strategies"
 
 
-def _load_schema_keys(directory: Path) -> set[str] | None:
+def _schema_type_of(spec) -> str | None:
+    """Тип поля из schema-узла: 'str' | 'int' | 'bool' | 'dict' | 'list[…]'."""
+    if isinstance(spec, str):
+        s = spec.strip().lower()
+        return {"string": "str", "integer": "int", "boolean": "bool"}.get(s)
+    if isinstance(spec, list):
+        if len(spec) == 1:
+            inner = _schema_type_of(spec[0])
+            if inner is not None:
+                return f"list[{inner}]"
+        return None
+    if isinstance(spec, dict):
+        return "dict"
+    return None
+
+
+def _load_schema_types(directory: Path) -> dict[str, str] | None:
+    """{поле: тип} из _schema.yaml или None (нет схемы/yaml не доступен)."""
     if yaml is None:
         return None
     try:
@@ -81,13 +112,41 @@ def _load_schema_keys(directory: Path) -> set[str] | None:
         if not schema.exists():
             return None
         data = yaml.safe_load(schema.read_text(encoding="utf-8"))
-        return set(data.keys()) if isinstance(data, dict) else None
+        if not isinstance(data, dict):
+            return None
+        types: dict[str, str] = {}
+        for key, spec in data.items():
+            t = _schema_type_of(spec)
+            if t is not None:
+                types[str(key)] = t
+        return types
     except Exception as e:  # noqa: BLE001
         log.warning("strategies: _schema.yaml не прочитан: %s", e)
         return None
 
 
-def _valid(data) -> tuple[bool, str]:
+def _type_ok(v, typ: str) -> bool:
+    if typ == "str":
+        return isinstance(v, str)
+    if typ == "int":
+        return isinstance(v, int) and not isinstance(v, bool)
+    if typ == "bool":
+        return isinstance(v, bool)
+    if typ == "dict":
+        return isinstance(v, dict)
+    if typ == "list[str]":
+        return isinstance(v, list) and all(isinstance(x, str) for x in v)
+    if typ == "list[int]":
+        return (isinstance(v, list)
+                and all(isinstance(x, int) and not isinstance(x, bool)
+                        for x in v))
+    if typ == "list[dict]":
+        return isinstance(v, list) and all(isinstance(x, dict) for x in v)
+    return True
+
+
+def _valid(data, types: dict[str, str] | None = None) -> tuple[bool, str]:
+    """Валидация категории по ТИПАМ из _schema.yaml (фолбэк — _FALLBACK_TYPES)."""
     if not isinstance(data, dict):
         return False, "не словарь"
     for k in REQUIRED_KEYS:
@@ -96,28 +155,23 @@ def _valid(data) -> tuple[bool, str]:
     cat = data.get("category")
     if not (isinstance(cat, str) and cat.strip()):
         return False, "category пуст/не строка"
-    for f in LIST_FIELDS:
-        if f in data and not isinstance(data[f], list):
-            return False, f"{f!r} не список"
-    qt = data.get("query_template")
-    if not isinstance(qt, dict):
-        return False, "query_template не словарь"
-    if data.get("wb_subject_ids") is not None and not all(
-            isinstance(v, int) and not isinstance(v, bool)
-            for v in data["wb_subject_ids"]):
-        return False, "wb_subject_ids должны быть целыми"
+    for field, typ in (types or _FALLBACK_TYPES).items():
+        if field not in data:
+            continue
+        if not _type_ok(data[field], typ):
+            return False, f"{field!r} не соответствует типу {typ}"
     return True, ""
 
 
 def load() -> dict[str, dict]:
     """Загружает (однократно) и возвращает {категория: стратегия}. Не бросает."""
-    global _cache, _categories, _accessory_patterns, _schema_keys
+    global _cache, _categories, _accessory_patterns, _accessory_cores, _schema_types
     if _cache is not None:
         return _cache
     _cache = {}
     _categories = []
     directory = strategies_dir()
-    _schema_keys = _load_schema_keys(directory)
+    _schema_types = _load_schema_types(directory)
     acc = set(_GLOBAL_ACCESSORY)
     if yaml is not None and directory.is_dir():
         for path in sorted(directory.glob("*.yaml")):
@@ -128,7 +182,7 @@ def load() -> dict[str, dict]:
             except Exception as e:  # noqa: BLE001
                 log.warning("strategies: пропущен %s: %s", path.name, e)
                 continue
-            ok, why = _valid(raw)
+            ok, why = _valid(raw, _schema_types)
             if not ok:
                 log.warning("strategies: пропущен %s (%s)", path.name, why)
                 continue
@@ -142,6 +196,12 @@ def load() -> dict[str, dict]:
         log.warning("strategies: категорийных YAML нет в %s — только глобальные правила",
                     directory)
     _accessory_patterns = tuple(sorted(acc))
+    cores = set()
+    for p in _accessory_patterns:
+        c = _accessory_core(p)
+        if c:
+            cores.add(c)
+    _accessory_cores = tuple(sorted(cores))
     return _cache
 
 
@@ -163,9 +223,6 @@ def category_word(s: dict) -> str:
         return cw.strip()
     aliases = s.get("aliases") or []
     return str(aliases[0]).strip() if aliases else ""
-
-
-_ALIAS_BOUNDARY = re.compile(r"(?<![a-zа-яё0-9])")
 
 
 def _alias_matches(title: str, alias: str) -> bool:
@@ -197,10 +254,50 @@ def classify(subject_id=None, subject_parent_id=None, title: str = "") -> str:
     return "generic"
 
 
+def _accessory_core(pattern: str) -> str:
+    """Первое существительное паттерна аксессуара: «чехол для»→«чехол»,
+    «зарядное устройство»→«зарядное». Второе слово («для/на») — уточнение."""
+    w = pattern.strip().lower()
+    for suf in (" для", " на"):
+        if w.endswith(suf):
+            w = w[: -len(suf)].rstrip()
+            break
+    m = re.match(r"[a-zа-яё0-9][a-zа-яё0-9\-]*", w)
+    return m.group(0) if m else w
+
+
+def _acc_head_token(title: str) -> str:
+    """Первое слово тайтла (кириллица/латиница/цифры/дефис)."""
+    t = title.strip().lower()
+    m = re.match(r"[a-zа-яё0-9][a-zа-яё0-9\-]*", t)
+    return m.group(0) if m else ""
+
+
+def _acc_matches(head: str, core: str) -> bool:
+    """Голова тайтла = аксессуарный корень (точное совпадение или общий корень
+    5+ букв — терпимо к падежам: «насадки»/«насадка»)."""
+    if not core:
+        return False
+    if head == core:
+        return True
+    return len(head) >= 5 and len(core) >= 5 and head[:5] == core[:5]
+
+
 def is_accessory(title: str) -> bool:
-    """ИСТОЧНИК — аксессуар/запчасть? (паттерны: глобальные + stop_patterns всех YAML)."""
+    """ИСТОЧНИК — аксессуар/запчасть? Предикат «аксессуар, а не полный товар»:
+
+    решает ГОЛОВА тайтла (товар НАЧИНАЕТСЯ с аксессуарного слова) или форма
+    «для <модель>» в начале. Полный товар с аксессуаром внутри названия
+    («…с насадками», «…с зарядным устройством в комплекте», «…чехол в подарок»)
+    НЕ отбрасывается — сравниваем только первое слово, а не любую подстроку.
+    """
     if not title:
         return False
-    load()  # гарантированно сливает stop_patterns категорий
-    t = title.lower()
-    return any(p in t for p in _accessory_patterns)
+    load()  # гарантированно сливает stop_patterns категорий и их корни
+    t = title.strip().lower()
+    if not t:
+        return False
+    if t.startswith("для ") or t == "для":
+        return True
+    head = _acc_head_token(t)
+    return any(_acc_matches(head, core) for core in _accessory_cores)

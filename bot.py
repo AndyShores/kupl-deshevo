@@ -1090,7 +1090,12 @@ async def _send_compare(message, name: str,
                         specs_text: str = "",
                         echo_name: bool = False,
                         watch_cb: str | None = None) -> None:
+    src_key = CMP_PLATFORMS.get(source_platform or "", source_platform)
     if cross.is_accessory(name):
+        # Статистика сравнения пишется и для отказов (чтобы /stats не терял
+        # попытки), поэтому событие логируется ДО раннего возврата.
+        store.event_log(getattr(message.from_user, "id", None), "compare",
+                        platform=src_key)
         await message.answer(
             f"🚫 «{esc(name[:70])}» — это аксессуар или запчасть, а не сам товар. "
             "Сравниваю только целые товары: на аксессуары и запчасти "
@@ -1105,13 +1110,18 @@ async def _send_compare(message, name: str,
         await message.answer(
             "🔀 Сравниваю цены на WB, Ozon, Авито и Яндекс Маркете. "
             "Это займёт до минуты…")
-    src_key = CMP_PLATFORMS.get(source_platform or "", source_platform)
     source = None
     if src_key and source_price_u:
         source = {"platform": src_key, "price_u": source_price_u,
                   "url": source_url or "", "title": name,
                   "params": specs_text or ""}
-    offers = await cross.offers(name, source)
+    try:
+        offers = await cross.offers(name, source)
+    except cross.Refusal as r:
+        store.event_log(getattr(message.from_user, "id", None), "compare",
+                        platform=src_key)
+        await message.answer(f"🤷 «{esc(name[:70])}» — {r}")
+        return
     head: list[str] = ["🔍 " + cross.spec_line(name, specs_text or "")]
     best: dict | None = None
     if offers:

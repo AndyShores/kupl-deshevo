@@ -1128,7 +1128,9 @@ async def _send_compare(message, name: str,
     head: list[str] = ["🔍 " + cross.spec_line(name, specs_text or "")]
     best: dict | None = None
     if offers:
-        offers = sorted(offers, key=lambda o: o["price_u"])
+        # Площадка без единой цены (все офферы с price_u=None) — в конец.
+        offers = sorted(
+            offers, key=lambda o: (o["price_u"] is None, o["price_u"] or 0))
         # LLM-проверка ВСЕХ выводимых предложений (топ по площадкам, кроме
         # исходной карточки): действительно ли это тот же товар (не
         # аксессуар/другая модель/реплика). По-прежнему один батч-запрос.
@@ -1192,7 +1194,9 @@ async def _send_compare(message, name: str,
                 extra += " ⚠️ не подтверждён как тот же товар"
             link = (f"<a href=\"{o['url']}\">открыть</a> "
                     if o.get("url") else "")
-            head.append(f"• {o['label']}: <b>{money(o['price_u'])}</b>{mark} — "
+            price_txt = (money(o["price_u"]) if o["price_u"] is not None
+                         else "цена не указана")
+            head.append(f"• {o['label']}: <b>{price_txt}</b>{mark} — "
                         f"{link}(найдено {o.get('count', 0)}){extra}{src}")
             # 2-е и 3-е предложения площадки — со своими флагами
             for t in (o.get("top") or [])[1:]:
@@ -1207,7 +1211,9 @@ async def _send_compare(message, name: str,
                     t_extra += " · исходная карточка"
                 t_link = (f" — <a href=\"{t['url']}\">открыть</a>"
                           if t.get("url") else "")
-                head.append(f"   └ {money(t['price_u'])}{t_link}{t_extra}")
+                t_price = (money(t["price_u"]) if t["price_u"] is not None
+                           else "цена не указана")
+                head.append(f"   └ {t_price}{t_link}{t_extra}")
         head.append("\n📋 <b>Итог</b>")
         head.extend(verdict.compare_summary(name, offers, source_price_u))
     else:

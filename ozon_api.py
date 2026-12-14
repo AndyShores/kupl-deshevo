@@ -392,8 +392,15 @@ def _tile_offer(item: dict) -> dict | None:
                 if isinstance(p, dict) and p.get("textStyle") == "PRICE":
                     price_u = _price_to_u(p.get("text"))
                     break
-    if not title or not price_u:
+        elif t == "webPrice" and price_u is None:
+            # webPrice/webPriceV2 — реальное поле цены в выдаче Ozon (там же
+            # его читает карточка товара, ozon_api._by_prefix "webPrice");
+            # если priceV2 не отдал цену — пробуем его, чтобы товар не терялся.
+            price_u = _extract_price(st.get("webPrice"))
+    if not title:
         return None
+    # Цены может не быть вовсе (рекламная/спец. плитка) — товар НЕ выбрасываем:
+    # price_u=None доходит до сравнения, рендер покажет «цена не указана».
     return {"sku": str(sku), "title": title[:160], "price_u": price_u,
             "url": link.split("?")[0]}
 

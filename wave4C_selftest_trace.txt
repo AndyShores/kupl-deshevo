@@ -1,0 +1,21 @@
+== кейс 1: регион Авито из url / фолбэк / мусор ==
+[OK] 1а источник-Авито: регион из url — получено ['sankt-peterburg']
+[OK] 1б без авито-url: фолбэк moskva — получено ['moskva']
+[OK] 1в мусор в городе: очищено до moskva — получено ['moskva']
+[OK] 1г валидный слаг города: проходит — получено ['sankt-peterburg']
+== кейс 2: TokenDead не летит наружу, пишет warning и алерт ==
+[OK] 2а исключение наружу не летит — None
+[OK] 2б warning в логе про мёртвый токен — cross wb: токен WB мёртв: токен мёртв (HTTP 401)
+[OK] 2в алерт админу — один вызов — ['токен WB мёртв: токен мёртв (HTTP 401)']
+[OK] 2г другие площадки отработали — {'ozon', 'avito'}
+== кейс 3: Ozon 3 оффера, один без цены ==
+[OK] 3а ozon-площадка в выдаче
+[OK] 3б count по всем офферам = 3 — 3
+[OK] 3в count_priced = 2 — 2
+[OK] 3г медиана только по ценам = 15 000 000 — 15000000
+[OK] 3д минимум по ценам = 10 000 000 — 10000000
+[OK] 3е оффер без цены в top с price_u=None — [{'price_u': 10000000, 'title': 'Смартфон Samsung Galaxy S24 Ultra 256 ГБ', 'url': 'https://ozon.ru/1', 'no_price': False, 'suspicious': False, 'is_source': False}, {'price_u': 20000000, 'title': 'Смартфон Samsung Galaxy S24 Ultra 256 ГБ (чек и гарантия)', 'url': 'https://ozon.ru/2', 'no_price': False, 'suspicious': False, 'is_source': False}, {'price_u': None, 'title': 'Смартфон Samsung Galaxy S24 Ultra 256 ГБ (доставка от продавца)', 'url': 'https://ozon.ru/3', 'no_price': True, 'suspicious': False, 'is_source': False}]
+[OK] 3ж цены в top первыми, None в конце
+[OK] 3ж int(None)-падений нет (сортировка/итог/money)
+
+ИТОГ: 16/16 кейсов зелёных

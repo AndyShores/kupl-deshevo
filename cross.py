@@ -619,9 +619,15 @@ def _median(prices: list[int]) -> int | None:
 TOP_PER_PLATFORM = 3
 
 
-def _finish(platform: str, label: str, matches: list[tuple[int, dict]],
+def _finish(platform: str, label: str,
+            matches: list[tuple[int | None, dict]],
             title_key: str = "title") -> dict | None:
     """Собрать лучшее предложение площадки из (цена, объект)-пар.
+
+    Цена может быть None (оффер без цены) — такие офферы НЕ выбрасываются:
+    сортировка ставит цены первыми, None — в конец; медиана/минимум/
+    suspicious считаются только по ценам; count — по всем офферам,
+    count_priced — только с ценой.
 
     Кроме минимума возвращает top — до TOP_PER_PLATFORM лучших предложений
     (без дублей по номеру в URL и по паре цена+название), каждое со своим
@@ -629,9 +635,12 @@ def _finish(platform: str, label: str, matches: list[tuple[int, dict]],
     """
     if not matches:
         return None
-    matches.sort(key=lambda x: x[0])
-    price_u, best = matches[0]
-    med = _median([p for p, _ in matches])
+    matches.sort(key=lambda x: (x[0] is None, x[0] or 0))
+    priced = [p for p, _ in matches if p is not None]
+    price_u = min(priced) if priced else None
+    best = next((obj for p, obj in matches if p == price_u),
+                matches[0][1])
+    med = _median(priced)
     top: list[dict] = []
     # Дедуп одного и того же товара на площадке: уже отсортировано по цене →
     # первый (дешевле) остаётся, дороже-при-равном-ключе отбрасывается. Ключи:
@@ -656,7 +665,8 @@ def _finish(platform: str, label: str, matches: list[tuple[int, dict]],
             "price_u": p,
             "title": t,
             "url": u,
-            "suspicious": bool(med and p * 2 < med),
+            "no_price": p is None,
+            "suspicious": bool(med and p is not None and p * 2 < med),
         })
         if len(top) >= TOP_PER_PLATFORM:
             break
@@ -666,7 +676,8 @@ def _finish(platform: str, label: str, matches: list[tuple[int, dict]],
         "price_u": price_u,
         "median_u": med,
         "count": len(matches),
-        "suspicious": bool(med and price_u * 2 < med),
+        "count_priced": len(priced),
+        "suspicious": bool(med and price_u is not None and price_u * 2 < med),
         "title": best.get(title_key) or "",
         "url": best.get("url") or "",
         "top": top,
@@ -821,9 +832,9 @@ async def offers(title: str, source: dict | None = None,
     matches = []
     try:
         items = await ozon_api.search(q_oz)
-        matches = [(int(it["price_u"]), it) for it in items
-                   if it.get("price_u")
-                   and _similar(cmp_name, it.get("title") or "", "", src_spec)]
+        matches = [(int(it["price_u"]) if it.get("price_u") else None, it)
+                   for it in items
+                   if _similar(cmp_name, it.get("title") or "", "", src_spec)]
     except ozon_api.OzonError as e:
         log.info("cross ozon: %s", e)
     item = _mark_source(
@@ -843,9 +854,9 @@ async def offers(title: str, source: dict | None = None,
         avito_region = city
     try:
         items = await avito_api.search(q_other, 40, region=avito_region)
-        matches = [(int(it["price_u"]), it) for it in items
-                   if it.get("price_u")
-                   and _similar(cmp_name, it.get("title") or "", "", src_spec)]
+        matches = [(int(it["price_u"]) if it.get("price_u") else None, it)
+                   for it in items
+                   if _similar(cmp_name, it.get("title") or "", "", src_spec)]
     except avito_api.AvitoError as e:
         log.info("cross avito: %s", e)
     item = _mark_source(
@@ -858,9 +869,9 @@ async def offers(title: str, source: dict | None = None,
     matches = []
     try:
         items = await yandex_api.search(q_other)
-        matches = [(int(it["price_u"]), it) for it in items
-                   if it.get("price_u")
-                   and _similar(cmp_name, it.get("title") or "", "", src_spec)]
+        matches = [(int(it["price_u"]) if it.get("price_u") else None, it)
+                   for it in items
+                   if _similar(cmp_name, it.get("title") or "", "", src_spec)]
     except yandex_api.YandexError as e:
         log.info("cross yandex: %s", e)
     item = _mark_source(

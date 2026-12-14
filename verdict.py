@@ -327,7 +327,9 @@ def compare_summary(name: str, offers: list[dict],
     unv = [o for o in offers if o.get("unverified") and not o.get("mismatch")]
     safe = [o for o in offers if not o.get("suspicious")
             and not o.get("mismatch") and not o.get("unverified")]
-    best = min(safe, key=lambda o: o["price_u"]) if safe else None
+    # Площадка без цены (все офферы с price_u=None) не может быть «лучшим».
+    priced_safe = [o for o in safe if o.get("price_u") is not None]
+    best = min(priced_safe, key=lambda o: o["price_u"]) if priced_safe else None
     lines: list[str] = []
     if best:
         if best.get("is_source"):

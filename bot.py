@@ -1115,8 +1115,11 @@ async def _send_compare(message, name: str,
         source = {"platform": src_key, "price_u": source_price_u,
                   "url": source_url or "", "title": name,
                   "params": specs_text or ""}
+    uid = getattr(message.from_user, "id", None)
     try:
-        offers = await cross.offers(name, source)
+        offers = await cross.offers(
+            name, source,
+            city=store.user_city_get(uid) if uid else None)
     except cross.Refusal as r:
         store.event_log(getattr(message.from_user, "id", None), "compare",
                         platform=src_key)

@@ -741,7 +741,8 @@ def _mark_source(item: dict | None, source: dict | None,
     return item
 
 
-async def offers(title: str, source: dict | None = None) -> list[dict]:
+async def offers(title: str, source: dict | None = None,
+                 city: str | None = None) -> list[dict]:
     """Лучшие цены по площадкам: [{platform,label,price_u,median_u,url,count,
     suspicious,top:[{price_u,title,url,suspicious,is_source}]}].
 
@@ -749,6 +750,8 @@ async def offers(title: str, source: dict | None = None) -> list[dict]:
     "price_u": int, "url": str, "title": str, "params": str}; её цена
     участвует в сравнении своей площадки, params — характеристики карточки
     (модель/диагональ/память) для точного мэтчинга.
+    city — город пользователя (для региона поиска Авито; невалидный слаг
+    avito_api.search сам очистит до фолбэка).
     """
     q_wb = query_for(title, platform="wb")
     q_oz = query_for(title, platform="ozon")
@@ -822,8 +825,16 @@ async def offers(title: str, source: dict | None = None) -> list[dict]:
         out.append(item)
 
     matches = []
+    # Регион Авито: из ссылки исходной карточки, если источник — Авито; иначе
+    # город пользователя (avito_api.search сам чистит невалидный слаг до
+    # фолбэка); иначе явный фолбэк «москва» — прежнее поведение.
+    avito_region = "moskva"
+    if source and source.get("platform") == "avito" and source.get("url"):
+        avito_region = avito_api.region_from_url(source["url"])
+    elif city:
+        avito_region = city
     try:
-        items = await avito_api.search(q_other, 40)
+        items = await avito_api.search(q_other, 40, region=avito_region)
         matches = [(int(it["price_u"]), it) for it in items
                    if it.get("price_u")
                    and _similar(cmp_name, it.get("title") or "", "", src_spec)]

@@ -1,0 +1,15 @@
+[OK] true: 'Прозрачный накладной чехол для ноутбуков Honor Magicbook X16'
+[OK] true: 'Корпуса для Huawei Honor MagicBook X16 2025'
+[OK] true: 'Запчасть для ноутбука Honor MagicBook X16 B Cover'
+[OK] true: 'Бампер на Honor X16'
+[OK] true: 'Чехол для iPhone 15'
+[OK] true: 'Картина Флакон духов Chanel No5'
+[OK] false: 'Пылесос Dyson V15 с насадками'
+[OK] false: 'Ноутбук Honor MagicBook X16 с чехлом в комплекте'
+[OK] false: 'Honor MagicBook X16 2026 Ноутбук 16" AMD Ryzen 5 6600U, RAM 16 ГБ, SSD 512 ГБ'
+[OK] false: 'Сапоги Storm MAGNUM -60'
+[OK] false: 'Ноутбук Intel Celeron N4000, 6 ГБ ОЗУ, 128 ГБ'
+[OK] probe _similar(запрос, аксессуар) -> False — вердикт=False
+[OK] probe _similar(запрос, ноутбук) -> True — вердикт=True
+
+ИТОГ: 13/13 кейсов зелёные

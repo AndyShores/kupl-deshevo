@@ -1,0 +1,357 @@
+# wave4D harness trace (копии отчётов harness_v2 и harness, прогон после правки strategies.py; база 931a20b)
+
+# === harness_v2.py (golden_set.jsonl, 300 пар) ===
+
+# harness_v2 — честные метрики golden-набора
+
+Пар в файле: 300; пар с меткой: 269; пар с self-match в выдаче: 300; target не найден по sku (взят тайтл из пары): 0
+
+## A. TARGET-LEVEL (основная): вердикт по gold-target
+TP=57 FP=1 FN=0 uncertain=11 precision=0.9827586206896551 recall=1.0 F0.5=0.9913043478260869
+
+## B. SET-LEVEL (вспомогательная): same без самосовпадений
+TP=57 FP=72 FN=0 precision=0.4418604651162791 recall=1.0 F0.5=0.6129032258064516
+
+## По категориям (target-level)
+- kosmetika: TP=4 FP=0 FN=0 unc=2 P=1.0 R=1.0
+- krossovki: TP=19 FP=0 FN=0 unc=2 P=1.0 R=1.0
+- kurtki: TP=0 FP=0 FN=0 unc=0 P=None R=None
+- melkaya_bt: TP=2 FP=0 FN=0 unc=2 P=1.0 R=1.0
+- naushniki: TP=11 FP=0 FN=0 unc=0 P=1.0 R=1.0
+- noutbuki: TP=6 FP=0 FN=0 unc=0 P=1.0 R=1.0
+- parfumeria: TP=0 FP=1 FN=0 unc=0 P=0.0 R=None
+- pylesosy: TP=7 FP=0 FN=0 unc=3 P=1.0 R=1.0
+- smartfony: TP=5 FP=0 FN=0 unc=2 P=1.0 R=1.0
+- tv: TP=3 FP=0 FN=0 unc=0 P=1.0 R=1.0
+
+## Пропуски (label=same, вердикт не same) — что бот должен начать находить
+
+## Ложные same по target (label=different)
+- v1-пр-000004 [parfumeria]
+    src: Картина Флакон духов Chanel No5 с белым
+    tgt: Chanel Вода парфюмерная chanel_no5_100 100 мл
+
+
+# === harness.py (golden_set.jsonl, 300 пар) ===
+
+# Harness report (генерируется harness.py)
+
+Пар в файле: 300; прогнано из кэша: 300; NO_CACHE: 0 (0.0%); неразмеченных (только покрытие): 31; с label для метрик: 269
+Режим второго сигнала: cross._similar ДА
+Источники запроса: {'raw_ref': 300}
+
+OVERALL: TP=57 FP=118 FN=0 precision=0.32571428571428573 recall=1.0 F0.5=0.4913793103448276
+
+## По категориям (прогнано / NO_CACHE / с label)
+- kosmetika: прогнано 30, NO_CACHE 0, с label 30
+- krossovki: прогнано 30, NO_CACHE 0, с label 28
+- kurtki: прогнано 30, NO_CACHE 0, с label 5
+- melkaya_bt: прогнано 30, NO_CACHE 0, с label 30
+- naushniki: прогнано 30, NO_CACHE 0, с label 30
+- noutbuki: прогнано 30, NO_CACHE 0, с label 30
+- parfumeria: прогнано 30, NO_CACHE 0, с label 30
+- pylesosy: прогнано 30, NO_CACHE 0, с label 30
+- smartfony: прогнано 30, NO_CACHE 0, с label 30
+- tv: прогнано 30, NO_CACHE 0, с label 26
+
+## Детали (прогнанные пары)
+- v1-см-000001 [smartfony] q='смартфон samsung galaxy s24 ultra 256' cands=20 pred=same label=same verdicts={'same': 13, 'diff': 7}
+- v1-см-000002 [smartfony] q='смартфон samsung galaxy s24 ultra 256' cands=20 pred=same label=different verdicts={'diff': 19, 'same': 1}
+- v1-см-000003 [smartfony] q='смартфон samsung galaxy s24 ultra 256' cands=20 pred=same label=different verdicts={'same': 13, 'diff': 7}
+- v1-см-000004 [smartfony] q='смартфон samsung galaxy s24 ultra 256' cands=20 pred=same label=same verdicts={'same': 13, 'diff': 7}
+- v1-см-000005 [smartfony] q='смартфон samsung galaxy s24 ultra 256' cands=20 pred=same label=different verdicts={'diff': 19, 'same': 1}
+- v1-см-000006 [smartfony] q='смартфон samsung galaxy s24 ultra 256' cands=20 pred=same label=different verdicts={'same': 13, 'diff': 7}
+- v1-см-000013 [smartfony] q='iphone 15 pro max' cands=20 pred=same label=different verdicts={'diff': 16, 'same': 4}
+- v1-см-000008 [smartfony] q='смартфон samsung galaxy s24 ultra 256' cands=20 pred=same label=different verdicts={'diff': 19, 'same': 1}
+- v1-см-000009 [smartfony] q='смартфон samsung galaxy s24 ultra 256' cands=20 pred=same label=same verdicts={'same': 13, 'diff': 7}
+- v1-см-000016 [smartfony] q='iphone 15 pro max' cands=20 pred=same label=different verdicts={'diff': 16, 'same': 4}
+- v1-см-000011 [smartfony] q='смартфон samsung galaxy s24 ultra 256' cands=20 pred=same label=different verdicts={'diff': 19, 'same': 1}
+- v1-см-000012 [smartfony] q='смартфон samsung galaxy s24 ultra 256' cands=20 pred=same label=different verdicts={'same': 13, 'diff': 7}
+- v1-см-000019 [smartfony] q='iphone 15 pro max' cands=20 pred=same label=different verdicts={'diff': 16, 'same': 4}
+- v1-см-000014 [smartfony] q='смартфон samsung galaxy s24 ultra 256' cands=20 pred=same label=different verdicts={'diff': 19, 'same': 1}
+- v1-см-000015 [smartfony] q='смартфон samsung galaxy s24 ultra 256' cands=20 pred=same label=different verdicts={'same': 13, 'diff': 7}
+- v1-см-000022 [smartfony] q='iphone 15 pro max' cands=20 pred=same label=different verdicts={'diff': 16, 'same': 4}
+- v1-см-000017 [smartfony] q='смартфон samsung galaxy s24 ultra 256' cands=20 pred=same label=different verdicts={'diff': 19, 'same': 1}
+- v1-см-000018 [smartfony] q='смартфон samsung galaxy s24 ultra 256' cands=20 pred=same label=same verdicts={'same': 13, 'diff': 7}
+- v1-см-000025 [smartfony] q='iphone 15 pro max' cands=20 pred=same label=same verdicts={'diff': 7, 'same': 6, 'uncertain': 7}
+- v1-см-000020 [smartfony] q='смартфон samsung galaxy s24 ultra 256' cands=20 pred=same label=different verdicts={'diff': 19, 'same': 1}
+- v1-см-000021 [smartfony] q='смартфон samsung galaxy s24 ultra 256' cands=20 pred=same label=different verdicts={'same': 13, 'diff': 7}
+- v1-см-000028 [smartfony] q='iphone 15 pro max' cands=20 pred=same label=different verdicts={'diff': 7, 'same': 6, 'uncertain': 7}
+- v1-см-000023 [smartfony] q='смартфон samsung galaxy s24 ultra 256' cands=20 pred=same label=different verdicts={'diff': 19, 'same': 1}
+- v1-см-000024 [smartfony] q='смартфон samsung galaxy s24 ultra 256' cands=20 pred=same label=different verdicts={'same': 13, 'diff': 7}
+- v1-см-000031 [smartfony] q='iphone 15 pro max' cands=20 pred=same label=different verdicts={'diff': 7, 'same': 6, 'uncertain': 7}
+- v1-см-000026 [smartfony] q='iphone 15 pro max' cands=20 pred=same label=different verdicts={'same': 4, 'diff': 16}
+- v1-см-000027 [smartfony] q='смартфон samsung galaxy s24 ultra 256' cands=20 pred=same label=different verdicts={'same': 13, 'diff': 7}
+- v1-см-000034 [smartfony] q='iphone 15 pro max' cands=20 pred=same label=different verdicts={'diff': 7, 'same': 6, 'uncertain': 7}
+- v1-см-000029 [smartfony] q='iphone 15 pro max' cands=20 pred=same label=different verdicts={'same': 4, 'diff': 16}
+- v1-см-000030 [smartfony] q='смартфон samsung galaxy s24 ultra 256' cands=20 pred=same label=different verdicts={'same': 13, 'diff': 7}
+- v1-нт-000001 [noutbuki] q='ноутбук asus vivobook 15' cands=20 pred=same label=different verdicts={'diff': 16, 'same': 4}
+- v1-нт-000002 [noutbuki] q='ноутбук asus vivobook 15' cands=20 pred=diff label=different verdicts={'diff': 19, 'uncertain': 1}
+- v1-нт-000003 [noutbuki] q='ноутбук asus vivobook 15' cands=20 pred=same label=different verdicts={'same': 1, 'diff': 19}
+- v1-нт-000004 [noutbuki] q='ноутбук asus vivobook 15' cands=20 pred=same label=different verdicts={'diff': 16, 'same': 4}
+- v1-нт-000005 [noutbuki] q='ноутбук asus vivobook 15' cands=20 pred=diff label=different verdicts={'diff': 19, 'uncertain': 1}
+- v1-нт-000006 [noutbuki] q='ноутбук asus vivobook 15' cands=20 pred=same label=different verdicts={'same': 1, 'diff': 19}
+- v1-нт-000007 [noutbuki] q='ноутбук asus vivobook 15' cands=20 pred=same label=different verdicts={'diff': 16, 'same': 4}
+- v1-нт-000008 [noutbuki] q='ноутбук asus vivobook 15' cands=20 pred=diff label=different verdicts={'diff': 19, 'uncertain': 1}
+- v1-нт-000009 [noutbuki] q='ноутбук asus vivobook 15' cands=20 pred=same label=different verdicts={'same': 1, 'diff': 19}
+- v1-нт-000010 [noutbuki] q='ноутбук asus vivobook 15' cands=20 pred=same label=different verdicts={'diff': 16, 'same': 4}
+- v1-нт-000011 [noutbuki] q='ноутбук asus vivobook 15' cands=20 pred=diff label=different verdicts={'diff': 19, 'uncertain': 1}
+- v1-нт-000012 [noutbuki] q='ноутбук asus vivobook 15' cands=20 pred=same label=different verdicts={'same': 1, 'diff': 19}
+- v1-нт-000013 [noutbuki] q='ноутбук asus vivobook 15' cands=20 pred=same label=same verdicts={'diff': 16, 'same': 4}
+- v1-нт-000014 [noutbuki] q='ноутбук asus vivobook 15' cands=20 pred=diff label=different verdicts={'diff': 19, 'uncertain': 1}
+- v1-нт-000015 [noutbuki] q='ноутбук asus vivobook 15' cands=20 pred=same label=different verdicts={'same': 1, 'diff': 19}
+- v1-нт-000016 [noutbuki] q='macbook air 13 m2' cands=20 pred=same label=same verdicts={'same': 15, 'uncertain': 2, 'diff': 3}
+- v1-нт-000017 [noutbuki] q='ноутбук asus vivobook 15' cands=20 pred=diff label=different verdicts={'diff': 19, 'uncertain': 1}
+- v1-нт-000018 [noutbuki] q='ноутбук asus vivobook 15' cands=20 pred=same label=different verdicts={'same': 1, 'diff': 19}
+- v1-нт-000019 [noutbuki] q='macbook air 13 m2' cands=20 pred=same label=same verdicts={'same': 15, 'uncertain': 2, 'diff': 3}
+- v1-нт-000020 [noutbuki] q='ноутбук asus vivobook 15' cands=20 pred=diff label=different verdicts={'diff': 19, 'uncertain': 1}
+- v1-нт-000021 [noutbuki] q='ноутбук asus vivobook 15' cands=20 pred=same label=different verdicts={'same': 1, 'diff': 19}
+- v1-нт-000022 [noutbuki] q='macbook air 13 m2' cands=20 pred=same label=same verdicts={'same': 15, 'uncertain': 2, 'diff': 3}
+- v1-нт-000023 [noutbuki] q='ноутбук asus vivobook 15' cands=20 pred=diff label=different verdicts={'diff': 19, 'uncertain': 1}
+- v1-нт-000024 [noutbuki] q='ноутбук asus vivobook 15' cands=20 pred=same label=different verdicts={'same': 1, 'diff': 19}
+- v1-нт-000025 [noutbuki] q='macbook air 13 m2' cands=20 pred=same label=same verdicts={'same': 15, 'uncertain': 2, 'diff': 3}
+- v1-нт-000026 [noutbuki] q='ноутбук asus vivobook 15' cands=20 pred=diff label=different verdicts={'diff': 16, 'uncertain': 4}
+- v1-нт-000027 [noutbuki] q='ноутбук asus vivobook 15' cands=20 pred=same label=different verdicts={'diff': 16, 'same': 4}
+- v1-нт-000028 [noutbuki] q='macbook air 13 m2' cands=20 pred=same label=same verdicts={'same': 15, 'uncertain': 2, 'diff': 3}
+- v1-нт-000029 [noutbuki] q='ноутбук asus vivobook 15' cands=20 pred=diff label=different verdicts={'diff': 16, 'uncertain': 4}
+- v1-нт-000030 [noutbuki] q='ноутбук asus vivobook 15' cands=20 pred=same label=different verdicts={'diff': 16, 'same': 4}
+- v1-тв-000001 [tv] q='телевизор samsung 55 дюймов' cands=20 pred=same label=same verdicts={'diff': 17, 'same': 3}
+- v1-тв-000002 [tv] q='телевизор samsung 55 дюймов' cands=20 pred=same label=different verdicts={'same': 1, 'diff': 19}
+- v1-тв-000003 [tv] q='телевизор samsung 55 дюймов' cands=20 pred=same label=different verdicts={'diff': 17, 'same': 3}
+- v1-тв-000004 [tv] q='телевизор samsung 55 дюймов' cands=20 pred=same label=different verdicts={'same': 1, 'diff': 19}
+- v1-тв-000005 [tv] q='телевизор samsung 55 дюймов' cands=20 pred=same label=different verdicts={'diff': 17, 'same': 3}
+- v1-тв-000006 [tv] q='телевизор samsung 55 дюймов' cands=20 pred=same label=different verdicts={'same': 1, 'diff': 19}
+- v1-тв-000007 [tv] q='телевизор samsung 55 дюймов' cands=20 pred=same label=same verdicts={'diff': 17, 'same': 3}
+- v1-тв-000008 [tv] q='телевизор samsung 55 дюймов' cands=20 pred=same label=different verdicts={'same': 1, 'diff': 19}
+- v1-тв-000009 [tv] q='телевизор samsung 55 дюймов' cands=20 pred=same label=different verdicts={'diff': 17, 'same': 3}
+- v1-тв-000010 [tv] q='телевизор samsung 55 дюймов' cands=20 pred=same label=uncertain verdicts={'same': 1, 'diff': 19}
+- v1-тв-000011 [tv] q='телевизор samsung 55 дюймов' cands=20 pred=same label=uncertain verdicts={'diff': 17, 'same': 3}
+- v1-тв-000012 [tv] q='телевизор samsung 55 дюймов' cands=20 pred=same label=different verdicts={'same': 1, 'diff': 19}
+- v1-тв-000013 [tv] q='телевизор samsung 55 дюймов' cands=20 pred=same label=different verdicts={'diff': 17, 'same': 3}
+- v1-тв-000014 [tv] q='телевизор samsung 55 дюймов' cands=20 pred=same label=different verdicts={'same': 1, 'diff': 19}
+- v1-тв-000015 [tv] q='телевизор samsung 55 дюймов' cands=20 pred=same label=different verdicts={'diff': 17, 'same': 3}
+- v1-тв-000016 [tv] q='телевизор samsung 55 дюймов' cands=20 pred=same label=different verdicts={'same': 1, 'diff': 19}
+- v1-тв-000017 [tv] q='телевизор samsung 55 дюймов' cands=20 pred=same label=same verdicts={'diff': 17, 'same': 3}
+- v1-тв-000018 [tv] q='телевизор samsung 55 дюймов' cands=20 pred=same label=different verdicts={'diff': 17, 'same': 3}
+- v1-тв-000019 [tv] q='телевизор samsung 55 дюймов' cands=20 pred=same label=different verdicts={'diff': 19, 'same': 1}
+- v1-тв-000020 [tv] q='телевизор samsung 55 дюймов' cands=20 pred=same label=different verdicts={'diff': 17, 'same': 3}
+- v1-тв-000021 [tv] q='телевизор samsung 55 дюймов' cands=20 pred=same label=different verdicts={'diff': 19, 'same': 1}
+- v1-тв-000022 [tv] q='телевизор samsung 55 дюймов' cands=20 pred=same label=different verdicts={'diff': 17, 'same': 3}
+- v1-тв-000023 [tv] q='телевизор samsung 55 дюймов' cands=20 pred=same label=different verdicts={'diff': 19, 'same': 1}
+- v1-тв-000024 [tv] q='телевизор samsung 55 дюймов' cands=20 pred=same label=different verdicts={'diff': 17, 'same': 3}
+- v1-тв-000025 [tv] q='телевизор samsung 55 дюймов' cands=20 pred=same label=different verdicts={'diff': 19, 'same': 1}
+- v1-тв-000026 [tv] q='телевизор samsung 55 дюймов' cands=20 pred=same label=uncertain verdicts={'diff': 17, 'same': 3}
+- v1-тв-000027 [tv] q='телевизор samsung 55 дюймов' cands=20 pred=same label=uncertain verdicts={'diff': 19, 'same': 1}
+- v1-тв-000028 [tv] q='телевизор samsung 55 дюймов' cands=20 pred=same label=different verdicts={'diff': 17, 'same': 3}
+- v1-тв-000029 [tv] q='телевизор samsung 55 дюймов' cands=20 pred=same label=different verdicts={'diff': 19, 'same': 1}
+- v1-тв-000030 [tv] q='телевизор samsung 55 дюймов' cands=20 pred=same label=different verdicts={'diff': 17, 'same': 3}
+- v1-нш-000001 [naushniki] q='наушники sony wh-1000xm5' cands=19 pred=same label=same verdicts={'same': 16, 'diff': 3}
+- v1-нш-000002 [naushniki] q='airpods pro 2' cands=20 pred=diff label=different verdicts={'uncertain': 2, 'diff': 18}
+- v1-нш-000003 [naushniki] q='airpods pro 2' cands=20 pred=same label=different verdicts={'diff': 13, 'same': 7}
+- v1-нш-000004 [naushniki] q='наушники sony wh-1000xm5' cands=19 pred=same label=same verdicts={'same': 16, 'diff': 3}
+- v1-нш-000005 [naushniki] q='airpods pro 2' cands=20 pred=diff label=different verdicts={'uncertain': 2, 'diff': 18}
+- v1-нш-000006 [naushniki] q='airpods pro 2' cands=20 pred=same label=different verdicts={'diff': 13, 'same': 7}
+- v1-нш-000007 [naushniki] q='наушники sony wh-1000xm5' cands=19 pred=same label=same verdicts={'same': 16, 'diff': 3}
+- v1-нш-000008 [naushniki] q='airpods pro 2' cands=20 pred=diff label=different verdicts={'uncertain': 2, 'diff': 18}
+- v1-нш-000009 [naushniki] q='airpods pro 2' cands=20 pred=same label=different verdicts={'diff': 13, 'same': 7}
+- v1-нш-000010 [naushniki] q='наушники sony wh-1000xm5' cands=19 pred=same label=same verdicts={'same': 16, 'diff': 3}
+- v1-нш-000011 [naushniki] q='airpods pro 2' cands=20 pred=diff label=different verdicts={'uncertain': 2, 'diff': 18}
+- v1-нш-000012 [naushniki] q='airpods pro 2' cands=20 pred=same label=different verdicts={'diff': 13, 'same': 7}
+- v1-нш-000013 [naushniki] q='наушники sony wh-1000xm5' cands=19 pred=same label=same verdicts={'same': 16, 'diff': 3}
+- v1-нш-000014 [naushniki] q='airpods pro 2' cands=20 pred=diff label=different verdicts={'uncertain': 2, 'diff': 18}
+- v1-нш-000015 [naushniki] q='airpods pro 2' cands=20 pred=same label=different verdicts={'diff': 13, 'same': 7}
+- v1-нш-000016 [naushniki] q='наушники sony wh-1000xm5' cands=19 pred=same label=same verdicts={'same': 16, 'diff': 3}
+- v1-нш-000017 [naushniki] q='airpods pro 2' cands=20 pred=diff label=different verdicts={'uncertain': 2, 'diff': 18}
+- v1-нш-000018 [naushniki] q='airpods pro 2' cands=20 pred=same label=different verdicts={'diff': 13, 'same': 7}
+- v1-нш-000019 [naushniki] q='наушники sony wh-1000xm5' cands=19 pred=same label=same verdicts={'same': 16, 'diff': 3}
+- v1-нш-000020 [naushniki] q='airpods pro 2' cands=20 pred=diff label=different verdicts={'uncertain': 2, 'diff': 18}
+- v1-нш-000021 [naushniki] q='airpods pro 2' cands=20 pred=same label=different verdicts={'diff': 13, 'same': 7}
+- v1-нш-000022 [naushniki] q='наушники sony wh-1000xm5' cands=19 pred=same label=same verdicts={'same': 16, 'diff': 3}
+- v1-нш-000023 [naushniki] q='airpods pro 2' cands=20 pred=diff label=different verdicts={'uncertain': 2, 'diff': 18}
+- v1-нш-000024 [naushniki] q='airpods pro 2' cands=20 pred=same label=same verdicts={'diff': 13, 'same': 7}
+- v1-нш-000025 [naushniki] q='наушники sony wh-1000xm5' cands=19 pred=same label=same verdicts={'same': 16, 'diff': 3}
+- v1-нш-000026 [naushniki] q='airpods pro 2' cands=20 pred=diff label=different verdicts={'uncertain': 2, 'diff': 18}
+- v1-нш-000027 [naushniki] q='airpods pro 2' cands=20 pred=same label=different verdicts={'diff': 13, 'same': 7}
+- v1-нш-000028 [naushniki] q='наушники sony wh-1000xm5' cands=19 pred=same label=same verdicts={'same': 16, 'diff': 3}
+- v1-нш-000029 [naushniki] q='airpods pro 2' cands=20 pred=diff label=different verdicts={'uncertain': 2, 'diff': 18}
+- v1-нш-000030 [naushniki] q='airpods pro 2' cands=20 pred=same label=different verdicts={'diff': 13, 'same': 7}
+- v2-000105-000001 [melkaya_bt] q='мультиварка redmond' cands=20 pred=same label=same verdicts={'diff': 18, 'same': 2}
+- v1-бт-000001 [melkaya_bt] q='блендер bosch' cands=20 pred=diff label=different verdicts={'uncertain': 3, 'diff': 17}
+- v1-бт-000002 [melkaya_bt] q='кофемашина delonghi magnifica' cands=9 pred=same label=different verdicts={'same': 1, 'diff': 8}
+- v1-бт-000003 [melkaya_bt] q='блендер bosch' cands=20 pred=diff label=different verdicts={'uncertain': 3, 'diff': 17}
+- v1-бт-000004 [melkaya_bt] q='кофемашина delonghi magnifica' cands=9 pred=same label=different verdicts={'same': 1, 'diff': 8}
+- v1-бт-000005 [melkaya_bt] q='блендер bosch' cands=20 pred=diff label=different verdicts={'uncertain': 3, 'diff': 17}
+- v1-бт-000006 [melkaya_bt] q='кофемашина delonghi magnifica' cands=9 pred=same label=different verdicts={'same': 1, 'diff': 8}
+- v1-бт-000007 [melkaya_bt] q='блендер bosch' cands=20 pred=diff label=different verdicts={'uncertain': 3, 'diff': 17}
+- v1-бт-000008 [melkaya_bt] q='кофемашина delonghi magnifica' cands=9 pred=same label=different verdicts={'same': 1, 'diff': 8}
+- v1-бт-000009 [melkaya_bt] q='блендер bosch' cands=20 pred=same label=different verdicts={'diff': 18, 'same': 2}
+- v1-бт-000010 [melkaya_bt] q='кофемашина delonghi magnifica' cands=9 pred=same label=different verdicts={'same': 1, 'diff': 8}
+- v1-бт-000011 [melkaya_bt] q='блендер bosch' cands=20 pred=same label=different verdicts={'diff': 18, 'same': 2}
+- v1-бт-000012 [melkaya_bt] q='кофемашина delonghi magnifica' cands=9 pred=same label=different verdicts={'same': 1, 'diff': 8}
+- v1-бт-000013 [melkaya_bt] q='блендер bosch' cands=20 pred=same label=different verdicts={'diff': 18, 'same': 2}
+- v1-бт-000014 [melkaya_bt] q='кофемашина delonghi magnifica' cands=9 pred=same label=different verdicts={'same': 1, 'diff': 8}
+- v1-бт-000015 [melkaya_bt] q='блендер bosch' cands=20 pred=same label=different verdicts={'diff': 18, 'same': 2}
+- v1-бт-000016 [melkaya_bt] q='кофемашина delonghi magnifica' cands=9 pred=same label=different verdicts={'same': 1, 'diff': 8}
+- v1-бт-000017 [melkaya_bt] q='блендер bosch' cands=20 pred=same label=different verdicts={'diff': 18, 'same': 2}
+- v1-бт-000018 [melkaya_bt] q='блендер bosch' cands=20 pred=diff label=different verdicts={'uncertain': 3, 'diff': 17}
+- v1-бт-000019 [melkaya_bt] q='блендер bosch' cands=20 pred=same label=different verdicts={'diff': 18, 'same': 2}
+- v1-бт-000020 [melkaya_bt] q='блендер bosch' cands=20 pred=diff label=different verdicts={'uncertain': 3, 'diff': 17}
+- v1-бт-000021 [melkaya_bt] q='блендер bosch' cands=20 pred=same label=different verdicts={'diff': 18, 'same': 2}
+- v1-бт-000022 [melkaya_bt] q='блендер bosch' cands=20 pred=diff label=different verdicts={'uncertain': 3, 'diff': 17}
+- v1-бт-000023 [melkaya_bt] q='блендер bosch' cands=20 pred=same label=same verdicts={'diff': 18, 'same': 2}
+- v1-бт-000024 [melkaya_bt] q='блендер bosch' cands=20 pred=diff label=different verdicts={'uncertain': 3, 'diff': 17}
+- v1-бт-000025 [melkaya_bt] q='блендер bosch' cands=20 pred=same label=different verdicts={'diff': 19, 'same': 1}
+- v1-бт-000026 [melkaya_bt] q='блендер bosch' cands=20 pred=same label=different verdicts={'diff': 18, 'same': 2}
+- v1-бт-000027 [melkaya_bt] q='блендер bosch' cands=20 pred=same label=different verdicts={'diff': 19, 'same': 1}
+- v1-бт-000028 [melkaya_bt] q='блендер bosch' cands=20 pred=same label=different verdicts={'diff': 18, 'same': 2}
+- v1-бт-000029 [melkaya_bt] q='блендер bosch' cands=20 pred=same label=different verdicts={'diff': 19, 'same': 1}
+- v1-пс-000001 [pylesosy] q='робот пылесос xiaomi' cands=20 pred=same label=same verdicts={'same': 3, 'diff': 17}
+- v1-пс-000002 [pylesosy] q='робот пылесос xiaomi' cands=20 pred=same label=different verdicts={'same': 3, 'diff': 17}
+- v1-пс-000003 [pylesosy] q='робот пылесос xiaomi' cands=20 pred=same label=different verdicts={'same': 3, 'diff': 17}
+- v1-пс-000004 [pylesosy] q='робот пылесос xiaomi' cands=20 pred=same label=same verdicts={'diff': 15, 'same': 3, 'uncertain': 2}
+- v1-пс-000005 [pylesosy] q='робот пылесос xiaomi' cands=20 pred=same label=different verdicts={'same': 3, 'diff': 17}
+- v1-пс-000006 [pylesosy] q='робот пылесос xiaomi' cands=20 pred=same label=different verdicts={'same': 3, 'diff': 17}
+- v1-пс-000007 [pylesosy] q='робот пылесос xiaomi' cands=20 pred=same label=different verdicts={'diff': 15, 'same': 3, 'uncertain': 2}
+- v1-пс-000008 [pylesosy] q='робот пылесос xiaomi' cands=20 pred=same label=different verdicts={'same': 3, 'diff': 17}
+- v1-пс-000009 [pylesosy] q='робот пылесос xiaomi' cands=20 pred=same label=different verdicts={'same': 3, 'diff': 17}
+- v1-пс-000010 [pylesosy] q='робот пылесос xiaomi' cands=20 pred=same label=different verdicts={'diff': 15, 'uncertain': 3, 'same': 2}
+- v1-пс-000011 [pylesosy] q='робот пылесос xiaomi' cands=20 pred=same label=different verdicts={'diff': 15, 'same': 3, 'uncertain': 2}
+- v1-пс-000012 [pylesosy] q='робот пылесос xiaomi' cands=20 pred=same label=different verdicts={'same': 3, 'diff': 17}
+- v1-пс-000013 [pylesosy] q='робот пылесос xiaomi' cands=20 pred=same label=same verdicts={'diff': 15, 'uncertain': 3, 'same': 2}
+- v1-пс-000014 [pylesosy] q='робот пылесос xiaomi' cands=20 pred=same label=different verdicts={'diff': 15, 'same': 3, 'uncertain': 2}
+- v1-пс-000015 [pylesosy] q='робот пылесос xiaomi' cands=20 pred=same label=different verdicts={'diff': 15, 'same': 3, 'uncertain': 2}
+- v1-пс-000016 [pylesosy] q='робот пылесос xiaomi' cands=20 pred=same label=same verdicts={'same': 3, 'diff': 17}
+- v1-пс-000017 [pylesosy] q='робот пылесос xiaomi' cands=20 pred=same label=different verdicts={'diff': 15, 'same': 3, 'uncertain': 2}
+- v1-пс-000018 [pylesosy] q='робот пылесос xiaomi' cands=20 pred=same label=different verdicts={'diff': 15, 'same': 3, 'uncertain': 2}
+- v1-пс-000019 [pylesosy] q='робот пылесос xiaomi' cands=20 pred=same label=same verdicts={'diff': 15, 'same': 3, 'uncertain': 2}
+- v1-пс-000020 [pylesosy] q='робот пылесос xiaomi' cands=20 pred=same label=different verdicts={'diff': 19, 'same': 1}
+- v1-пс-000021 [pylesosy] q='робот пылесос xiaomi' cands=20 pred=same label=different verdicts={'diff': 15, 'same': 3, 'uncertain': 2}
+- v1-пс-000022 [pylesosy] q='робот пылесос xiaomi' cands=20 pred=same label=different verdicts={'diff': 15, 'same': 3, 'uncertain': 2}
+- v1-пс-000023 [pylesosy] q='робот пылесос xiaomi' cands=20 pred=same label=different verdicts={'diff': 19, 'same': 1}
+- v1-пс-000024 [pylesosy] q='робот пылесос xiaomi' cands=20 pred=same label=different verdicts={'diff': 19, 'same': 1}
+- v2-000106-000001 [pylesosy] q='пылесос samsung jet 75' cands=20 pred=same label=same verdicts={'diff': 17, 'same': 3}
+- v1-пс-000025 [pylesosy] q='робот пылесос xiaomi' cands=20 pred=same label=different verdicts={'diff': 19, 'same': 1}
+- v1-пс-000026 [pylesosy] q='робот пылесос xiaomi' cands=20 pred=same label=different verdicts={'diff': 19, 'same': 1}
+- v2-000106-000004 [pylesosy] q='пылесос samsung jet 75' cands=20 pred=same label=same verdicts={'diff': 18, 'same': 2}
+- v1-пс-000027 [pylesosy] q='робот пылесос xiaomi' cands=20 pred=same label=different verdicts={'diff': 19, 'same': 1}
+- v1-пс-000028 [pylesosy] q='робот пылесос xiaomi' cands=20 pred=same label=different verdicts={'diff': 19, 'same': 1}
+- v1-кр-000001 [krossovki] q='кроссовки nike air force 1' cands=20 pred=same label=same verdicts={'same': 15, 'diff': 3, 'uncertain': 2}
+- v1-кр-000002 [krossovki] q='кроссовки nike air force 1' cands=20 pred=same label=same verdicts={'same': 17, 'diff': 3}
+- v1-кр-000003 [krossovki] q='кроссовки nike air force 1' cands=20 pred=same label=different verdicts={'same': 15, 'diff': 3, 'uncertain': 2}
+- v1-кр-000004 [krossovki] q='кроссовки nike air force 1' cands=20 pred=same label=same verdicts={'same': 17, 'diff': 3}
+- v1-кр-000005 [krossovki] q='кроссовки nike air force 1' cands=20 pred=same label=same verdicts={'same': 15, 'diff': 3, 'uncertain': 2}
+- v1-кр-000006 [krossovki] q='кроссовки nike air force 1' cands=20 pred=same label=same verdicts={'same': 17, 'diff': 3}
+- v1-кр-000007 [krossovki] q='кроссовки nike air force 1' cands=20 pred=same label=different verdicts={'same': 15, 'diff': 3, 'uncertain': 2}
+- v1-кр-000008 [krossovki] q='кроссовки nike air force 1' cands=20 pred=same label=same verdicts={'same': 17, 'diff': 3}
+- v1-кр-000009 [krossovki] q='кроссовки nike air force 1' cands=20 pred=same label=same verdicts={'same': 15, 'diff': 3, 'uncertain': 2}
+- v1-кр-000010 [krossovki] q='кроссовки nike air force 1' cands=20 pred=same label=same verdicts={'same': 17, 'diff': 3}
+- v1-кр-000011 [krossovki] q='кроссовки nike air force 1' cands=20 pred=same label=same verdicts={'same': 15, 'diff': 3, 'uncertain': 2}
+- v1-кр-000012 [krossovki] q='кроссовки nike air force 1' cands=20 pred=same label=same verdicts={'same': 17, 'diff': 3}
+- v1-кр-000013 [krossovki] q='кроссовки nike air force 1' cands=20 pred=same label=same verdicts={'same': 15, 'diff': 3, 'uncertain': 2}
+- v1-кр-000014 [krossovki] q='кроссовки nike air force 1' cands=20 pred=same label=same verdicts={'same': 17, 'diff': 3}
+- v1-кр-000015 [krossovki] q='кроссовки nike air force 1' cands=20 pred=same label=same verdicts={'same': 15, 'diff': 3, 'uncertain': 2}
+- v1-кр-000016 [krossovki] q='кроссовки nike air force 1' cands=20 pred=same label=same verdicts={'same': 17, 'diff': 3}
+- v2-000107-000001 [krossovki] q='кроссовки puma' cands=20 pred=diff label=different verdicts={'diff': 19, 'uncertain': 1}
+- v1-кр-000025 [krossovki] q='кроссовки nike air force 1' cands=20 pred=same label=same verdicts={'same': 17, 'diff': 3}
+- v2-000107-000003 [krossovki] q='кроссовки puma' cands=20 pred=diff label=different verdicts={'diff': 19, 'uncertain': 1}
+- v1-кр-000026 [krossovki] q='кроссовки nike air force 1' cands=20 pred=same label=same verdicts={'same': 17, 'diff': 3}
+- v2-000107-000005 [krossovki] q='кроссовки puma' cands=20 pred=diff label=different verdicts={'diff': 19, 'uncertain': 1}
+- v1-кр-000027 [krossovki] q='кроссовки nike air force 1' cands=20 pred=same label=same verdicts={'same': 17, 'diff': 3}
+- v2-000107-000007 [krossovki] q='кроссовки puma' cands=20 pred=diff label=different verdicts={'diff': 19, 'uncertain': 1}
+- v1-кр-000028 [krossovki] q='кроссовки nike air force 1' cands=20 pred=same label=uncertain verdicts={'same': 17, 'diff': 3}
+- v2-000107-000009 [krossovki] q='кроссовки puma' cands=20 pred=diff label=different verdicts={'diff': 19, 'uncertain': 1}
+- v1-кр-000029 [krossovki] q='кроссовки nike air force 1' cands=20 pred=same label=same verdicts={'same': 17, 'diff': 3}
+- v2-000107-000011 [krossovki] q='кроссовки puma' cands=20 pred=diff label=different verdicts={'diff': 19, 'uncertain': 1}
+- v1-кр-000030 [krossovki] q='кроссовки nike air force 1' cands=20 pred=same label=uncertain verdicts={'same': 17, 'diff': 3}
+- v2-000107-000013 [krossovki] q='кроссовки puma' cands=20 pred=diff label=different verdicts={'diff': 19, 'uncertain': 1}
+- v1-кр-000031 [krossovki] q='кроссовки nike air force 1' cands=20 pred=same label=same verdicts={'same': 17, 'diff': 3}
+- v1-кт-000001 [kurtki] q='куртка the north face мужская' cands=20 pred=diff label=uncertain verdicts={'diff': 18, 'uncertain': 2}
+- v1-кт-000002 [kurtki] q='куртка the north face мужская' cands=20 pred=diff label=uncertain verdicts={'uncertain': 2, 'diff': 18}
+- v1-кт-000003 [kurtki] q='куртка the north face мужская' cands=20 pred=diff label=uncertain verdicts={'diff': 18, 'uncertain': 2}
+- v1-кт-000004 [kurtki] q='куртка the north face мужская' cands=20 pred=diff label=uncertain verdicts={'uncertain': 2, 'diff': 18}
+- v1-кт-000005 [kurtki] q='куртка the north face мужская' cands=20 pred=diff label=uncertain verdicts={'diff': 18, 'uncertain': 2}
+- v1-кт-000006 [kurtki] q='куртка the north face мужская' cands=20 pred=diff label=uncertain verdicts={'uncertain': 2, 'diff': 18}
+- v1-кт-000007 [kurtki] q='куртка the north face мужская' cands=20 pred=diff label=different verdicts={'diff': 18, 'uncertain': 2}
+- v1-кт-000008 [kurtki] q='куртка the north face мужская' cands=20 pred=diff label=different verdicts={'uncertain': 2, 'diff': 18}
+- v1-кт-000009 [kurtki] q='куртка the north face мужская' cands=20 pred=diff label=uncertain verdicts={'diff': 18, 'uncertain': 2}
+- v1-кт-000010 [kurtki] q='куртка the north face мужская' cands=20 pred=diff label=uncertain verdicts={'uncertain': 2, 'diff': 18}
+- v1-кт-000011 [kurtki] q='куртка the north face мужская' cands=20 pred=diff label=uncertain verdicts={'diff': 18, 'uncertain': 2}
+- v1-кт-000012 [kurtki] q='куртка the north face мужская' cands=20 pred=diff label=uncertain verdicts={'uncertain': 2, 'diff': 18}
+- v1-кт-000013 [kurtki] q='куртка the north face мужская' cands=20 pred=diff label=different verdicts={'diff': 18, 'uncertain': 2}
+- v1-кт-000014 [kurtki] q='куртка the north face мужская' cands=20 pred=diff label=different verdicts={'uncertain': 2, 'diff': 18}
+- v1-кт-000015 [kurtki] q='куртка the north face мужская' cands=20 pred=diff label=uncertain verdicts={'diff': 18, 'uncertain': 2}
+- v1-кт-000016 [kurtki] q='куртка the north face мужская' cands=20 pred=diff label=uncertain verdicts={'uncertain': 2, 'diff': 18}
+- v1-кт-000018 [kurtki] q='куртка the north face мужская' cands=20 pred=diff label=uncertain verdicts={'diff': 19, 'uncertain': 1}
+- v1-кт-000020 [kurtki] q='куртка the north face мужская' cands=20 pred=diff label=uncertain verdicts={'diff': 19, 'uncertain': 1}
+- v1-кт-000022 [kurtki] q='куртка the north face мужская' cands=20 pred=diff label=uncertain verdicts={'diff': 19, 'uncertain': 1}
+- v1-кт-000024 [kurtki] q='куртка the north face мужская' cands=20 pred=diff label=uncertain verdicts={'diff': 19, 'uncertain': 1}
+- v1-кт-000026 [kurtki] q='куртка the north face мужская' cands=20 pred=diff label=uncertain verdicts={'diff': 19, 'uncertain': 1}
+- v1-кт-000028 [kurtki] q='куртка the north face мужская' cands=20 pred=diff label=uncertain verdicts={'diff': 19, 'uncertain': 1}
+- v1-кт-000030 [kurtki] q='куртка the north face мужская' cands=20 pred=diff label=different verdicts={'diff': 19, 'uncertain': 1}
+- v1-кт-000032 [kurtki] q='куртка the north face мужская' cands=20 pred=diff label=uncertain verdicts={'diff': 19, 'uncertain': 1}
+- v1-кт-000033 [kurtki] q='куртка the north face мужская' cands=20 pred=diff label=uncertain verdicts={'diff': 19, 'uncertain': 1}
+- v1-кт-000034 [kurtki] q='куртка the north face мужская' cands=20 pred=diff label=uncertain verdicts={'diff': 19, 'uncertain': 1}
+- v1-кт-000035 [kurtki] q='куртка the north face мужская' cands=20 pred=diff label=uncertain verdicts={'diff': 19, 'uncertain': 1}
+- v1-кт-000036 [kurtki] q='куртка the north face мужская' cands=20 pred=diff label=uncertain verdicts={'diff': 19, 'uncertain': 1}
+- v1-кт-000037 [kurtki] q='куртка the north face мужская' cands=20 pred=diff label=uncertain verdicts={'diff': 19, 'uncertain': 1}
+- v1-кт-000038 [kurtki] q='куртка the north face мужская' cands=20 pred=diff label=uncertain verdicts={'diff': 19, 'uncertain': 1}
+- v1-кс-000001 [kosmetika] q='крем для лица olay regenerist' cands=28 pred=same label=same verdicts={'diff': 22, 'same': 6}
+- v1-кс-000002 [kosmetika] q='крем для лица olay regenerist' cands=28 pred=diff label=different verdicts={'uncertain': 8, 'diff': 20}
+- v1-кс-000003 [kosmetika] q='крем для лица olay regenerist' cands=28 pred=diff label=different verdicts={'uncertain': 8, 'diff': 20}
+- v1-кс-000004 [kosmetika] q='крем для лица olay regenerist' cands=28 pred=same label=same verdicts={'diff': 22, 'same': 6}
+- v1-кс-000005 [kosmetika] q='крем для лица olay regenerist' cands=28 pred=diff label=different verdicts={'uncertain': 8, 'diff': 20}
+- v1-кс-000006 [kosmetika] q='крем для лица olay regenerist' cands=28 pred=diff label=different verdicts={'uncertain': 8, 'diff': 20}
+- v1-кс-000007 [kosmetika] q='крем для лица olay regenerist' cands=28 pred=same label=same verdicts={'diff': 22, 'same': 6}
+- v1-кс-000008 [kosmetika] q='крем для лица olay regenerist' cands=28 pred=diff label=different verdicts={'diff': 25, 'uncertain': 3}
+- v1-кс-000009 [kosmetika] q='крем для лица olay regenerist' cands=28 pred=diff label=different verdicts={'uncertain': 8, 'diff': 20}
+- v1-кс-000010 [kosmetika] q='крем для лица olay regenerist' cands=28 pred=same label=same verdicts={'diff': 22, 'same': 6}
+- v1-кс-000011 [kosmetika] q='крем для лица olay regenerist' cands=28 pred=diff label=different verdicts={'diff': 25, 'uncertain': 3}
+- v1-кс-000012 [kosmetika] q='крем для лица olay regenerist' cands=28 pred=diff label=different verdicts={'uncertain': 8, 'diff': 20}
+- v1-кс-000013 [kosmetika] q='крем для лица olay regenerist' cands=28 pred=diff label=different verdicts={'diff': 27, 'uncertain': 1}
+- v1-кс-000014 [kosmetika] q='крем для лица olay regenerist' cands=28 pred=diff label=different verdicts={'uncertain': 8, 'diff': 20}
+- v1-кс-000015 [kosmetika] q='крем для лица olay regenerist' cands=28 pred=diff label=different verdicts={'diff': 27, 'uncertain': 1}
+- v1-кс-000016 [kosmetika] q='крем для лица olay regenerist' cands=28 pred=diff label=different verdicts={'uncertain': 8, 'diff': 20}
+- v1-кс-000017 [kosmetika] q='крем для лица olay regenerist' cands=28 pred=diff label=different verdicts={'diff': 27, 'uncertain': 1}
+- v1-кс-000018 [kosmetika] q='крем для лица olay regenerist' cands=28 pred=diff label=different verdicts={'diff': 25, 'uncertain': 3}
+- v1-кс-000019 [kosmetika] q='крем для лица olay regenerist' cands=28 pred=diff label=different verdicts={'diff': 27, 'uncertain': 1}
+- v1-кс-000020 [kosmetika] q='крем для лица olay regenerist' cands=28 pred=diff label=different verdicts={'diff': 25, 'uncertain': 3}
+- v1-кс-000021 [kosmetika] q='крем для лица olay regenerist' cands=28 pred=diff label=different verdicts={'diff': 27, 'uncertain': 1}
+- v1-кс-000022 [kosmetika] q='крем для лица olay regenerist' cands=28 pred=diff label=different verdicts={'diff': 25, 'uncertain': 3}
+- v1-кс-000023 [kosmetika] q='крем для лица olay regenerist' cands=28 pred=diff label=different verdicts={'diff': 27, 'uncertain': 1}
+- v1-кс-000024 [kosmetika] q='крем для лица olay regenerist' cands=28 pred=diff label=different verdicts={'diff': 25, 'uncertain': 3}
+- v1-кс-000025 [kosmetika] q='крем для лица olay regenerist' cands=28 pred=diff label=different verdicts={'diff': 27, 'uncertain': 1}
+- v1-кс-000026 [kosmetika] q='крем для лица olay regenerist' cands=28 pred=diff label=different verdicts={'diff': 25, 'uncertain': 3}
+- v1-кс-000027 [kosmetika] q='крем для лица olay regenerist' cands=28 pred=diff label=different verdicts={'diff': 27, 'uncertain': 1}
+- v1-кс-000028 [kosmetika] q='крем для лица olay regenerist' cands=28 pred=diff label=different verdicts={'diff': 25, 'uncertain': 3}
+- v1-кс-000029 [kosmetika] q='крем для лица olay regenerist' cands=28 pred=diff label=different verdicts={'diff': 25, 'uncertain': 3}
+- v1-кс-000030 [kosmetika] q='крем для лица olay regenerist' cands=28 pred=diff label=different verdicts={'diff': 25, 'uncertain': 3}
+- v1-пр-000001 [parfumeria] q='chanel no 5 парфюмерная вода' cands=20 pred=same label=different verdicts={'diff': 18, 'uncertain': 1, 'same': 1}
+- v1-пр-000002 [parfumeria] q='chanel no 5 парфюмерная вода' cands=20 pred=diff label=different verdicts={'uncertain': 8, 'diff': 12}
+- v1-пр-000003 [parfumeria] q='chanel no 5 парфюмерная вода' cands=20 pred=diff label=different verdicts={'diff': 19, 'uncertain': 1}
+- v1-пр-000004 [parfumeria] q='chanel no 5 парфюмерная вода' cands=20 pred=same label=different verdicts={'diff': 18, 'uncertain': 1, 'same': 1}
+- v1-пр-000005 [parfumeria] q='chanel no 5 парфюмерная вода' cands=20 pred=diff label=different verdicts={'uncertain': 8, 'diff': 12}
+- v1-пр-000006 [parfumeria] q='chanel no 5 парфюмерная вода' cands=20 pred=diff label=different verdicts={'diff': 19, 'uncertain': 1}
+- v1-пр-000007 [parfumeria] q='chanel no 5 парфюмерная вода' cands=20 pred=diff label=different verdicts={'uncertain': 8, 'diff': 12}
+- v1-пр-000008 [parfumeria] q='chanel no 5 парфюмерная вода' cands=20 pred=diff label=different verdicts={'diff': 19, 'uncertain': 1}
+- v1-пр-000009 [parfumeria] q='chanel no 5 парфюмерная вода' cands=20 pred=diff label=different verdicts={'uncertain': 8, 'diff': 12}
+- v1-пр-000010 [parfumeria] q='chanel no 5 парфюмерная вода' cands=20 pred=diff label=different verdicts={'diff': 19, 'uncertain': 1}
+- v1-пр-000011 [parfumeria] q='chanel no 5 парфюмерная вода' cands=20 pred=diff label=different verdicts={'uncertain': 8, 'diff': 12}
+- v1-пр-000012 [parfumeria] q='chanel no 5 парфюмерная вода' cands=20 pred=diff label=different verdicts={'diff': 19, 'uncertain': 1}
+- v1-пр-000013 [parfumeria] q='chanel no 5 парфюмерная вода' cands=20 pred=diff label=different verdicts={'uncertain': 8, 'diff': 12}
+- v1-пр-000014 [parfumeria] q='chanel no 5 парфюмерная вода' cands=20 pred=diff label=different verdicts={'diff': 20}
+- v1-пр-000015 [parfumeria] q='chanel no 5 парфюмерная вода' cands=20 pred=diff label=different verdicts={'uncertain': 8, 'diff': 12}
+- v1-пр-000016 [parfumeria] q='chanel no 5 парфюмерная вода' cands=20 pred=diff label=different verdicts={'diff': 20}
+- v1-пр-000017 [parfumeria] q='chanel no 5 парфюмерная вода' cands=20 pred=diff label=different verdicts={'uncertain': 8, 'diff': 12}
+- v1-пр-000018 [parfumeria] q='chanel no 5 парфюмерная вода' cands=20 pred=diff label=different verdicts={'diff': 20}
+- v1-пр-000019 [parfumeria] q='chanel no 5 парфюмерная вода' cands=20 pred=diff label=different verdicts={'uncertain': 8, 'diff': 12}
+- v1-пр-000020 [parfumeria] q='chanel no 5 парфюмерная вода' cands=20 pred=diff label=different verdicts={'diff': 20}
+- v1-пр-000021 [parfumeria] q='chanel no 5 парфюмерная вода' cands=20 pred=diff label=different verdicts={'uncertain': 8, 'diff': 12}
+- v1-пр-000022 [parfumeria] q='chanel no 5 парфюмерная вода' cands=20 pred=diff label=different verdicts={'diff': 20}
+- v1-пр-000023 [parfumeria] q='chanel no 5 парфюмерная вода' cands=20 pred=diff label=different verdicts={'uncertain': 8, 'diff': 12}
+- v1-пр-000024 [parfumeria] q='chanel no 5 парфюмерная вода' cands=20 pred=diff label=different verdicts={'diff': 19, 'uncertain': 1}
+- v1-пр-000025 [parfumeria] q='chanel no 5 парфюмерная вода' cands=20 pred=diff label=different verdicts={'uncertain': 8, 'diff': 12}
+- v1-пр-000026 [parfumeria] q='chanel no 5 парфюмерная вода' cands=20 pred=diff label=different verdicts={'diff': 19, 'uncertain': 1}
+- v1-пр-000027 [parfumeria] q='chanel no 5 парфюмерная вода' cands=20 pred=diff label=different verdicts={'uncertain': 8, 'diff': 12}
+- v1-пр-000028 [parfumeria] q='chanel no 5 парфюмерная вода' cands=20 pred=diff label=different verdicts={'diff': 19, 'uncertain': 1}
+- v1-пр-000029 [parfumeria] q='chanel no 5 парфюмерная вода' cands=20 pred=diff label=different verdicts={'uncertain': 8, 'diff': 12}
+- v1-пр-000030 [parfumeria] q='chanel no 5 парфюмерная вода' cands=20 pred=diff label=different verdicts={'diff': 19, 'uncertain': 1}

@@ -802,6 +802,14 @@ async def offers(title: str, source: dict | None = None,
                 "matchId": p.get("matchId"),
                 "root": p.get("root"),
             }))
+    except wb_api.TokenDead as e:
+        # TokenDead — подкласс WbError: без этой ветки глотался общим
+        # обработчиком и админ не узнавал о мёртвом токене WB. Поведение
+        # пользователя не меняем: сравнение продолжается по другим площадкам.
+        # Штатный канал алерта админу — token_daemon.alert_admin (один вызов).
+        log.warning("cross wb: токен WB мёртв: %s", e)
+        import token_daemon
+        await token_daemon.alert_admin(f"токен WB мёртв: {e}")
     except wb_api.WbError as e:
         log.info("cross wb: %s", e)
     item = _mark_source(

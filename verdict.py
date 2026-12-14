@@ -29,6 +29,11 @@ def money(price_u) -> str:
         return "?"
 
 
+def price_label(price_u) -> str:
+    """Цена для строк итога: None — «цена не указана», а не «?» (волна 4E)."""
+    return money(price_u) if price_u is not None else "цена не указана"
+
+
 async def llm_chat(prompt: str, temperature: float = 0.4,
                    max_tokens: int = 500) -> str | None:
     """OpenAI-совместимый чат. Без прокси, прямой HTTP. None при ошибке."""
@@ -360,15 +365,15 @@ def compare_summary(name: str, offers: list[dict],
                          f"{money(source_price_u)}.")
     if susp:
         lines.append("⚠️ Подозрительно дёшево, возможно копии: " + ", ".join(
-            f"{o['label']} {money(o['price_u'])}" for o in susp) + ".")
+            f"{o['label']} {price_label(o.get('price_u'))}" for o in susp) + ".")
     if mism:
         lines.append("⚠️ Похоже, другой товар (не учитываю в итоге): "
-                     + ", ".join(f"{o['label']} {money(o['price_u'])}"
+                     + ", ".join(f"{o['label']} {price_label(o.get('price_u'))}"
                                  for o in mism) + ".")
     if unv:
         lines.append("⚠️ Не подтверждён как тот же товар (не учитываю "
                      "в итоге): "
-                     + ", ".join(f"{o['label']} {money(o['price_u'])}"
+                     + ", ".join(f"{o['label']} {price_label(o.get('price_u'))}"
                                  for o in unv) + ".")
     if best and best.get("is_source"):
         lines.append("📋 Итог: остаться на своей карточке — надёжнее и "

@@ -20,8 +20,10 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
+import time
 
 import avito_api
+import config
 import ozon_api
 import strategies
 import wb_api
@@ -618,6 +620,11 @@ def _median(prices: list[int]) -> int | None:
 # «ещё варианты»). Не хардкод в сценариях — bot.py берёт top из результата.
 TOP_PER_PLATFORM = 3
 
+# Волна 4E (аудит C): алерт о мёртвом токене WB не должен приходить админу на
+# каждый запрос. Интервал — config.WB_TOKEN_ALERT_GAP_S (env, по умолчанию
+# 30 мин): log.warning пишется всегда, в Telegram уходит не чаще интервала.
+_last_token_alert = 0.0
+
 
 def _finish(platform: str, label: str,
             matches: list[tuple[int | None, dict]],
@@ -817,10 +824,15 @@ async def offers(title: str, source: dict | None = None,
         # TokenDead — подкласс WbError: без этой ветки глотался общим
         # обработчиком и админ не узнавал о мёртвом токене WB. Поведение
         # пользователя не меняем: сравнение продолжается по другим площадкам.
-        # Штатный канал алерта админу — token_daemon.alert_admin (один вызов).
+        # Штатный канал алерта админу — token_daemon.alert_admin, но НЕ на
+        # каждый запрос: при мёртвом токене это спам (волна 4E, аудит C).
+        global _last_token_alert
         log.warning("cross wb: токен WB мёртв: %s", e)
-        import token_daemon
-        await token_daemon.alert_admin(f"токен WB мёртв: {e}")
+        now = time.monotonic()
+        if now - _last_token_alert >= config.WB_TOKEN_ALERT_GAP_S:
+            _last_token_alert = now
+            import token_daemon
+            await token_daemon.alert_admin(f"токен WB мёртв: {e}")
     except wb_api.WbError as e:
         log.info("cross wb: %s", e)
     item = _mark_source(

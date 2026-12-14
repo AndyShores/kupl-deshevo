@@ -168,6 +168,12 @@ AUTO_COMPARE = os.getenv("AUTO_COMPARE", "1") == "1"
 # Город для сравнения доставки и сроков, пока пользователь не ответил на
 # вопрос при /start (или не задал /city).
 DEFAULT_CITY = os.getenv("DEFAULT_CITY", "Москва")
+# Интервал повтора алерта админу о мёртвом токене WB, сек (волна 4E): сам
+# лог пишется на каждый запрос, в Telegram — не чаще этого интервала.
+WB_TOKEN_ALERT_GAP_S = int(os.getenv("WB_TOKEN_ALERT_GAP_S", "1800"))
+# Дополнение к списку многословных городов для Авито: "сочи=sochi,..."
+# (однословные транслитерируются автоматически, см. avito_api.city_slug).
+AVITO_CITY_MAP = os.getenv("AVITO_CITY_MAP", "")
 # Сколько дней хранить события статистики (таблица events, /stats).
 EVENTS_KEEP_DAYS = int(os.getenv("EVENTS_KEEP_DAYS", "90"))
 

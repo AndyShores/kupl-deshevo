@@ -4,12 +4,17 @@
 [OK] true: 'Бампер на Honor X16'
 [OK] true: 'Чехол для iPhone 15'
 [OK] true: 'Картина Флакон духов Chanel No5'
+[OK] true: 'Корпус ноутбука Lenovo IdeaPad 3'
 [OK] false: 'Пылесос Dyson V15 с насадками'
 [OK] false: 'Ноутбук Honor MagicBook X16 с чехлом в комплекте'
 [OK] false: 'Honor MagicBook X16 2026 Ноутбук 16" AMD Ryzen 5 6600U, RAM 16 ГБ, SSD 512 ГБ'
 [OK] false: 'Сапоги Storm MAGNUM -60'
 [OK] false: 'Ноутбук Intel Celeron N4000, 6 ГБ ОЗУ, 128 ГБ'
+[OK] false: 'Ноутбук Honor MagicBook X16 16 AMD Ryzen 5, алюминиевый корпус, 16 ГБ'
+[OK] false: 'Ноутбук ASUS Vivobook 15 металлический корпус 15.6"'
+[OK] false: 'Ноутбук Lenovo IdeaPad 3 15IAU7 пластиковый корпус'
+[OK] false: 'Смартфон Samsung Galaxy S24 бампер силиконовый в комплекте'
 [OK] probe _similar(запрос, аксессуар) -> False — вердикт=False
 [OK] probe _similar(запрос, ноутбук) -> True — вердикт=True
 
-ИТОГ: 13/13 кейсов зелёные
+ИТОГ: 18/18 кейсов зелёные

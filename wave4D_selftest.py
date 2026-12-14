@@ -42,6 +42,7 @@ TRUE_CASES = [
     "Бампер на Honor X16",
     "Чехол для iPhone 15",
     "Картина Флакон духов Chanel No5",
+    "Корпус ноутбука Lenovo IdeaPad 3",
 ]
 for t in TRUE_CASES:
     check(f"true: {t!r}", strategies.is_accessory(t) is True)
@@ -53,6 +54,11 @@ FALSE_CASES = [
     'Honor MagicBook X16 2026 Ноутбук 16" AMD Ryzen 5 6600U, RAM 16 ГБ, SSD 512 ГБ',
     "Сапоги Storm MAGNUM -60",
     "Ноутбук Intel Celeron N4000, 6 ГБ ОЗУ, 128 ГБ",
+    # волна 4D (приёмка): описательное «корпус»/«бампер» — НЕ аксессуар
+    "Ноутбук Honor MagicBook X16 16 AMD Ryzen 5, алюминиевый корпус, 16 ГБ",
+    'Ноутбук ASUS Vivobook 15 металлический корпус 15.6"',
+    "Ноутбук Lenovo IdeaPad 3 15IAU7 пластиковый корпус",
+    "Смартфон Samsung Galaxy S24 бампер силиконовый в комплекте",
 ]
 for t in FALSE_CASES:
     check(f"false: {t!r}", strategies.is_accessory(t) is False)

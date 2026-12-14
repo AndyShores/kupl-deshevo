@@ -1,4 +1,4 @@
-# wave4D harness trace (копии отчётов harness_v2 и harness, прогон после правки strategies.py; база 931a20b)
+# wave4D harness trace (копии отчётов harness_v2 и harness, прогон после правки приёмки 4D поверх 4c151d7)
 
 # === harness_v2.py (golden_set.jsonl, 300 пар) ===
 

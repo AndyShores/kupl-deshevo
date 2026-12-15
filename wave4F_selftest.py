@@ -38,6 +38,8 @@ def check(name: str, ok: bool, detail: str = "") -> None:
 def case_extract():
     say("== кейс 1: извлечение параметров ==")
     check("диагональ 14.1", cross._laptop_diag('Ноутбук SANTIN 14.1", N4000') == {"14.1"})
+    check("диагональ 14.1 без единиц", cross._laptop_diag('ноутбук 14.1 N4000') == {"14.1"},
+          str(cross._laptop_diag('ноутбук 14.1 N4000')))
     check("диагональ 16 дюймов", cross._laptop_diag('Ноутбук Honor X16 16 дюймов') == {"16.0"})
     check("диагональ у не-ноутбука не извлекается",
           cross._laptop_diag('Телевизор 55"') == set())
@@ -76,6 +78,10 @@ def case_conflicts():
          'Honor MagicBook X16 16", Ryzen 5 6600U', False, ""),
         ('Ноутбук Intel Celeron N4000, 6 ГБ ОЗУ, 128 ГБ',
          'Ноутбук N4000 14.1"', False, ""),
+        ('ноутбук 14.1 N4000',
+         'SANTIN Ноутбук 15.6", Intel N4000, RAM 8 ГБ, SSD 128 ГБ', True, "диагональ"),
+        ('ноутбук 14.1 N4000',
+         'SANTIN Ноутбук 14.1", Intel N4000, RAM 8 ГБ, SSD 128 ГБ', False, ""),
         ('Сапоги Storm MAGNUM -60', 'Сапоги Storm MAGNUM -20', True, "вариант"),
         ('Сапоги Storm MAGNUM -60', 'Сапоги Storm MAGNUM -60', False, ""),
         ('Телевизор Samsung 55"', 'Телевизор Samsung 65"', False, ""),

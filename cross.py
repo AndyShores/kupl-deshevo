@@ -370,6 +370,10 @@ _SHOE_RE = re.compile(
 _DIAG_RE = re.compile(
     r"(?<![\d.])(\d{2}(?:[.,]\d)?)\s*(?:\"|”|″|дюйм(?:а|ов|ы)?|inch(?:es)?)",
     re.I)
+# «14.1» без единиц — в тайтлах ноутбуков это почти всегда диагональ
+# (живой прогон 15.12: цель «ноутбук 14.1 N4000», кандидат «15.6"» — гейт
+# не срабатывал, потому что у цели не было единицы измерения).
+_DIAG_BARE_RE = re.compile(r"(?<![\d.])(\d{2})[.,](\d)\b")
 _RAM_RE = re.compile(
     r"(?:ram|озу|оперативн(?:ая|ое|ой)?\s*память|memory)\s*[:\-]?\s*"
     r"(\d{1,4})\s*(?:gb|гб)?|(\d{1,4})\s*(?:gb|гб)\s*(?:ram|озу)", re.I)
@@ -385,7 +389,7 @@ _TEMP_RE = re.compile(r"(?<![\d%])-(\d{2,3})(?![\d])")
 
 
 def _laptop_diag(text: str) -> set[str]:
-    """Диагональ ноутбука из тайтла: «15.6"», «16 дюймов»."""
+    """Диагональ ноутбука из тайтла: «15.6"», «16 дюймов», «14.1» без единиц."""
     if not (text and _LAPTOP_RE.search(text)):
         return set()
     out: set[str] = set()
@@ -394,6 +398,10 @@ def _laptop_diag(text: str) -> set[str]:
             val = float(m.group(1).replace(",", "."))
         except ValueError:
             continue
+        if 10 <= val <= 20:
+            out.add(f"{val:.1f}")
+    for m in _DIAG_BARE_RE.finditer(text):
+        val = float(f"{m.group(1)}.{m.group(2)}")
         if 10 <= val <= 20:
             out.add(f"{val:.1f}")
     return out

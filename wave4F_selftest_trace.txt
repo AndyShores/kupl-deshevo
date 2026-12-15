@@ -1,5 +1,6 @@
 == кейс 1: извлечение параметров ==
 [OK] диагональ 14.1
+[OK] диагональ 14.1 без единиц — {'14.1'}
 [OK] диагональ 16 дюймов
 [OK] диагональ у не-ноутбука не извлекается
 [OK] ОЗУ RAM 16 ГБ
@@ -20,6 +21,8 @@
 [OK] 'Honor MagicBook X16 16", AMD Ryzen' vs 'Honor MagicBook X16 16", Core i5-1' — CPU: ['6600u'] vs ['13420h']
 [OK] 'Honor MagicBook X16 16", AMD Ryzen' vs 'Honor MagicBook X16 16", Ryzen 5 6' — нет конфликтов
 [OK] 'Ноутбук Intel Celeron N4000, 6 ГБ ' vs 'Ноутбук N4000 14.1"' — нет конфликтов
+[OK] 'ноутбук 14.1 N4000' vs 'SANTIN Ноутбук 15.6", Intel N4000,' — диагональ: ['14.1'] vs ['15.6']
+[OK] 'ноутбук 14.1 N4000' vs 'SANTIN Ноутбук 14.1", Intel N4000,' — нет конфликтов
 [OK] 'Сапоги Storm MAGNUM -60' vs 'Сапоги Storm MAGNUM -20' — вариант: ['60'] vs ['20']
 [OK] 'Сапоги Storm MAGNUM -60' vs 'Сапоги Storm MAGNUM -60' — нет конфликтов
 [OK] 'Телевизор Samsung 55"' vs 'Телевизор Samsung 65"' — нет конфликтов

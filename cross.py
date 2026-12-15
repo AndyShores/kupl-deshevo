@@ -353,6 +353,106 @@ def _mem_compatible(src: set[str], cand: str) -> bool:
     return bool(src & ct)
 
 
+# ---------- Волна 4F (решение владельца 15.12): жёсткий гейт ----------
+# Конфигурация ноутбука (диагональ, CPU, ОЗУ, накопитель) и температурный
+# вариант обуви/верхней одежды: если параметр указан у ОБЕИХ сторон и значения
+# расходятся — это другой товар, независимо от совпадения бренда и модели.
+# Однобокий параметр (нет у одной стороны) различием не считается — иначе
+# «ноутбук N4000» отсекал бы все честные предложения без диагонали в тайтле.
+# Жёсткий гейт применяется ДО проверки модели: он не должен давать ложный
+# different там, где конфиг совпадает, поэтому параметры извлекаются
+# консервативно (только явные маркеры: RAM/ОЗУ, SSD/M.2/накопитель, дюймы).
+
+_LAPTOP_RE = re.compile(r"ноутбук|laptop|ультрабук|ультрабук", re.I)
+_SHOE_RE = re.compile(
+    r"сапог|ботинк|дутик|угг|полусапог|обув|куртк|пальто|пуховик|жилет|"
+    r"snow[ -]?boot", re.I)
+_DIAG_RE = re.compile(
+    r"(?<![\d.])(\d{2}(?:[.,]\d)?)\s*(?:\"|”|″|дюйм(?:а|ов|ы)?|inch(?:es)?)",
+    re.I)
+_RAM_RE = re.compile(
+    r"(?:ram|озу|оперативн(?:ая|ое|ой)?\s*память|memory)\s*[:\-]?\s*"
+    r"(\d{1,4})\s*(?:gb|гб)?|(\d{1,4})\s*(?:gb|гб)\s*(?:ram|озу)", re.I)
+_DISK_RE = re.compile(
+    r"(?:ssd|m\.?\s?2|nvme|hdd|накопитель|жёстк(?:ий|ая|ие)\s*диск)\s*[:\-]?\s*"
+    r"(\d{1,4})\s*(tb|тб|gb|гб)?", re.I)
+_CPU_RE = re.compile(
+    r"ryzen\s*\d?\s*(\d{3,5}[uhpq]?\w*)"
+    r"|(?:celeron|pentium|atom)\s*(N?\s*\d{3,4})"
+    r"|core\s*[\w-]*?\s*(\d{3,6}[uhpq]?\w*)"
+    r"|\b(N\d{3,4})\b|\b(\d{4,5}[uhp])\b", re.I)
+_TEMP_RE = re.compile(r"(?<![\d%])-(\d{2,3})(?![\d])")
+
+
+def _laptop_diag(text: str) -> set[str]:
+    """Диагональ ноутбука из тайтла: «15.6"», «16 дюймов»."""
+    if not (text and _LAPTOP_RE.search(text)):
+        return set()
+    out: set[str] = set()
+    for m in _DIAG_RE.finditer(text):
+        try:
+            val = float(m.group(1).replace(",", "."))
+        except ValueError:
+            continue
+        if 10 <= val <= 20:
+            out.add(f"{val:.1f}")
+    return out
+
+
+def _ram_gigabytes(text: str) -> set[str]:
+    """Объём ОЗУ при явном маркере (RAM/ОЗУ): «RAM 16 ГБ», «6 ГБ ОЗУ»."""
+    out: set[str] = set()
+    for m in _RAM_RE.finditer(text or ""):
+        val = m.group(1) or m.group(2)
+        if val and val.isdigit():
+            out.add(str(int(val)))
+    return out
+
+
+def _disk_gigabytes(text: str) -> set[str]:
+    """Объём накопителя при явном маркере (SSD/M.2/накопитель), в ГБ."""
+    out: set[str] = set()
+    for m in _DISK_RE.finditer(text or ""):
+        val, unit = m.group(1), (m.group(2) or "").lower()
+        if not val.isdigit():
+            continue
+        gb = int(val) * 1000 if unit in ("tb", "тб") else int(val)
+        out.add(str(gb))
+    return out
+
+
+def _cpu_tokens(text: str) -> set[str]:
+    """Мобильные CPU в тайтле, нормализованно по номеру модели:
+    «Ryzen 5 6600U»→6600u, «Celeron N4000»→n4000, «Core i5-13420H»→13420h."""
+    out: set[str] = set()
+    for m in _CPU_RE.finditer(text or ""):
+        for tok in m.groups():
+            if tok:
+                out.add(re.sub(r"\s+", "", tok.lower()).replace("-", ""))
+    return out
+
+
+def _temp_variants(text: str) -> set[str]:
+    """Температурный вариант обуви/верхней одежды: «MAGNUM -60», «-20»."""
+    if not (text and _SHOE_RE.search(text)):
+        return set()
+    return {m.group(1) for m in _TEMP_RE.finditer(text)}
+
+
+def _hard_conflicts(src: str, cand: str) -> list[str]:
+    """Расхождения жёстких параметров: [] — совпали (или параметр однобокий)."""
+    out: list[str] = []
+    for name, getter in (("диагональ", _laptop_diag),
+                         ("ОЗУ", _ram_gigabytes),
+                         ("накопитель", _disk_gigabytes),
+                         ("CPU", _cpu_tokens),
+                         ("вариант", _temp_variants)):
+        a, b = getter(src), getter(cand)
+        if a and b and not (a & b):
+            out.append(f"{name}: {sorted(a)} vs {sorted(b)}")
+    return out
+
+
 # Маркетинговый шум названия: не определяет товар, требовать его в кандидате
 # нельзя («для дома» есть не в каждом честном заголовке того же лота).
 _TITLE_FLUFF = {"дома", "дом", "квартиры", "офиса", "дачи", "подарок",
@@ -537,6 +637,11 @@ def _similar(title: str, cand: str, cand_brand: str = "",
     full = " ".join(x for x in (title, src_spec_text) if x)
     # 2. объёмы памяти (конфликт явных параметров — другая конфигурация)
     if not _mem_compatible(mem_tokens(full), cand):
+        return False
+    # 2а. жёсткий гейт конфигурации (волна 4F, решение владельца 15.12):
+    # диагональ, CPU, ОЗУ и накопитель ноутбука, температурный вариант обуви —
+    # расхождение при указанном параметре у обеих сторон = другой товар.
+    if _hard_conflicts(full, cand):
         return False
     # 3. бренд: если источник заявляет бренд (латиницей), кандидат обязан
     # его содержать (в названии или в поле brand). Кириллические бренды и

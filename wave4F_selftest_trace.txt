@@ -1,0 +1,36 @@
+== кейс 1: извлечение параметров ==
+[OK] диагональ 14.1
+[OK] диагональ 16 дюймов
+[OK] диагональ у не-ноутбука не извлекается
+[OK] ОЗУ RAM 16 ГБ
+[OK] ОЗУ 6 ГБ ОЗУ
+[OK] накопитель SSD 512 ГБ
+[OK] накопитель SSD 1 ТБ → 1000
+[OK] CPU Ryzen 5 6600U → 6600u — {'6600u'}
+[OK] CPU Core i5-13420H → 13420h — {'13420h'}
+[OK] CPU Celeron N4000 → n4000 — {'n4000'}
+[OK] CPU Core 5 120U → 120u — {'120u'}
+[OK] вариант -60 у обуви
+[OK] вариант вне обуви не извлекается
+== кейс 2: жёсткие конфликты (диагональ/ОЗУ/накопитель/CPU/вариант) ==
+[OK] 'Ноутбук SANTIN 14.1", Intel N4000,' vs 'Ноутбук SANTIN 15.6", Intel N4000,' — диагональ: ['14.1'] vs ['15.6']
+[OK] 'Honor MagicBook X16 16", RAM 16 ГБ' vs 'Honor MagicBook X16 16", RAM 8 ГБ,' — ОЗУ: ['16'] vs ['8']
+[OK] 'Honor MagicBook X16 16", RAM 8 ГБ,' vs 'Honor MagicBook X16 16", RAM 8 ГБ,' — накопитель: ['512'] vs ['1000']
+[OK] 'Honor MagicBook X16 16", RAM 8 ГБ,' vs 'Honor MagicBook X16 16", RAM 8 ГБ,' — нет конфликтов
+[OK] 'Honor MagicBook X16 16", AMD Ryzen' vs 'Honor MagicBook X16 16", Core i5-1' — CPU: ['6600u'] vs ['13420h']
+[OK] 'Honor MagicBook X16 16", AMD Ryzen' vs 'Honor MagicBook X16 16", Ryzen 5 6' — нет конфликтов
+[OK] 'Ноутбук Intel Celeron N4000, 6 ГБ ' vs 'Ноутбук N4000 14.1"' — нет конфликтов
+[OK] 'Сапоги Storm MAGNUM -60' vs 'Сапоги Storm MAGNUM -20' — вариант: ['60'] vs ['20']
+[OK] 'Сапоги Storm MAGNUM -60' vs 'Сапоги Storm MAGNUM -60' — нет конфликтов
+[OK] 'Телевизор Samsung 55"' vs 'Телевизор Samsung 65"' — нет конфликтов
+== кейс 3: _similar отсекает другую конфигурацию ==
+[OK] _similar(ОЗУ 16 vs 8) → False
+[OK] _similar(одинаковая конфигурация) → True
+== кейс 4: корень «крышка» ==
+[OK] крышка ноутбука → True
+[OK] крышка матрицы → True
+[OK] ноутбук остаётся товаром
+[OK] чехол по-прежнему аксессуар
+[OK] описательный корпус не аксессуар
+
+ИТОГ: 0 падений

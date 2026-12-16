@@ -1,0 +1,101 @@
+# kurtki.yaml — стратегия категории «куртки/пуховики/парки» (волна 10)
+# Категория сложная: синонимы типа изделия (куртка/пуховик/jacket/parka) +
+# цветовые коды SKU + брендовые модели без цифр + сезонные варианты.
+
+category: kurtki
+
+aliases:
+  - куртка
+  - куртки
+  - пуховик
+  - пуховики
+  - парка
+  - парки
+  - jacket
+  - jackets
+  - parka
+  - parkas
+  - outerwear
+
+wb_subject_ids: []
+
+query_template:
+  wb: "куртка {brand} {model}"
+  ozon: "куртка {brand} {model}"
+
+identification_params:
+  - name: бренд
+    source: title_regex
+    required: true
+    normalize: lower
+  - name: модель
+    source: title_regex
+    required: true
+    normalize: lower
+
+compare_params:
+  - цвет
+  - размер
+  - комплектация
+
+stop_patterns:
+  - "чехол для"
+  - "сумка для"
+  - "аксессуар для"
+  - "запчасти для"
+  - "шнурки"
+  - "стельки"
+
+trap_patterns:
+  - "реплика"
+  - "копия"
+  - "аналог"
+  - "восстановленный"
+  - "б/у"
+
+brand_validation:
+  required: true
+  whitelist_hint: "The North Face, Columbia, Canada Goose, Moncler, Arc'teryx, Patagonia; транслиты: Каммел, Кенда Гус"
+
+# Цвет = часть модельного индекса (colorway = отдельная модель)
+color_affects_identity: true
+
+honest_refusal:
+  min_params_matched: 2
+  min_search_results: 4
+
+# Транслит брендов курток
+brand_aliases:
+  каммел: columbia
+  columbia: каммел
+  канда гус: canada goose
+  canada goose: канда гус
+  арктик: arc'teryx
+  arc'teryx: арктик
+  патaгониа: patagonia
+  patagonia: патaгониа
+
+# Именованные модели курток (без цифр, но уникальные)
+model_words:
+  - token: nuptse
+    phrases:
+      - "nuptse"
+      - "nuptcs"
+      - "nupссе"
+  - token: mcmurdo
+    phrases:
+      - "mcmurdo"
+      - "mc murdo"
+  - token: watertight
+    phrases:
+      - "watertight"
+      - "water tight"
+  - token: powder lite
+    phrases:
+      - "powder lite"
+      - "powderlite"
+      - "поудер лайт"
+  - token: wyndham
+    phrases:
+      - "wyndham"
+      - "виндхэм"

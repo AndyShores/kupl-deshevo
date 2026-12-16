@@ -828,26 +828,75 @@ async def scenario_search(message: Message, query: str) -> None:
 
 # ---------------- команды ----------------
 
+# Стартовый экран (16.12.2026): короткое приветствие + спойлер с командами +
+# инлайн-кнопки с подробностями. Полный текст не теряется — он разложен по
+# кнопкам «Как это работает», «Примеры», «Команды», «Город» (on_start_cb).
+_START_COMMANDS = (
+    "/сравнить &lt;название&gt; — сравнить товар на 4 площадках\n"
+    "/цена &lt;артикул&gt; — следить за ценой артикула WB\n"
+    "/мои_подписки — что сейчас отслеживается\n"
+    "/отписаться — убрать подписку (артикул или все)\n"
+    "/city &lt;город&gt; — город для расчёта доставки\n"
+    "/тариф — тарифы отслеживания\n"
+    "/help — помощь"
+)
+
 START_TEXT = (
-    "👋 Привет! Я «Купи дешевле» — твой помощник, который не даёт переплачивать "
-    "на Wildberries, Ozon, Авито и Яндекс Маркете.\n\n"
-    "Пришли <b>ссылку на товар</b> или артикул — сравню цены всех продавцов этого же "
-    "товара, проверю отзывы на накрутки и скажу, брать сейчас или подождать.\n"
-    "Напиши, <b>что ищешь</b> («наушники до 3000») — соберу лучшее по цене и рейтингу.\n"
-    "Ссылку на объявление <b>Авито</b> разберу отдельно: сравню с похожими и "
-    "проверю на признаки скама. Ссылку с <b>Яндекс Маркета</b> — покажу цену, "
-    "скидку, продавца и доставку.\n"
-    "После каждой карточки я <b>сам сравниваю</b> тот же товар на всех четырёх "
-    "площадках и показываю, где дешевле. Вручную — <code>/сравнить &lt;название&gt;</code>.\n"
-    "Кнопка <b>«🔔 Следить за ценой»</b> или <code>/цена &lt;артикул&gt;</code> — сообщу, "
-    "когда цена упадёт больше чем на 10%.\n"
-    "Команда <code>/city</code> — город для сравнения доставки и сроков.\n\n"
+    "🛍 <b>Купи дешевле</b>\n"
+    "Сравниваю цены на Wildberries, Ozon, Авито и Яндекс Маркете — "
+    "нахожу тот же товар дешевле.\n\n"
+    "🔗 Пришли <b>ссылку или артикул</b> — сравню тот же товар на 4 площадках "
+    "и дам вердикт.\n"
+    "💬 Напиши, <b>что ищешь</b> («наушники до 3000») — подберу лучшее.\n\n"
+    "👇 Кнопки ниже — как всё устроено, примеры и команды.\n\n"
+    "<tg-spoiler>📋 <b>Команды</b>\n" + _START_COMMANDS + "</tg-spoiler>"
+)
+
+START_HOW_TEXT = (
+    "🔎 <b>Как это работает</b>\n\n"
+    "1️⃣ Пришли <b>ссылку на товар</b> — Wildberries, Ozon, Авито или "
+    "Яндекс Маркет — либо <b>артикул WB</b>.\n"
+    "2️⃣ Разберу карточку и <b>сам найду тот же товар</b> на всех четырёх "
+    "площадках: покажу, где дешевле.\n"
+    "3️⃣ Проверю отзывы на накрутки и скажу, брать сейчас или подождать.\n"
+    "4️⃣ Для объявлений Авито проверю продавца и признаки скама.\n\n"
+    "💬 Можно и без ссылки: напиши, что ищешь, например «наушники до 3000», — "
+    "соберу топ-5 по цене и топ-3 по рейтингу.\n\n"
+    "🔔 Кнопка «Следить за ценой» или /цена &lt;артикул&gt; — сообщу, когда "
+    "цена упадёт больше чем на 10%.\n"
     "⚙️ Вердикты считаю по живым ценам, отзывам и нашей истории наблюдений."
 )
 
+START_EXAMPLES_TEXT = (
+    "💡 <b>Примеры запросов</b>\n\n"
+    "🔗 <b>Ссылка на товар</b>\n"
+    "Wildberries, Ozon, Авито или Яндекс Маркет — разберу карточку и сравню "
+    "цены на всех площадках.\n\n"
+    "🔢 <b>Артикул WB</b>\n"
+    "<code>734458915</code> — то же самое, что ссылка, только короче.\n\n"
+    "💬 <b>Запрос словами</b>\n"
+    "«наушники до 3000» · «пылесос дайсон» · «куртка зимняя мужская»\n\n"
+    "🔔 <b>Следить за ценой</b>\n"
+    "Нажми кнопку под карточкой товара — напишу, когда цена упадёт."
+)
+
+START_COMMANDS_TEXT = "📋 <b>Команды</b>\n\n" + _START_COMMANDS
+
+
+def start_kb() -> InlineKeyboardMarkup:
+    """Кнопки стартового сообщения и /help."""
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="🔎 Как это работает", callback_data="s:how"),
+         InlineKeyboardButton(text="💡 Примеры", callback_data="s:ex")],
+        [InlineKeyboardButton(text="📋 Команды", callback_data="s:cmd"),
+         InlineKeyboardButton(text="📍 Город", callback_data="s:city")],
+    ])
+
 
 async def cmd_start(message: Message) -> None:
-    await message.answer(START_TEXT, parse_mode=ParseMode.HTML)
+    await message.answer(START_TEXT, parse_mode=ParseMode.HTML,
+                         reply_markup=start_kb(),
+                         disable_web_page_preview=True)
     uid = message.from_user.id
     store.event_log(uid, "start", city=store.user_city_get(uid))
     # Знакомство: спрашиваем город один раз (решение владельца 12.12.2026) —
@@ -879,7 +928,32 @@ async def cmd_city(message: Message, command: CommandObject) -> None:
 
 
 async def cmd_help(message: Message) -> None:
-    await message.answer(START_TEXT, parse_mode=ParseMode.HTML)
+    await message.answer(START_TEXT, parse_mode=ParseMode.HTML,
+                         reply_markup=start_kb(),
+                         disable_web_page_preview=True)
+
+
+async def on_start_cb(query: CallbackQuery) -> None:
+    """Кнопки стартового сообщения: подробности, примеры, команды, город."""
+    data = query.data or ""
+    if data == "s:how":
+        text = START_HOW_TEXT
+    elif data == "s:ex":
+        text = START_EXAMPLES_TEXT
+    elif data == "s:cmd":
+        text = START_COMMANDS_TEXT
+    elif data == "s:city":
+        cur = store.user_city_get(query.from_user.id) or config.DEFAULT_CITY
+        text = (f"📍 <b>Город</b>\n\nСейчас: <b>{esc(cur)}</b>\n"
+                "Поменять: <code>/city Казань</code> — учту при сравнении "
+                "доставки и сроков.")
+    else:
+        await query.answer()
+        return
+    await query.answer()
+    if query.message is not None:
+        await query.message.answer(text, parse_mode=ParseMode.HTML,
+                                   disable_web_page_preview=True)
 
 
 async def cmd_price(message: Message, command: CommandObject) -> None:
@@ -2207,6 +2281,7 @@ async def main() -> None:
     dp.callback_query.register(on_ozon_watch_cb, F.data.startswith("oz:"))
     dp.callback_query.register(on_avito_watch_cb, F.data.startswith("av:"))
     dp.callback_query.register(on_yandex_watch_cb, F.data.startswith("ym:"))
+    dp.callback_query.register(on_start_cb, F.data.startswith("s:"))
     dp.callback_query.register(on_tariff_sbp_check_cb,
                                F.data.startswith("tariff:sbpcheck:"))
     dp.callback_query.register(on_tariff_sbp_cb,

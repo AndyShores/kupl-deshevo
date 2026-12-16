@@ -275,3 +275,180 @@ async def income_summary() -> dict:
                 pending_u += u
     return {"rows": len(rows), "total_u": total_u, "approved_u": approved_u,
             "pending_u": pending_u, "payout_min_u": 3000 * 100}
+
+
+# --- Волна 5В: партнёрская подмена ссылок (16.12.2026) ---------------------
+# Денежная зона. Правила владельца:
+#   * цену в сравнении НЕ подменяем — показываем цену площадки из выдачи;
+#   * legal_text (маркировка «Реклама») обязателен — это закон;
+#   * награда/доход покупателю не показываются ни в каком виде;
+#   * нет подтверждённого совпадения товара → обычная ссылка площадки;
+#   * всё выключено флагом TAKPRODAM_ENABLED.
+# Подбор товара — ТЕМ ЖЕ ядром, что волны 5D/5E/5F (идентичность названия),
+# плюс допуск по цене: парт-ссылка ведёт на другой SKU того же товара — это
+# ошибка дороже упущенной комиссии.
+
+_PLATFORM_MARKETPLACE = {"wb": "wildberries", "ozon": "ozon"}
+_last_warm = 0.0
+
+
+def _core_tokens(text: str) -> set[str]:
+    """Стеммированное ядро названия: канон типа изделия/терминов (5D–5F)."""
+    import cross
+
+    norm = cross._syn_normalize(cross._strip_parens(text or ""))
+    out: set[str] = set()
+    for w in cross._sig_words(norm):
+        w = w.lower().replace("ё", "е")
+        if len(w) >= 3:
+            out.add(cross._stem(w))
+    return out
+
+
+def same_product(title: str, offer_title: str) -> bool:
+    """Партнёрский оффер — тот же товар, что и наша карточка?
+
+    Консервативно: конфликт класса изделия, формы, объёма, бренда или модели —
+    отказ. Совпадение названия — по доле общих стемов ядра (порог в config).
+    """
+    import cross
+
+    if not title or not offer_title:
+        return False
+    try:
+        if cross.is_accessory(offer_title):
+            return False
+        if cross._type_conflict(title, offer_title):
+            return False
+        if cross._form_conflict(title, offer_title):
+            return False
+        if cross._volume_conflict(title, offer_title):
+            return False
+        if cross._line_conflict(title, offer_title):
+            return False
+        if cross._tail_extension(title, offer_title):
+            return False
+    except Exception:
+        return False
+    bt = cross.brand_tokens(title)
+    if bt and not (bt & cross.brand_tokens(offer_title)):
+        return False
+    mt = cross.model_tokens(title)
+    # Числа в названиях одежды/косметики — артикул и размер (урок 5E), поэтому
+    # индексы без букв не требуем: иначе «Greenland Winter Parka W 575» никогда
+    # не совпадёт с партнёрской карточкой без артикула. Буквенно-цифровые
+    # модели (s24, n4000) сверяются жёстко.
+    mt_letters = {t for t in mt if any(ch.isalpha() for ch in t)}
+    if mt_letters and not (mt_letters & cross.model_tokens(offer_title)):
+        return False
+    a, b = _core_tokens(title), _core_tokens(offer_title)
+    if len(a) < 2 or len(b) < 2:
+        return False
+    inter = len(a & b)
+    if inter < config.TAKPRODAM_MATCH_MIN_TOKENS:
+        return False
+    return (inter / len(a | b)) >= config.TAKPRODAM_MATCH_MIN_JACCARD
+
+
+def _subid(platform: str, title: str) -> str:
+    """Канал атрибуции владельца: <префикс><площадка>_<hash8 тайтла>."""
+    raw = "%s|%s" % (platform or "", title or "")
+    h = hashlib.sha1(raw.encode("utf-8")).hexdigest()[:8]
+    return "%s%s_%s" % (config.TAKPRODAM_SUBID_PREFIX, platform or "x", h)
+
+
+def with_subid(url: str, subid: str) -> str:
+    """Добавить subid, не перетирая уже существующий параметр."""
+    if not url or not subid:
+        return url
+    try:
+        parts = urllib.parse.urlsplit(url)
+        query = urllib.parse.parse_qsl(parts.query, keep_blank_values=True)
+        if any(k == "subid" for k, _ in query):
+            return url
+        query.append(("subid", subid))
+        return urllib.parse.urlunsplit((parts.scheme, parts.netloc, parts.path,
+                                        urllib.parse.urlencode(query),
+                                        parts.fragment))
+    except Exception:
+        return url
+
+
+async def _catalog(marketplace: str) -> list[dict]:
+    """Товары каталога из кэша; пустой кэш → один прогрев (не чаще N сек)."""
+    global _last_warm
+
+    out: list[dict] = []
+    ids = [c["id"] for c in _categories_sync()[:config.TAKPRODAM_MAX_CATEGORIES]]
+    if not ids:
+        # пустой кэш категорий (первый запуск после деплоя) — один запрос
+        try:
+            await categories()
+        except Exception:
+            return out
+        ids = [c["id"] for c in _categories_sync()[:config.TAKPRODAM_MAX_CATEGORIES]]
+    for cid in ids:
+        out.extend(_products_sync(cid, marketplace))
+        if len(out) >= config.TAKPRODAM_CATALOG_LIMIT:
+            return out[:config.TAKPRODAM_CATALOG_LIMIT]
+    if out:
+        return out
+    now = time.monotonic()
+    if now - _last_warm < config.TAKPRODAM_WARM_GAP_S:
+        return out
+    _last_warm = now
+    for cid in ids[:config.TAKPRODAM_WARM_CATEGORIES]:
+        try:
+            out.extend(await products(cid, marketplace))
+        except Exception:
+            continue
+    return out
+
+
+async def partner_for(offer: dict, title: str = "") -> dict | None:
+    """Партнёрский оффер под элемент сравнения — или None (обычная ссылка).
+
+    offer — элемент из cross.offers(): platform, url, price_u, title.
+    title — название товара пользователя (если у элемента своего тайтла нет).
+    Возвращает {"tracking_link","legal_text","price_u","commission_u"}; цену
+    сравнения не подменяет — она только для сверки идентичности SKU.
+    """
+    try:
+        if not enabled():
+            return None
+        plat = (offer.get("platform") or "").lower()
+        if plat not in _PLATFORM_MARKETPLACE:
+            return None
+        card = offer.get("title") or ""
+        ref_price = offer.get("price_u") or None
+        if not card and not title:
+            return None
+        best: tuple[float, dict] | None = None
+        for it in await _catalog(_PLATFORM_MARKETPLACE[plat]):
+            if not it.get("tracking_link"):
+                continue
+            if ref_price and it.get("price_u"):
+                diff = abs(it["price_u"] - ref_price) / max(1, ref_price)
+                if diff > config.TAKPRODAM_PRICE_TOL:
+                    continue
+            if not (same_product(card or title, it["title"])
+                    or (card and same_product(title, it["title"]))):
+                continue
+            a, b = _core_tokens(card or title), _core_tokens(it["title"])
+            score = (len(a & b) / len(a | b)) if (a | b) else 0.0
+            if best is None or score > best[0]:
+                best = (score, it)
+        if best is None:
+            return None
+        it = best[1]
+        sid = _subid(plat, card or title)
+        return {
+            "tracking_link": with_subid(it["tracking_link"], sid),
+            "legal_text": it.get("legal_text") or config.TAKPRODAM_AD_MARK,
+            "price_u": it.get("price_u"),
+            "commission_u": it.get("commission_u"),
+            "subid": sid,
+        }
+    except Exception as e:
+        _alert("ТакПродам: сбой подбора парт-ссылки (%s)" % type(e).__name__)
+        return None

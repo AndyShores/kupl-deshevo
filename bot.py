@@ -1084,6 +1084,38 @@ def _compare_kb(offers: list[dict], best: dict | None,
     return InlineKeyboardMarkup(inline_keyboard=rows) if rows else None
 
 
+async def _partner_link(o: dict, title: str,
+                        log_event: bool = False) -> tuple[str, str]:
+    """(href, маркировка рекламы): партнёрская ссылка ТакПродама или исходная.
+
+    Волна 5В (денежная зона, решение владельца 16.12.2026): подменяем ссылку
+    ТОЛЬКО когда партнёрский каталог подтвердил тот же товар (ядро названия
+    из волн 5D–5F + допуск цены). Исходную карточку пользователя, офферы с
+    флагом «другой товар/не подтверждён/подозрительно дешево» не трогаем.
+    Цену сравнения не меняем. Награду покупателю не показываем; legal_text
+    маркировки «Реклама» — требование закона, а не раскрытие дохода.
+    """
+    url = (o or {}).get("url") or ""
+    if not url or o.get("is_source") or o.get("mismatch") \
+            or o.get("unverified") or o.get("suspicious"):
+        return url, ""
+    if not takprodam.enabled():
+        return url, ""
+    try:
+        p = await takprodam.partner_for(o, title)
+    except Exception:
+        p = None
+    if not p or not p.get("tracking_link"):
+        return url, ""
+    if log_event:
+        try:
+            store.event_log(None, "partner_link_replaced",
+                            platform=(o.get("platform") or None))
+        except Exception:
+            pass
+    return p["tracking_link"], (p.get("legal_text") or "")
+
+
 async def _send_compare(message, name: str,
                         source_platform: str | None = None,
                         source_price_u: int | None = None,
@@ -1193,12 +1225,16 @@ async def _send_compare(message, name: str,
                 extra += " ⚠️ возможно, другой товар"
             elif o.get("unverified"):
                 extra += " ⚠️ не подтверждён как тот же товар"
-            link = (f"<a href=\"{o['url']}\">открыть</a> "
-                    if o.get("url") else "")
+            # волна 5В: партнёрская ссылка вместо обычной (только если тот же
+            # товар подтверждён) + отдельная строка маркировки рекламы
+            href, ad = await _partner_link(o, name, log_event=True)
+            link = (f"<a href=\"{href}\">открыть</a> " if href else "")
             price_txt = (money(o["price_u"]) if o["price_u"] is not None
                          else "цена не указана")
             head.append(f"• {o['label']}: <b>{price_txt}</b>{mark} — "
                         f"{link}(найдено {o.get('count', 0)}){extra}{src}")
+            if ad:
+                head.append(f"   <i>{esc(ad)}</i>")
             # 2-е и 3-е предложения площадки — со своими флагами
             for t in (o.get("top") or [])[1:]:
                 t_extra = ""
@@ -1210,11 +1246,14 @@ async def _send_compare(message, name: str,
                     t_extra += " ⚠️ не подтверждён как тот же товар"
                 if t.get("is_source"):
                     t_extra += " · исходная карточка"
-                t_link = (f" — <a href=\"{t['url']}\">открыть</a>"
-                          if t.get("url") else "")
+                t_href, t_ad = await _partner_link(t, name)
+                t_link = (f" — <a href=\"{t_href}\">открыть</a>"
+                          if t_href else "")
                 t_price = (money(t["price_u"]) if t["price_u"] is not None
                            else "цена не указана")
                 head.append(f"   └ {t_price}{t_link}{t_extra}")
+                if t_ad:
+                    head.append(f"      <i>{esc(t_ad)}</i>")
         head.append("\n📋 <b>Итог</b>")
         head.extend(verdict.compare_summary(name, offers, source_price_u))
     else:

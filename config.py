@@ -140,6 +140,24 @@ TAKPRODAM_COMMISSION_TTL = int(os.getenv("TAKPRODAM_COMMISSION_TTL", "3600"))
 # Троттлинг предупреждения о недоступности/просрочке токена, сек
 TAKPRODAM_ALERT_GAP_S = int(os.getenv("TAKPRODAM_ALERT_GAP_S", "1800"))
 
+# --- Волна 5В: подмена ссылок на партнёрские (16.12.2026) ---
+# Порог подбора товара — консервативный: минимум общих стемов ядра названия,
+# доля Жаккара, допуск расхождения цены (оффер обязан быть той же цены, иначе
+# ссылка уводит на другой SKU). Значения меняются через .env, не в коде.
+TAKPRODAM_MATCH_MIN_TOKENS = int(os.getenv("TAKPRODAM_MATCH_MIN_TOKENS", "3"))
+TAKPRODAM_MATCH_MIN_JACCARD = float(os.getenv("TAKPRODAM_MATCH_MIN_JACCARD", "0.5"))
+TAKPRODAM_PRICE_TOL = float(os.getenv("TAKPRODAM_PRICE_TOL", "0.15"))
+# Сколько категорий каталога смотреть и сколько товаров держать в памяти
+TAKPRODAM_MAX_CATEGORIES = int(os.getenv("TAKPRODAM_MAX_CATEGORIES", "8"))
+TAKPRODAM_CATALOG_LIMIT = int(os.getenv("TAKPRODAM_CATALOG_LIMIT", "4000"))
+# Прогрев кэша каталога при пустом кэше: сколько категорий и не чаще N сек
+TAKPRODAM_WARM_CATEGORIES = int(os.getenv("TAKPRODAM_WARM_CATEGORIES", "3"))
+TAKPRODAM_WARM_GAP_S = int(os.getenv("TAKPRODAM_WARM_GAP_S", "900"))
+# subid — канал атрибуции клика для владельца (не для покупателя)
+TAKPRODAM_SUBID_PREFIX = os.getenv("TAKPRODAM_SUBID_PREFIX", "kupl")
+# Маркировка рекламы, если в оффере нет legal_text (закон, не раскрытие дохода)
+TAKPRODAM_AD_MARK = os.getenv("TAKPRODAM_AD_MARK", "Реклама")
+
 # TTL куки-токена (фактическая жизнь 25–35 мин; берём консервативно)
 TOKEN_TTL_SEC = int(os.getenv("TOKEN_TTL_SEC", "1200"))
 # Как часто демон переснимает/продлевает куки

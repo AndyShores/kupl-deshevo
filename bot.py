@@ -1136,6 +1136,15 @@ async def _send_compare(message, name: str,
             "арт-объект или печатная продукция). Сравниваю только целые товары: "
             "на аксессуары, запчасти и карточки-картины аналоги не подбираю.")
         return
+    if cross.is_replica(name):
+        store.event_log(getattr(message.from_user, "id", None), "compare",
+                        platform=src_key)
+        await message.answer(
+            f"🚫 «{esc(name[:70])}» — реплика или «по мотивам»: это не оригинал. "
+            "Сравниваю только оригинальные товары — у копий другая цена, "
+            "комплектация и качество, подбирать к ним аналоги оригинала "
+            "некорректно.")
+        return
     if echo_name:
         await message.answer(
             f"🔀 Ищу «{esc(name[:70])}» на WB, Ozon, Авито и Яндекс Маркете. "

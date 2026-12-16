@@ -162,6 +162,17 @@ def is_accessory(title: str) -> bool:
     return strategies.is_accessory(title)
 
 
+def is_replica(title: str) -> bool:
+    """ИСТОЧНИК — реплика/«по мотивам» → сравнение с оригиналом не выполняем (A2).
+
+    Волна 6A (grow3): «Духи Эрос EDT (по мотивам Versace Eros)» повторяет бренд
+    и модель дословно, поэтому без этого правила бот выдавал бы оригинал как
+    «тот же товар» — для покупателя это другой товар и другая цена.
+    """
+    n = _norm_words(title)
+    return any(_trap_hit(n, p) for p in _REPLICA_PATTERNS)
+
+
 # Брендовый фильтр: латинские слова 4+ букв из названия считаем брендовыми
 # (suitbase, airpods, xiaomi), кроме модификаторов модели и технических
 # терминов. Технические/цветовые слова — не признак бренда (pcie, oculink…).
@@ -830,6 +841,106 @@ def _volume_conflict(title: str, cand: str) -> bool:
     return bool(a and b and not (a & b))
 
 
+_CONC_PATTERNS = (
+    ("edp", re.compile(r"(?<![a-zа-яё0-9])(edp|парфюмерная\s+вода|парфюмерная)(?![a-zа-яё0-9])")),
+    ("edt", re.compile(r"(?<![a-zа-яё0-9])(edt|туалетная\s+вода|туалетная)(?![a-zа-яё0-9])")),
+    ("extrait", re.compile(r"(?<![a-zа-яё0-9])(extrait|парфюм\s+экстракт)(?![a-zа-яё0-9])")),
+    ("cologne", re.compile(r"(?<![a-zа-яё0-9])(cologne|одеколон)(?![a-zа-яё0-9])")),
+)
+
+
+def _concentration(text: str) -> str:
+    """Концентрация парфюма: edt / edp / extrait / cologne, иначе "".
+
+    «Духи» намеренно НЕ маппится: в русских тайтлах это слово пишут про любую
+    парфюмерию, и жёсткий конфликт по нему давал бы ложные отказы.
+    """
+    t = (text or "").lower()
+    for name, rx in _CONC_PATTERNS:
+        if rx.search(t):
+            return name
+    return ""
+
+
+def _conc_conflict(title: str, cand: str) -> bool:
+    """Разные концентрации (EDP≠EDT≠одеколон) — это другой товар, не «та же
+    туалетная вода дешевле»: и цена, и стойкость у них разные. Конфликт только
+    когда концентрация указана С ОБЕИХ сторон (волна 6A, grow3).
+    """
+    a, b = _concentration(title), _concentration(cand)
+    return bool(a and b and a != b)
+
+
+_CODE_SUFFIX_RE = re.compile(
+    r"(?<![a-zа-яё0-9])([a-z]{1,3}\d[a-z0-9]{2,})-([a-z0-9]{2,6})(?![a-zа-яё0-9])")
+
+
+def _code_suffixes(text: str) -> dict[str, set[str]]:
+    """Модельные коды вида NF0A5GJF-KX7 → {база: {суффиксы-цветокоды}}."""
+    out: dict[str, set[str]] = {}
+    for m in _CODE_SUFFIX_RE.finditer((text or "").lower()):
+        out.setdefault(m.group(1), set()).add(m.group(2))
+    return out
+
+
+def _code_conflict(title: str, cand: str) -> bool:
+    """Одна база кода, разные суффиксы (NF0A5GJF-KX7 vs NF0A5GJF-BRI) — иная
+    цветовая версия того же феномена, у курток/кроссовок это ДРУГОЙ SKU
+    (colorway — часть модели, labeling_instructions.md). Срабатывает только
+    при совпадении базы: разные базы — обычная проверка моделей выше.
+    """
+    a, b = _code_suffixes(title), _code_suffixes(cand)
+    for base, sa in a.items():
+        sb = b.get(base)
+        if sb and not (sa & sb):
+            return True
+    return False
+
+
+_PERFUM_TAIL_OK = frozenset({
+    "parfum", "perfume", "eau", "de", "du", "toilette", "edp", "edt",
+    "extrait", "cologne", "spray", "vaporisateur", "natural", "refill",
+    "refillable", "tester", "test", "unisex", "man", "men", "woman",
+    "women", "femme", "homme", "pour", "for", "original", "new", "box",
+    "gift", "set", "mini", "travel",
+})
+
+
+def _perfum_like(text: str) -> bool:
+    """Похоже на парфюмерию: есть концентрация или слово «духи/парфюм»."""
+    n = _norm_words(text)
+    return bool(_concentration(text)) or " духи " in n or " парфюм " in n
+
+
+def _flanker_conflict(title: str, cand: str) -> bool:
+    """Кандидат — фланкер того же аромата («Eros» → «Eros Energy», «Eros Flame»).
+
+    Только для парфюмерии с ОБЕИХ сторон: лишнее значимое латинское слово (4+
+    букв) после общего названия аромата означает другой парфюм — у фланкеров
+    своя цена и своё звучание. Слова концентрации/упаковки (eau, parfum, edp,
+    spray, tester…) — не фланкер.
+    """
+    if not (_perfum_like(title) and _perfum_like(cand)):
+        return False
+    tw = set(_latin_words_ordered(title))
+    cw = _latin_words_ordered(cand)
+    if not tw or not cw:
+        return False
+    last = -1
+    for i, w in enumerate(cw):
+        if w in tw or any(_wordish_same(w, x) for x in tw):
+            last = i
+    if last < 0:
+        return False
+    for w in cw[last + 1:]:
+        if len(w) < 4 or w in _PERFUM_TAIL_OK:
+            continue
+        if w in tw or any(_wordish_same(w, x) for x in tw):
+            continue
+        return True
+    return False
+
+
 def _soft_similar(title: str, cand: str) -> bool:
     """avito_api.is_similar для товара без модели, с поправкой на одежду.
 
@@ -980,6 +1091,22 @@ def _trap_hit(norm: str, pattern: str) -> bool:
     return False
 
 
+_REPLICA_PATTERNS = ("по мотивам", "реплика", "replica", "копия бренда", "копия")
+
+
+def _replica_side(cand: str, title: str) -> bool:
+    """Реплика заявлена в кандидате и НЕ заявлена в источнике → другой товар.
+
+    Ограничение: «копия» проверяется целыми словами и не срабатывает на
+    «копировальная»/«копия карты» из-за границ слов в _trap_hit.
+    """
+    nt, nc = _norm_words(title), _norm_words(cand)
+    for p in _REPLICA_PATTERNS:
+        if _trap_hit(nc, p) and not _trap_hit(nt, p):
+            return True
+    return False
+
+
 def _category_gate(title: str, cand: str) -> bool:
     """True → «разное»: категорийная ловушка (состояние/реплика/аксессуар)
     сработала на кандидате, а не на источнике. Паттерны — ТОЛЬКО из YAML
@@ -999,6 +1126,11 @@ def _category_gate(title: str, cand: str) -> bool:
         if _trap_hit(nc, p) and not _trap_hit(nt, p):
             return True
     if strategies.is_accessory(cand or ""):
+        return True
+    # Глобальная ловушка «реплика» (волна 6A): YAML-паттерны есть не у всех
+    # категорий, а «по мотивам Versace Eros» — заведомо не тот товар, даже
+    # когда сам бренд/модель повторены дословно.
+    if _replica_side(cand, title):
         return True
     return False
 
@@ -1035,6 +1167,15 @@ def _similar(title: str, cand: str, cand_brand: str = "",
         return False
     # 1д. разный объём/вес косметики (100 мл vs 250 мл) — другой SKU.
     if _volume_conflict(title, cand):
+        return False
+    # 1е. разная концентрация парфюма (EDP vs EDT) — другой SKU (волна 6A).
+    if _conc_conflict(title, cand):
+        return False
+    # 1ж. тот же базовый код, другая цветовая версия (NF0A5GJF-KX7 vs -BRI).
+    if _code_conflict(title, cand):
+        return False
+    # 1з. фланкер аромата (Eros → Eros Energy/Flame) — другой парфюм.
+    if _flanker_conflict(title, cand):
         return False
     full = " ".join(x for x in (title, src_spec_text) if x)
     # 2. объёмы памяти (конфликт явных параметров — другая конфигурация)

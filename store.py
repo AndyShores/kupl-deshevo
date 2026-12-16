@@ -113,6 +113,12 @@ CREATE TABLE IF NOT EXISTS yandex_search_cache(
     ts REAL NOT NULL,
     payload_json TEXT
 );
+-- Волна 5Б (16.12.2026): кэш API ТакПродам (категории и товары офферов).
+CREATE TABLE IF NOT EXISTS takprodam_cache(
+    key TEXT PRIMARY KEY,
+    ts REAL NOT NULL,
+    payload_json TEXT
+);
 CREATE TABLE IF NOT EXISTS avito_links(
     item_id INTEGER PRIMARY KEY,
     url TEXT NOT NULL,

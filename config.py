@@ -120,6 +120,26 @@ AVITO_SEARCH_TTL = int(os.getenv("AVITO_SEARCH_TTL", "1800"))
 YANDEX_ITEM_TTL = int(os.getenv("YANDEX_ITEM_TTL", "10800"))
 YANDEX_SEARCH_TTL = int(os.getenv("YANDEX_SEARCH_TTL", "1800"))
 
+# --- ТакПродам (партнёрская платформа Admitad; волна 5Б, 16.12.2026) ---
+# Источник парт-ссылок, цен офферов и комиссий. Выключено по умолчанию:
+# включается только после явного «вкл» владельцем (TAKPRODAM_ENABLED=1).
+# Токен: кабинет app.takprodam.ru → «Генерация API токена»; хранится в .env.
+# ВАЖНО: у API нет текстового поиска — каталог берётся по category_id, поэтому
+# клиент кэширует категории и фильтрует тайтлы локально (takprodam.py).
+TAKPRODAM_ENABLED = os.getenv("TAKPRODAM_ENABLED", "0") == "1"
+TAKPRODAM_TOKEN = os.getenv("TAKPRODAM_TOKEN", "")
+# id подтверждённой площадки (@kupl_deshevo_bot); 0 = не задан (клиент молчит)
+TAKPRODAM_SOURCE_ID = int(os.getenv("TAKPRODAM_SOURCE_ID", "0") or 0)
+TAKPRODAM_BASE = os.getenv("TAKPRODAM_BASE", "https://api.takprodam.ru/v2/publisher")
+TAKPRODAM_TIMEOUT = float(os.getenv("TAKPRODAM_TIMEOUT", "30"))
+# лимит страницы API (максимум по документации — 1000)
+TAKPRODAM_PAGE_LIMIT = int(os.getenv("TAKPRODAM_PAGE_LIMIT", "1000"))
+TAKPRODAM_CATEGORY_TTL = int(os.getenv("TAKPRODAM_CATEGORY_TTL", "86400"))
+TAKPRODAM_PRODUCT_TTL = int(os.getenv("TAKPRODAM_PRODUCT_TTL", "21600"))
+TAKPRODAM_COMMISSION_TTL = int(os.getenv("TAKPRODAM_COMMISSION_TTL", "3600"))
+# Троттлинг предупреждения о недоступности/просрочке токена, сек
+TAKPRODAM_ALERT_GAP_S = int(os.getenv("TAKPRODAM_ALERT_GAP_S", "1800"))
+
 # TTL куки-токена (фактическая жизнь 25–35 мин; берём консервативно)
 TOKEN_TTL_SEC = int(os.getenv("TOKEN_TTL_SEC", "1200"))
 # Как часто демон переснимает/продлевает куки

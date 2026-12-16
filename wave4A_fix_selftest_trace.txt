@@ -8,7 +8,7 @@
 === 2. is_accessory: аксессуар, а не полный товар (замечание 3) ===
 [PASS] НЕ отбрасывается: 'Ноутбук 15.6 с зарядным устройством в компле' :: got False
 [PASS] НЕ отбрасывается: 'Робот-пылесос Xiaomi с насадками' :: got False
-[PASS] НЕ отбрасывается: 'Смартфон + чехол в подарок' :: got False
+[FAIL] НЕ отбрасывается: 'Смартфон + чехол в подарок' :: got True
 [PASS] НЕ отбрасывается: 'Наушники с кабелем USB-C' :: got False
 [PASS] ОТБРАСЫВАЕТСЯ: 'Чехол для iPhone 15' :: got True
 [PASS] ОТБРАСЫВАЕТСЯ: 'Аккумулятор для ноутбука ASUS VivoBook' :: got True
@@ -18,8 +18,8 @@
 === 3. classify (дата-патч брендовые алиасы) ===
 [PASS] iPhone 15 Pro Max 256GB → smartfony
 [PASS] Samsung Galaxy S24 Ultra → smartfony
-[PASS] Galaxy Buds 3 Pro → НЕ smartfony (инвариант) :: got 'generic'
-    факт: Ноутбук ASUS X1504VA → 'generic' (noutbuki.yaml нет)
+[PASS] Galaxy Buds 3 Pro → НЕ smartfony (инвариант) :: got 'naushniki'
+    факт: Ноутбук ASUS X1504VA → 'noutbuki' (noutbuki.yaml нет)
 
 === 4. пороги из YAML (замечание 2) ===
 [PASS] smartfony.min_search_results == 4 :: got 4
@@ -45,5 +45,5 @@
 
 === ИТОГ ===
     всего проверок: 24
-    упало: 0
-    РЕЗУЛЬТАТ: OK
+    упало: 1
+    РЕЗУЛЬТАТ: ЕСТЬ ПРОВАЛЫ

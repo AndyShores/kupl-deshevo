@@ -250,6 +250,32 @@ _CPU_TOKEN_RE = re.compile(r"\d{2,5}[uhp](?:[hsx0-9])?")
 # Линейки телефонов: «iPhone 17 Pro Max» — это код модели целиком, хотя
 # обычных алфанумерических токенов в нём нет. Без этого смартфон считался
 # «без модели» и сравнение скользило в строгий гейт названия.
+# Волна 7 (живой сбор 16.12): один и тот же код площадки пишут по-разному —
+# WB «TWK8611P», Ozon «TWK 8611P»; «KT-1914» на одной площадке и «КТ-1914» на
+# другой. Общий вид кода: буквы 2–5 + 3–5 цифр + необязательная буква. Кириллица
+# сводится к латинским омоглифам (это не транслитерация слова, а те же буквы).
+# Склейка через ПРОБЕЛ разрешена только для ЗАГЛАВНЫХ букв («TWK 8611P»), иначе
+# «Bloom 100 мл» и «тела 200 мл» давали бы коды «bloom100»/«тела200» и ломали
+# честные пары (поймано прогоном 425 пар, волна 7).
+_LAT_HOMO = str.maketrans("авсенкмортух", "abcehkmoptyx")
+_GLUED_ADJ = re.compile(
+    r"(?<![0-9A-Za-zА-Яа-яЁё])([A-Za-zА-Яа-яЁё]{2,5})-?(\d{3,5})([A-Za-z])?"
+    r"(?![0-9A-Za-zА-Яа-яЁё])")
+_GLUED_SPACED = re.compile(
+    r"(?<![0-9A-Za-zА-Яа-яЁё])([A-ZА-ЯЁ]{2,5})\s+(\d{3,5})([A-Z])?"
+    r"(?![0-9A-Za-zА-Яа-яЁё])")
+
+
+def _glued_codes(text: str) -> set[str]:
+    """Коды моделей, записанные по-разному: «TWK8611P»/«TWK 8611P» → twk8611p."""
+    out: set[str] = set()
+    t = text or ""
+    for rx in (_GLUED_ADJ, _GLUED_SPACED):
+        for m in rx.finditer(t):
+            code = (m.group(1).lower().translate(_LAT_HOMO) + m.group(2)
+                    + (m.group(3) or "").lower())
+            out.add(code)
+    return out
 # Волна 6B (16.12.2026): у Honor \d{1,2} обрезало трёхзначные номера («Honor 600
 # Lite» → «honor60»), такого токена нет ни у одной карточки → 5b давал ложный
 # отказ. Для Honor номер бывает трёхзначным, поэтому там \d{2,3}. У galaxy A55
@@ -291,6 +317,12 @@ def model_tokens(text: str) -> set[str]:
         if _CPU_TOKEN_RE.fullmatch(tok):
             continue  # мобильный чип Intel/AMD (120u, 3200u, 12500h) — не модель
         out.add(tok)
+    # Волна 7: площадки пишут один и тот же код по-разному — WB «TWK8611P»,
+    # Ozon «TWK 8611P»; кириллица и латиница смешиваются («КТ-1102-3» ↔
+    # «KT-1102-3»). Без склейки у кандидата модельного токена не остаётся
+    # вообще («8611P» отбрасывается как код мобильного чипа), и честная пара
+    # получала отказ.
+    out |= _glued_codes(text or "")
     return out
 
 
@@ -475,6 +507,51 @@ def _hard_conflicts(src: str, cand: str) -> list[str]:
         if a and b and not (a & b):
             out.append(f"{name}: {sorted(a)} vs {sorted(b)}")
     return out
+
+
+# ---------- Волна 7: ОЗУ/память телефона как жёсткий параметр ----------
+# Живой сбор 16.12: «Galaxy A15 4 128GB» ≡ «Galaxy A15 6/128 ГБ» проходило как
+# один товар. Причина — объём памяти брался множеством {128} с обеих сторон
+# (4/128 в формате «4 128GB» разбиралось только по «128GB»), и пересечение
+# непустое. Здесь ОЗУ извлекается как ПАРА чисел (ОЗУ + накопитель) в любом
+# из живых форматов: «4/128», «8+256», «6 128GB», «256+8». Конфликт — когда у
+# обеих сторон ОЗУ определено и наборы не пересекаются. Диапазон значений ОЗУ
+# ограничен реальными (1–24 ГБ), иначе «iPhone 13 128 ГБ» читалось бы как 13/128.
+_PHONE_RE = re.compile(
+    r"смартфон|smartphone|iphone|galaxy|redmi|poco|camon|infinix|tecno|"
+    r"realme|honor|motorola|моторола|vivo|oppo|pixel|note\s?\d", re.I)
+_RAM_PAIR_FWD = re.compile(r"(?<!\d)(\d{1,2})\s*[/+]\s*(\d{2,4})(?!\d)")
+_RAM_PAIR_REV = re.compile(r"(?<!\d)(\d{2,4})\s*[/+]\s*(\d{1,2})(?!\d)")
+_RAM_SPACE = re.compile(r"(?<!\d)(\d{1,2})\s+(\d{2,4})\s*(?:gb|гб)(?![a-zа-яё])", re.I)
+_RAM_SIZES = frozenset({1, 2, 3, 4, 6, 8, 12, 16, 18, 24})
+_STORAGE_MIN = 16
+
+
+def _ram_gb(text: str) -> set[int]:
+    """ОЗУ (ГБ) из живых форматов пары «ОЗУ + накопитель»."""
+    out: set[int] = set()
+    t = text or ""
+    for m in _RAM_PAIR_FWD.finditer(t):
+        ram, rom = int(m.group(1)), int(m.group(2))
+        if ram in _RAM_SIZES and rom >= _STORAGE_MIN:
+            out.add(ram)
+    for m in _RAM_PAIR_REV.finditer(t):
+        rom, ram = int(m.group(1)), int(m.group(2))
+        if ram in _RAM_SIZES and rom >= _STORAGE_MIN:
+            out.add(ram)
+    for m in _RAM_SPACE.finditer(t):
+        ram, rom = int(m.group(1)), int(m.group(2))
+        if ram in _RAM_SIZES and rom >= _STORAGE_MIN:
+            out.add(ram)
+    return out
+
+
+def _ram_conflict(title: str, cand: str) -> bool:
+    """Разное ОЗУ телефона (4 ГБ против 6 ГБ) — другой SKU, не «тот же товар»."""
+    if not (_PHONE_RE.search(title or "") and _PHONE_RE.search(cand or "")):
+        return False
+    a, b = _ram_gb(title), _ram_gb(cand)
+    return bool(a and b and not (a & b))
 
 
 # Маркетинговый шум названия: не определяет товар, требовать его в кандидате
@@ -923,32 +1000,44 @@ def _perfum_like(text: str) -> bool:
     return bool(_concentration(text)) or " духи " in n or " парфюм " in n
 
 
+_PERFUM_FLANKER = frozenset({
+    # Волна 7 (живой сбор 16.12): живая выдача приносит фланкеры, у которых
+    # лишнее слово стоит И ПЕРЕД общим названием («Very Good Girl» против
+    # «Good Girl») или МЕЖДУ словами имени («Luna Rossa Eau Sport» против
+    # «Luna Rossa Black»). Старое правило смотрело только хвост кандидата,
+    # поэтому такие пары шли как «тот же товар».
+    "very", "intense", "sport", "black", "gold", "night", "extreme",
+    "elixir", "energy", "flame", "ikebana", "absolu", "tonic",
+    "unlimited", "blossom", "blush", "ocean", "carbon",
+})
+
+
 def _flanker_conflict(title: str, cand: str) -> bool:
     """Кандидат — фланкер того же аромата («Eros» → «Eros Energy», «Eros Flame»).
 
-    Только для парфюмерии с ОБЕИХ сторон: лишнее значимое латинское слово (4+
-    букв) после общего названия аромата означает другой парфюм — у фланкеров
-    своя цена и своё звучание. Слова концентрации/упаковки (eau, parfum, edp,
-    spray, tester…) — не фланкер.
+    Только для парфюмерии (хотя бы одна сторона пахнет парфюмом: концентрация
+    или слова «духи/парфюм»). Лишнее значимое слово с ЛЮБОЙ стороны, если оно
+    из словаря фланкерной лексики, означает другой парфюм — у фланкеров своя
+    цена и своё звучание. Слова концентрации/упаковки (eau, parfum, edp,
+    spray, tester…) — не фланкер. Словарь намеренно узкий: он расширяется
+    по живым данным, а не по догадкам (ложный отказ дороже пропуска).
     """
-    if not (_perfum_like(title) and _perfum_like(cand)):
+    if not (_perfum_like(title) or _perfum_like(cand)):
         return False
-    tw = set(_latin_words_ordered(title))
-    cw = _latin_words_ordered(cand)
+    tw = [w for w in _latin_words_ordered(title)
+          if len(w) >= 4 and w not in _PERFUM_TAIL_OK]
+    cw = [w for w in _latin_words_ordered(cand)
+          if len(w) >= 4 and w not in _PERFUM_TAIL_OK]
     if not tw or not cw:
         return False
-    last = -1
-    for i, w in enumerate(cw):
-        if w in tw or any(_wordish_same(w, x) for x in tw):
-            last = i
-    if last < 0:
-        return False
-    for w in cw[last + 1:]:
-        if len(w) < 4 or w in _PERFUM_TAIL_OK:
-            continue
-        if w in tw or any(_wordish_same(w, x) for x in tw):
-            continue
-        return True
+
+    def extras(a, b):
+        return [w for w in a
+                if w not in b and not any(_wordish_same(w, x) for x in b)]
+
+    for w in extras(tw, cw) + extras(cw, tw):
+        if w in _PERFUM_FLANKER:
+            return True
     return False
 
 
@@ -1250,6 +1339,9 @@ def _similar(title: str, cand: str, cand_brand: str = "",
     # диагональ, CPU, ОЗУ и накопитель ноутбука, температурный вариант обуви —
     # расхождение при указанном параметре у обеих сторон = другой товар.
     if _hard_conflicts(full, cand):
+        return False
+    # 2б. ОЗУ телефона как жёсткий параметр (волна 7): «4/128 ГБ» ≠ «6/128 ГБ».
+    if _ram_conflict(full, cand):
         return False
     # 3. бренд: если источник заявляет бренд (латиницей), кандидат обязан
     # его содержать (в названии или в поле brand). Кириллические бренды и

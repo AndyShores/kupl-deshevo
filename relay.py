@@ -399,7 +399,65 @@ async def _try_solve_yandex_captcha(tab: dict) -> bool:
         return False
 
 
-async def dom_site(site: str, url: str, js: str, wait_ms: int) -> dict:
+def cookie_payload(raw, page_url) -> list[dict]:
+    """Собрать список куки из тела запроса для применения в браузере.
+
+    Чистая функция (браузер не трогает) и не бросает исключений ни при каких
+    входах. Возвращает элементы для CDP Network.setCookie: {"name","value","url"}
+    либо {"name","value","domain","path"}. Пустой/не-dict raw → [].
+    """
+    out: list[dict] = []
+    if not isinstance(raw, dict) or not raw:
+        return out
+    url_str = ""
+    host = ""
+    if isinstance(page_url, str):
+        url_str = page_url.strip()
+        if url_str:
+            try:
+                host = urlsplit(url_str).netloc.split(":")[0]
+            except Exception:
+                host = ""
+    for name, value in raw.items():
+        if len(out) >= 100:
+            break
+        try:
+            n = str(name)
+            v = str(value)
+        except Exception:
+            continue
+        if not n or not v:
+            continue
+        if any(ch in v for ch in ("\r", "\n", "\t")):
+            continue
+        if url_str and host:
+            out.append({"name": n, "value": v, "url": url_str})
+        elif host:
+            out.append({"name": n, "value": v, "domain": host, "path": "/"})
+        else:
+            continue
+    return out
+
+
+async def _apply_dom_cookies(tab: dict, payload: list[dict]) -> None:
+    """Подставить куки в браузер через CDP (Network.setCookie) до загрузки.
+
+    Один запрос на куку; url-форма либо domain+path — как собрал cookie_payload.
+    Ошибки навешивает вызывающий (фолбэк: работаем без куки).
+    """
+    for c in payload:
+        params = {"name": c["name"], "value": c["value"]}
+        if "url" in c:
+            params["url"] = c["url"]
+        else:
+            params["domain"] = c["domain"]
+            params["path"] = c["path"]
+        await _cdp.send("Network.setCookie", params,
+                        session_id=tab["session_id"], timeout=15)
+
+
+async def dom_site(site: str, url: str, js: str, wait_ms: int,
+                   cookies: list[dict] | None = None) -> dict:
     """Навигация вкладки на url + выполнение JS в отрисованном DOM.
 
     Для Яндекса: вкладка создаётся лениво сразу с нужным URL; при SmartCaptcha
@@ -428,6 +486,11 @@ async def dom_site(site: str, url: str, js: str, wait_ms: int) -> dict:
                 tab = _tabs.get(site)
                 if not tab:
                     return {"ok": False, "error": "no tab"}
+            if cookies:
+                try:
+                    await _apply_dom_cookies(tab, cookies)
+                except Exception as e:
+                    log.warning("не удалось применить куки (%s)", e)
             try:
                 if not fresh:
                     await _cdp.send("Page.navigate", {"url": url},
@@ -488,7 +551,8 @@ async def handle_dom(request: web.Request) -> web.Response:
         site = "yandex"
     else:
         site = "ozon"
-    res = await dom_site(site, url, js, wait_ms)
+    cookies = cookie_payload(body.get("cookies"), url)
+    res = await dom_site(site, url, js, wait_ms, cookies)
     return web.json_response(res)
 
 

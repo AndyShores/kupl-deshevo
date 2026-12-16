@@ -1,0 +1,31 @@
+== кейс 1: нет поля cookies (None) → [] ==
+[OK] cookie_payload(None, url) == [] — []
+== кейс 2: пустой dict → [] ==
+[OK] cookie_payload({}, url) == [] — []
+== кейс 3: normal dict + url → элементы с url ==
+[OK] две куки — [{'name': 'yandexuid', 'value': '123456', 'url': 'https://market.yandex.ru/search?text=ноутбук'}, {'name': 'session_id', 'value': 'abc', 'url': 'https://market.yandex.ru/search?text=ноутбук'}]
+[OK] каждая с ключом url == page_url — [{'name': 'yandexuid', 'value': '123456', 'url': 'https://market.yandex.ru/search?text=ноутбук'}, {'name': 'session_id', 'value': 'abc', 'url': 'https://market.yandex.ru/search?text=ноутбук'}]
+[OK] name/value сохранены — [{'name': 'yandexuid', 'value': '123456', 'url': 'https://market.yandex.ru/search?text=ноутбук'}, {'name': 'session_id', 'value': 'abc', 'url': 'https://market.yandex.ru/search?text=ноутбук'}]
+[OK] ровно ключи {name,value,url}, без лишних — [{'name': 'yandexuid', 'value': '123456', 'url': 'https://market.yandex.ru/search?text=ноутбук'}, {'name': 'session_id', 'value': 'abc', 'url': 'https://market.yandex.ru/search?text=ноутбук'}]
+== кейс 4: url без схемы/битая → domain+path либо отбрасывание, без исключения ==
+[OK] битый url 'market.yandex.ru/product': без исключения, элементы корректны — []
+[OK] битый url 'not a url': без исключения, элементы корректны — []
+[OK] битый url '': без исключения, элементы корректны — []
+[OK] битый url None: без исключения, элементы корректны — []
+[OK] битый url 123: без исключения, элементы корректны — []
+== кейс 5: пустое имя / пустое значение → отброшены ==
+[OK] осталась только непустая пара 'ok' — [{'name': 'ok', 'value': 'yes', 'url': 'https://market.yandex.ru/search?text=ноутбук'}]
+== кейс 6: значение с \r\n → отброшено целиком ==
+[OK] значения с \r, \n, \t отброшены, остался только 'good' — [{'name': 'good', 'value': 'b', 'url': 'https://market.yandex.ru/search?text=ноутбук'}]
+== кейс 7: не-dict (строка/список/число/bool) → [] ==
+[OK] не-dict str → [] — []
+[OK] не-dict list → [] — []
+[OK] не-dict int → [] — []
+[OK] не-dict float → [] — []
+[OK] не-dict bool → [] — []
+== кейс 8: 150 куки → вернулось 100 ==
+[OK] 150 → ровно 100 — 100
+== кейс 9: регрессия — функция не мутирует входной dict ==
+[OK] входной dict не изменён — {'a': '1', 'b': '2', '': 'x', 'c': 'p\r\nq'} != {'a': '1', 'b': '2', '': 'x', 'c': 'p\r\nq'}
+
+ИТОГ: 0 падений

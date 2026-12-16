@@ -646,6 +646,12 @@ _GATE_SKIP = {
     # волна 5E: модификаторы оттенка («темно-синий» пишется через дефис и
     # попадает в значимые слова отдельным словом)
     "темно", "светло", "ярко", "нежно",
+    # волна 8A: пол убран из _TITLE_FLUFF (для парфюмерии — идентичность через
+    # _gender_conflict), но в строгом гейте названия его требовать по-прежнему
+    # нельзя: площадки пишут по-разному или не пишут вовсе.
+    "мужской", "мужские", "мужская", "мужчине", "мужчинам", "мужчин",
+    "мужчины", "женский", "женские", "женская", "женщине", "женщинам",
+    "женщин", "женщины", "унисекс", "unisex",
 }
 
 
@@ -1212,60 +1218,50 @@ def _mini_conflict(title: str, cand: str) -> bool:
 
 # Волна 8A (решение владельца): пол парфюмерии = идентичность товара.
 # «Pour Homme» vs «Pour Femme» — разные товары, не один аромат.
-_GENDER_WORDS_RU = frozenset({
-    "мужской", "мужская", "мужчине", "мужчинам",
-    "женский", "женская", "женщине", "женщинам",
-    "унисекс",
-})
-_GENDER_WORDS_FR = frozenset({"pour homme", "pour femme"})
-_GENDER_WORDS_EN = frozenset({"men's", "women's", "man ", "woman "})
+# Канон пола: male / female / unisex (словоформы сводятся к канону).
+_GENDER_RU_M_RE = re.compile(
+    r"(?<![а-яё])(мужск\w*|мужчин\w*|мужчин)(?![а-яё])", re.I)
+_GENDER_RU_F_RE = re.compile(
+    r"(?<![а-яё])(женск\w*|женщин\w*|женщин)(?![а-яё])", re.I)
+_GENDER_FR_M_RE = re.compile(r"pour\s+homme|men'?s|\bman\b|\bfor\s+men\b", re.I)
+_GENDER_FR_F_RE = re.compile(r"pour\s+femme|women'?s|\bwoman\b|\bfor\s+women\b", re.I)
+_GENDER_UNI_RE = re.compile(r"(?<![а-яёa-z])унисекс\w*|(?<![a-z])unisex\w*", re.I)
+
+
+def _gender_class(text: str) -> str | None:
+    """Канон пола: 'm' | 'f' | 'u' | None (не указан)."""
+    low = (text or "").lower().replace("ё", "е")
+    if _GENDER_UNI_RE.search(low):
+        return "u"
+    if _GENDER_FR_M_RE.search(low) or _GENDER_RU_M_RE.search(low):
+        return "m"
+    if _GENDER_FR_F_RE.search(low) or _GENDER_RU_F_RE.search(low):
+        return "f"
+    return None
 
 
 def _gender_conflict(title: str, cand: str) -> bool:
     """Пол парфюмерии = идентичность товара (волна 8A).
 
-    Если ОБЕ стороны содержат указание пола (любым из словарей) И они разные
-    → конфликт, разные товары. Если пол указан только у одной стороны — нет
-    конфликта (асимметрия живого заголовка допустима).
+    Если ОБЕ стороны содержат указание пола И каноны разные (мужской против
+    женского) → конфликт, разные товары. Если пол указан только у одной
+    стороны — нет конфликта (асимметрия живого заголовка допустима).
+    Унисекс нейтрален: с ним конфликта нет (продавцы часто пишут его на всё).
 
-    Проверяем: либо _perfum_like (концентрация/«духи»), ЛИБО хотя бы одна сторона
-    содержит указание пола (это достаточный маркер контекста парфюмерии).
+    Проверяем: либо _perfum_like (концентрация/«духи»), ЛИБО хотя бы одна
+    сторона содержит указание пола (достаточный маркер контекста парфюмерии).
     """
-    def has_gender(text: str) -> bool:
-        low = (text or "").lower()
-        for phrase in _GENDER_WORDS_FR | _GENDER_WORDS_EN:
-            if phrase in low:
-                return True
-        for w in _SIG_WORD_RE.findall(low.replace("ё", "е")):
-            if w in _GENDER_WORDS_RU:
-                return True
+    gt = _gender_class(title)
+    gc = _gender_class(cand)
+    if gt is None and gc is None:
+        if not (_perfum_like(title) or _perfum_like(cand)):
+            return False
         return False
-
-    if not (_perfum_like(title) or _perfum_like(cand)) and not has_gender(title) and not has_gender(cand):
-        return False
-
-    def get_gender(text: str) -> str | None:
-        low = (text or "").lower()
-        # Французские/английские фразы проверяются подстрокой
-        for phrase in _GENDER_WORDS_FR | _GENDER_WORDS_EN:
-            if phrase in low:
-                return phrase
-        # Русские слова проверяются как значимые (≥4 буквы)
-        for w in _SIG_WORD_RE.findall(low.replace("ё", "е")):
-            if w in _GENDER_WORDS_RU:
-                return w
-        return None
-
-    gt = get_gender(title)
-    gc = get_gender(cand)
-    # Ноль с любой стороны — допустимая асимметрия
     if gt is None or gc is None:
         return False
-    # ОДИНАКОВЫЙ пол — не конфликт (оба Pour Homme = тот же товар)
-    if gt == gc:
+    if "u" in (gt, gc):
         return False
-    # Разные значения пола → разные товары
-    return True
+    return gt != gc
 
 
 # Волна 8A: бренд-фланкер CK One ≠ CK All. Короткие ключевые слова после
@@ -1618,6 +1614,85 @@ def _series_conflict(title: str, cand: str) -> bool:
     return bool(a and b and not (a & b))
 
 
+# ---------- Волна 10 (kurtki): капюшон, год модели, вариант модели ----------
+_HOOD_ABSENT_RE = re.compile(r"без\s+капюшон|without\s+(?:a\s+)?hood", re.I)
+_HOOD_PRESENT_RE = re.compile(r"капюшон|hooded|with\s+hood", re.I)
+
+
+def _hood_state(text: str) -> int:
+    """Капюшон куртки: 1 — есть, 0 — нет («без капюшона»), -1 — не указан."""
+    t = text or ""
+    if _HOOD_ABSENT_RE.search(t):
+        return 0
+    if _HOOD_PRESENT_RE.search(t):
+        return 1
+    return -1
+
+
+def _hood_conflict(title: str, cand: str) -> bool:
+    """Куртка с капюшоном ≠ без капюшона — разные SKU (только куртки).
+
+    Симметрично: конфликт, только если капюшон явно назван у обеих сторон.
+    """
+    if not (strategies.classify(title=title or "") == "kurtki"
+            or strategies.classify(title=cand or "") == "kurtki"):
+        return False
+    a, b = _hood_state(title), _hood_state(cand)
+    return bool(a >= 0 and b >= 0 and a != b)
+
+
+_KURTKI_YEAR_RE = re.compile(r"(?<![\d.,])((?:19|20)\d{2}|[89]\d)(?![\d])")
+
+
+def _kurtki_years(text: str) -> set[str]:
+    """Год/серия модели куртки: «1996», «92» → 1992."""
+    out: set[str] = set()
+    for m in _KURTKI_YEAR_RE.finditer(text or ""):
+        v = m.group(1)
+        if len(v) == 2:
+            v = "19" + v
+        out.add(v)
+    return out
+
+
+def _kurtki_year_conflict(title: str, cand: str) -> bool:
+    """Nuptse 1996 Retro ≠ Nuptse 92 Low-Fi Hi-Tek: разные год-версии модели.
+
+    Только для курток: 2-значные 80..99 и 4-значные 19xx/20xx — это модельные
+    годы (92 ≡ 1992), а не размер/объём. Если у обеих сторон такой год есть
+    и он разный — другой товар.
+    """
+    if not (strategies.classify(title=title or "") == "kurtki"
+            or strategies.classify(title=cand or "") == "kurtki"):
+        return False
+    a, b = _kurtki_years(title), _kurtki_years(cand)
+    return bool(a and b and not (a & b))
+
+
+# Варианты моделей курток: если у одной стороны назван «бомбер», а у другой
+# нет (или другой вариант), это другой SKU той же модели (McMurdo Bomber ≠
+# McMurdo Parka). Проверка только когда у сторон совпал модельный токен.
+_KURTKI_VARIANT_RE = re.compile(r"\b(bomber|бомбер|парка|parka|жилет|vest)\b", re.I)
+
+
+def _kurtki_variants(text: str) -> set[str]:
+    out: set[str] = set()
+    for m in _KURTKI_VARIANT_RE.finditer(text or ""):
+        w = m.group(1).lower()
+        out.add("bomber" if w in ("bomber", "бомбер") else
+                "parka" if w in ("парка", "parka") else "vest")
+    return out
+
+
+def _kurtki_variant_conflict(title: str, cand: str) -> bool:
+    """McMurdo Bomber ≠ McMurdo Parka — разные варианты одной модели."""
+    if not (strategies.classify(title=title or "") == "kurtki"
+            or strategies.classify(title=cand or "") == "kurtki"):
+        return False
+    a, b = _kurtki_variants(title), _kurtki_variants(cand)
+    return bool(a and b and not (a & b))
+
+
 _WORD_SPLIT_RE = re.compile(r"[^0-9a-zа-я]+")
 
 
@@ -1815,10 +1890,14 @@ def _similar(title: str, cand: str, cand_brand: str = "",
     # и комплектация «N в 1» — разные SKU. Правила симметричные (см. их
     # определения): однобокое указание параметра отказом не считается.
     # Волна 8A: пол парфюмерии = идентичность товара (разные товары).
+    # Волна 10 (kurtki): капюшон, год-версия модели, вариант (бомбер/парка).
     if (_state_conflict(title, cand) or _panel_conflict(title, cand)
             or _kit_conflict(title, cand) or _shade_conflict(title, cand)
             or _series_conflict(title, cand) or _mini_conflict(title, cand)
-            or _gender_conflict(title, cand)):
+            or _gender_conflict(title, cand)
+            or _hood_conflict(title, cand)
+            or _kurtki_year_conflict(title, cand)
+            or _kurtki_variant_conflict(title, cand)):
         return False
     # 5. точное совпадение модельного индекса — сильнейший сигнал «same»
     if model_match:

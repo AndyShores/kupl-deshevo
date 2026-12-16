@@ -738,6 +738,21 @@ TOP_PER_PLATFORM = 3
 # 30 мин): log.warning пишется всегда, в Telegram уходит не чаще интервала.
 _last_token_alert = 0.0
 
+# Волна 5A: честный сигнал о недоступном Яндекс Маркете. Пустая выдача поиска
+# или YandexError → log.warning «ЯМ: нет выдачи (проверь куки/релей)», но НЕ
+# чаще одного раза в config.YANDEX_STALE_ALERT_S секунд (тот же образец
+# троттлинга, что у _last_token_alert выше). Текст пользователю НЕ показывается:
+# блок ЯМ в сравнении просто остаётся пустым, как и раньше.
+_last_ym_alert = 0.0
+
+
+def _ym_unavailable_alert() -> None:
+    global _last_ym_alert
+    now = time.monotonic()
+    if now - _last_ym_alert >= config.YANDEX_STALE_ALERT_S:
+        _last_ym_alert = now
+        log.warning("ЯМ: нет выдачи (проверь куки/релей)")
+
 
 def _finish(platform: str, label: str,
             matches: list[tuple[int | None, dict]],
@@ -997,8 +1012,11 @@ async def offers(title: str, source: dict | None = None,
         matches = [(int(it["price_u"]) if it.get("price_u") else None, it)
                    for it in items
                    if _similar(cmp_name, it.get("title") or "", "", src_spec)]
+        if not items:
+            _ym_unavailable_alert()
     except yandex_api.YandexError as e:
         log.info("cross yandex: %s", e)
+        _ym_unavailable_alert()
     item = _mark_source(
         _finish("yandex", label["yandex"],
                 _inject_source(matches, source, "yandex")),

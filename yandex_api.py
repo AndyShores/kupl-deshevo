@@ -12,6 +12,7 @@ import asyncio
 import hashlib
 import json
 import logging
+import os
 import re
 from urllib.parse import quote
 
@@ -145,12 +146,92 @@ def _clean_url(url: str) -> str:
     return url.split("?")[0].split("#")[0].rstrip("/")
 
 
+# --- Куки ЯМ (волна 5A, необязательные) ---
+
+# Кэш распарсенных куки: (путь, mtime файла) → dict. Файл не менялся —
+# перечитывать не нужно.
+_COOKIES_CACHE: dict = {}
+_COOKIES_CACHE_KEY: tuple = ("", -1.0)
+
+# Имя куки — простой токен (буквы/цифры/_-.): отсекает бинарный мусор.
+_COOKIE_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_\-.]*$")
+# Служебные атрибуты заголовка Set-Cookie — не куки.
+_COOKIE_ATTRS = {"path", "domain", "expires", "max-age", "secure",
+                 "httponly", "samesite"}
+
+
+def _parse_cookies(text: str) -> dict:
+    """HTTP-заголовок «n=v; n2=v2» или Netscape cookies.txt → dict.
+
+    Формат определяется по содержимому: строка с ≥7 таб-колонками —
+    Netscape/Chrome cookies.txt; иначе — однострочный заголовок через «;».
+    Битые строки и бинарный мусор отсеиваются: имя куки должно быть токеном.
+    """
+    lines = [ln for ln in text.splitlines()
+             if ln.strip() and not ln.lstrip().startswith("#")]
+    if any(ln.count("\t") >= 6 for ln in lines):
+        # Netscape: domain, flag, path, secure, expiry, name, value
+        out = {}
+        for ln in lines:
+            f = ln.split("\t")
+            if len(f) < 7:
+                continue
+            name, value = f[5].strip(), f[6].strip()
+            if _COOKIE_NAME_RE.match(name):
+                out[name] = value
+        return out
+    out = {}
+    for part in text.split(";"):
+        part = part.strip()
+        if not part or "=" not in part:
+            continue
+        name, _, value = part.partition("=")
+        name = name.strip()
+        if name.lower() in _COOKIE_ATTRS or not _COOKIE_NAME_RE.match(name):
+            continue
+        out[name] = value.strip()
+    return out
+
+
+def _cookies() -> dict:
+    """Куки ЯМ из config.YANDEX_COOKIES_FILE (необязательные).
+
+    Путь пустой / файл отсутствует / не читается → {} (никакого падения).
+    Результат кэшируется в модульной переменной; перечитывается при изменении
+    mtime файла или пути.
+    """
+    global _COOKIES_CACHE, _COOKIES_CACHE_KEY
+    path = config.YANDEX_COOKIES_FILE
+    if not path:
+        return {}
+    try:
+        mtime = os.path.getmtime(path)
+    except OSError:
+        return {}
+    if _COOKIES_CACHE_KEY == (path, mtime):
+        return _COOKIES_CACHE
+    try:
+        with open(path, "r", encoding="utf-8", errors="replace") as f:
+            text = f.read()
+    except OSError:
+        return {}
+    _COOKIES_CACHE = _parse_cookies(text)
+    _COOKIES_CACHE_KEY = (path, mtime)
+    return _COOKIES_CACHE
+
+
 async def _relay_dom(url: str, js: str, wait_ms: int = 9000) -> str:
+    body = {"url": url, "js": js, "wait_ms": wait_ms}
+    cookies = _cookies()
+    if cookies:
+        # Необязательное расширение протокола: relay на сервере пока его
+        # игнорирует; при пустых куках тело запроса остаётся прежним.
+        body["cookies"] = cookies
     try:
         async with aiohttp.ClientSession() as s:
             async with s.post(
                 config.RELAY_URL + "/dom",
-                json={"url": url, "js": js, "wait_ms": wait_ms},
+                json=body,
                 timeout=aiohttp.ClientTimeout(
                     total=config.OZON_FETCH_TIMEOUT + wait_ms / 1000),
             ) as r:
@@ -245,5 +326,9 @@ async def search(query: str, limit: int = 30, force: bool = False) -> list[dict]
         items.append({"title": (it.get("title") or "")[:160],
                       "price_u": price_u, "url": u,
                       "reviews": it.get("reviews") or ""})
-    store.cache_set("yandex_search_cache", "key", key, {"items": items})
+    # Пустую выдачу (непонятный DOM, провал релея без капчи) НЕ кэшируем:
+    # иначе провал «залипает» на весь TTL поиска. Пишем в кэш только когда
+    # есть хотя бы один товар с ценой.
+    if items:
+        store.cache_set("yandex_search_cache", "key", key, {"items": items})
     return items[:limit]

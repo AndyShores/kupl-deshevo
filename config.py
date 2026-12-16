@@ -95,6 +95,15 @@ OZON_BASE = "https://www.ozon.ru"
 AVITO_BASE = "https://www.avito.ru"
 YANDEX_BASE = "https://market.yandex.ru"
 AVITO_COOKIES_FILE = PROJECT_DIR / "avito-cookies.json"
+# Волна 5A: куки Яндекс Маркета из файла — необязательные. Пустая строка =
+# куки не используются (прежнее поведение). Формат файла: HTTP-заголовок
+# «n=v; n2=v2» одной строкой либо Netscape/Chrome cookies.txt — определяется
+# по содержимому (yandex_api._cookies).
+YANDEX_COOKIES_FILE = os.getenv("YANDEX_COOKIES_FILE", "")
+# Троттлинг лога «ЯМ: нет выдачи (проверь куки/релей)», сек (волна 5A):
+# предупреждение о недоступном ЯМ не чаще одного раза в этот интервал
+# (образец — WB_TOKEN_ALERT_GAP_S ниже).
+YANDEX_STALE_ALERT_S = int(os.getenv("YANDEX_STALE_ALERT_S", "1800"))
 OZON_FETCH_TIMEOUT = float(os.getenv("OZON_FETCH_TIMEOUT", "60"))
 
 # --- кеш Ozon (секунды) ---

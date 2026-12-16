@@ -1169,7 +1169,8 @@ async def _send_compare(message, name: str,
                         platform=src_key)
         await message.answer(f"🤷 «{esc(name[:70])}» — {r}")
         return
-    head: list[str] = ["🔍 " + cross.spec_line(name, specs_text or "")]
+    head: list[str] = ["🔍 " + cross.spec_line(name, specs_text or "",
+                                                 cross.matching_warnings())]
     best: dict | None = None
     if offers:
         # Площадка без единой цены (все офферы с price_u=None) — в конец.

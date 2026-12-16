@@ -520,6 +520,28 @@ def _hard_conflicts(src: str, cand: str) -> list[str]:
 _PHONE_RE = re.compile(
     r"смартфон|smartphone|iphone|galaxy|redmi|poco|camon|infinix|tecno|"
     r"realme|honor|motorola|моторола|vivo|oppo|pixel|note\s?\d", re.I)
+
+# Волна 8A: регион смартфона (Global/Ростест/EAC) — предупреждение, НЕ отказ.
+_REGION_PATTERNS = frozenset({
+    "global", "ростест", "ерас", "eac",
+})
+# Отдельные паттерны для каждого региона (re.I не работает корректно с Unicode в Python)
+_REGION_GLOBAL = re.compile(r"\bglobal\b", re.I)
+_REGION_ROSTEST = re.compile(r"\b(?i:ростест|r[o0]st[e3]st)\b")
+_REGION_EAC = re.compile(r"\b(eac|eras|e[aА]c|е[аа]с)\b", re.I)
+
+
+def _region_level(text: str) -> str | None:
+    """Определить регион поставки смартфона."""
+    if _REGION_GLOBAL.search(text or ""):
+        return "global"
+    if _REGION_ROSTEST.search(text or ""):
+        return "rostest"
+    if _REGION_EAC.search(text or ""):
+        return "eac"
+    return None
+
+
 _RAM_PAIR_FWD = re.compile(r"(?<!\d)(\d{1,2})\s*[/+]\s*(\d{2,4})(?!\d)")
 _RAM_PAIR_REV = re.compile(r"(?<!\d)(\d{2,4})\s*[/+]\s*(\d{1,2})(?!\d)")
 _RAM_SPACE = re.compile(r"(?<!\d)(\d{1,2})\s+(\d{2,4})\s*(?:gb|гб)(?![a-zа-яё])", re.I)
@@ -560,9 +582,10 @@ def _ram_conflict(title: str, cand: str) -> bool:
 # (WB перегружает заголовки словами «лифтинг уход») и служебные слова.
 _TITLE_FLUFF = {"дома", "дом", "квартиры", "офиса", "дачи", "подарок",
                 "подарка", "купить", "недорого", "распродажа", "акция",
-                "мужской", "мужские", "мужская", "мужской", "мужчинам",
-                "женский", "женские", "женская", "женщинам", "унисекс",
-                "unisex", "лифтинг", "уход", "ухода", "уходом",
+                # Волна 8A: слова пола убраны из fluff — они теперь определяют
+                # идентичность товара через _gender_conflict (только парфюмерия).
+                # В остальных категориях пол не важен → мягкий гейт.
+                "лифтинг", "уход", "ухода", "уходом",
                 "омоложение", "объем", "объём", "штуки", "штук",
                 # Волна 5F: служебные английские слова заголовков WB. В русском
                 # заголовке Ozon их не бывает, а требовать их буквально —
@@ -929,6 +952,33 @@ def _volume_conflict(title: str, cand: str) -> bool:
     return bool(a and b and not (a & b))
 
 
+# Волна 8A: набор/комплект отличается от одиночной единицы.
+_PACK_RE = re.compile(r"набор|комплект|pack\s+\d", re.I)
+
+
+def _pack_conflict(title: str, cand: str) -> bool:
+    """«Набор N шт» ≠ «одна штука» — разное количество в упаковке."""
+    tp = bool(_PACK_RE.search(title or ""))
+    cp = bool(_PACK_RE.search(cand or ""))
+    # Асимметрия: у одной «набор», у другой нет → разное количество
+    if tp != cp:
+        return True
+    # У обеих «набор» — проверяем числа: 2 шт ≠ 4 шт
+    if tp and cp:
+        def pack_n(text: str) -> set[int]:
+            out: set[int] = set()
+            for m in re.finditer(r"(\d{1,3})\s*(?:шт|pcs)", (text or "").lower()):
+                try:
+                    out.add(int(m.group(1)))
+                except ValueError:
+                    pass
+            return out
+        tn, cn = pack_n(title), pack_n(cand)
+        if tn and cn and not (tn & cn):
+            return True
+    return False
+
+
 _CONC_PATTERNS = (
     ("edp", re.compile(r"(?<![a-zа-яё0-9])(edp|парфюмерная\s+вода|парфюмерная)(?![a-zа-яё0-9])")),
     ("edt", re.compile(r"(?<![a-zа-яё0-9])(edt|туалетная\s+вода|туалетная)(?![a-zа-яё0-9])")),
@@ -1096,6 +1146,52 @@ _MINI_RE = re.compile(r"миниатюр|пробник|семпл|распив|
 _SMALL_VOL_RE = re.compile(r"(?<!\d)(\d{1,2})\s*(?:мл|ml)\b", re.I)
 
 
+def _cosmetic_subline(text: str) -> set[str]:
+    """Ключевые слова подлинейки косметики (не общее название).
+
+    Волна 8A: «Lash Sensational Sky High» — тушь Maybelline с подлинейкой
+    «Sky High». Слова «sky» и «high» не должны склеивать с обычной
+    «Lash Sensational» (разные SKU, разная цена), но при этом не являются
+    фланкером парфюмерии.
+    """
+    low = (text or "").lower().replace("ё", "е")
+    words = [w for w in re.findall(r"[a-z]{3,}", low)]
+    # Проверяем пары подряд для составных подлинеек («sky high»)
+    out: set[str] = set()
+    i = 0
+    while i < len(words):
+        w = words[i]
+        if w == "sky":
+            out.add("sky")
+            # Если за «sky» идёт «high» — это единая подлинейка
+            if i + 1 < len(words) and words[i + 1] == "high":
+                out.add("high")
+                i += 2
+                continue
+        elif w == "high":
+            out.add("high")
+        i += 1
+    return out
+
+
+def _subline_overlap(title: str, cand: str) -> bool:
+    """Общие ключевые слова подлинейки косметики (sky/high).
+
+    False когда у одной стороны есть подлинейка «Sky/High», а у другой нет —
+    это разные SKU (разные цены и линеек). True в остальных случаях.
+    """
+    st = _cosmetic_subline(title)
+    sc = _cosmetic_subline(cand)
+    # Обе без подлинейки — ок
+    if not st and not sc:
+        return True
+    # У одной есть подлинейка, у другой нет — конфликт (другой SKU)
+    if st and not sc or sc and not st:
+        return False
+    # У обеих есть подлинейка — конфликт только если различаются
+    return bool(st & sc)
+
+
 def _mini_conflict(title: str, cand: str) -> bool:
     """Миниатюра/пробник/распив против полноразмерного флакона — разные SKU.
 
@@ -1112,6 +1208,93 @@ def _mini_conflict(title: str, cand: str) -> bool:
         return any(int(m.group(1)) <= 10 for m in _SMALL_VOL_RE.finditer(text or ""))
 
     return small(title) != small(cand)
+
+
+# Волна 8A (решение владельца): пол парфюмерии = идентичность товара.
+# «Pour Homme» vs «Pour Femme» — разные товары, не один аромат.
+_GENDER_WORDS_RU = frozenset({
+    "мужской", "мужская", "мужчине", "мужчинам",
+    "женский", "женская", "женщине", "женщинам",
+    "унисекс",
+})
+_GENDER_WORDS_FR = frozenset({"pour homme", "pour femme"})
+_GENDER_WORDS_EN = frozenset({"men's", "women's", "man ", "woman "})
+
+
+def _gender_conflict(title: str, cand: str) -> bool:
+    """Пол парфюмерии = идентичность товара (волна 8A).
+
+    Если ОБЕ стороны содержат указание пола (любым из словарей) И они разные
+    → конфликт, разные товары. Если пол указан только у одной стороны — нет
+    конфликта (асимметрия живого заголовка допустима).
+
+    Проверяем: либо _perfum_like (концентрация/«духи»), ЛИБО хотя бы одна сторона
+    содержит указание пола (это достаточный маркер контекста парфюмерии).
+    """
+    def has_gender(text: str) -> bool:
+        low = (text or "").lower()
+        for phrase in _GENDER_WORDS_FR | _GENDER_WORDS_EN:
+            if phrase in low:
+                return True
+        for w in _SIG_WORD_RE.findall(low.replace("ё", "е")):
+            if w in _GENDER_WORDS_RU:
+                return True
+        return False
+
+    if not (_perfum_like(title) or _perfum_like(cand)) and not has_gender(title) and not has_gender(cand):
+        return False
+
+    def get_gender(text: str) -> str | None:
+        low = (text or "").lower()
+        # Французские/английские фразы проверяются подстрокой
+        for phrase in _GENDER_WORDS_FR | _GENDER_WORDS_EN:
+            if phrase in low:
+                return phrase
+        # Русские слова проверяются как значимые (≥4 буквы)
+        for w in _SIG_WORD_RE.findall(low.replace("ё", "е")):
+            if w in _GENDER_WORDS_RU:
+                return w
+        return None
+
+    gt = get_gender(title)
+    gc = get_gender(cand)
+    # Ноль с любой стороны — допустимая асимметрия
+    if gt is None or gc is None:
+        return False
+    # Разные значения пола → разные товары
+    return True
+
+
+# Волна 8A: бренд-фланкер CK One ≠ CK All. Короткие ключевые слова после
+# брендового префикса «CK» различают отдельные парфюмерные SKU Calvin Klein.
+_CK_FLANKERS = frozenset({"one", "all", "be", "free", "ck"})
+
+
+def _brand_flanker_conflict(title: str, cand: str) -> bool:
+    """Бренд-фланкер (CK One ≠ CK All) — другой товар.
+
+    Проверяем: если обе стороны содержат префикс «CK » И у каждой есть своё
+    фланкерное слово из словаря (One/All/Be/Free) — это разные ароматы.
+    """
+    t_low = (title or "").lower()
+    c_low = (cand or "").lower()
+    if " ck " not in t_low and "ck " != t_low[:3]:
+        return False
+    if " ck " not in c_low and "ck " != c_low[:3]:
+        return False
+
+    def brand_word(text: str) -> str | None:
+        words = re.findall(r"\b[a-z]{3,}\b", text)
+        for w in words:
+            if w in _CK_FLANKERS:
+                return w
+        return None
+
+    tw = brand_word(t_low)
+    cw = brand_word(c_low)
+    if tw is None or cw is None:
+        return False
+    return tw != cw
 
 
 _CORE_UNIT_WORDS = {"дюйм", "дюйма", "дюймов", "дюймах", "дюймовый",
@@ -1527,6 +1710,11 @@ def _similar(title: str, cand: str, cand_brand: str = "",
     # 1. категорийные ловушки (состояние/реплика/аксессуар кандидата)
     if _category_gate(title, cand):
         return False
+    # 1а. волна 8A: регион смартфона — предупреждение, НЕ отказ.
+    rt = _region_level(title)
+    rc = _region_level(cand)
+    if rt and rc and rt != rc:
+        _register_warning(f"разные регионы ({rt.capitalize()}/{rc.capitalize()})")
     # 1б. разные классы изделий (куртка vs брюки) — заведомо другой товар;
     # синонимы одного класса (куртка/пуховик/jacket) сюда не попадают.
     if _type_conflict(title, cand):
@@ -1539,8 +1727,16 @@ def _similar(title: str, cand: str, cand_brand: str = "",
     # владельца: это разные товары.
     if _line_conflict(title, cand) or _tail_extension(title, cand):
         return False
+    # 1г. бренд-фланкер (CK One ≠ CK All) — вариант названия бренда = другой товар.
+    # Волна 8A: короткие ключевые слова после брендового префикса «CK» различают
+    # отдельные парфюмерные SKU Calvin Klein (One, All, Be, Free).
+    if _brand_flanker_conflict(title, cand):
+        return False
     # 1д. разный объём/вес косметики (100 мл vs 250 мл) — другой SKU.
     if _volume_conflict(title, cand):
+        return False
+    # 1д. набор/комплект ≠ одиночная единица — разное количество (волна 8A).
+    if _pack_conflict(title, cand):
         return False
     # 1е. разная концентрация парфюма (EDP vs EDT) — другой SKU (волна 6A).
     if _conc_conflict(title, cand):
@@ -1615,9 +1811,11 @@ def _similar(title: str, cand: str, cand_brand: str = "",
     # 4d. волна 9 (матрица параметров 16.12): состояние товара, тип панели ТВ
     # и комплектация «N в 1» — разные SKU. Правила симметричные (см. их
     # определения): однобокое указание параметра отказом не считается.
+    # Волна 8A: пол парфюмерии = идентичность товара (разные товары).
     if (_state_conflict(title, cand) or _panel_conflict(title, cand)
             or _kit_conflict(title, cand) or _shade_conflict(title, cand)
-            or _series_conflict(title, cand) or _mini_conflict(title, cand)):
+            or _series_conflict(title, cand) or _mini_conflict(title, cand)
+            or _gender_conflict(title, cand)):
         return False
     # 5. точное совпадение модельного индекса — сильнейший сигнал «same»
     if model_match:
@@ -1639,10 +1837,11 @@ def _similar(title: str, cand: str, cand_brand: str = "",
     return True
 
 
-def spec_line(title: str, extra: str = "") -> str:
+def spec_line(title: str, extra: str = "", warnings: list[str] | None = None) -> str:
     """Одна строка «что понял из карточки» для шапки сравнения.
 
     Даёт владельцу прозрачную структуру: по каким параметрам ищем.
+    Optional `warnings` — список замечаний (разные регионы, пол и т.п.).
     """
     txt = " ".join(x for x in (title, extra) if x)
     mt = model_tokens(title)
@@ -1656,8 +1855,12 @@ def spec_line(title: str, extra: str = "") -> str:
     if mem:
         parts.append("память " + "/".join(sorted(mem)) + " ГБ")
     if parts:
-        return "Сравнение по: " + " · ".join(parts)
-    return "Модели в карточке нет — сравнение по характеристикам и названию"
+        line = "Сравнение по: " + " · ".join(parts)
+    else:
+        line = "Модели в карточке нет — сравнение по характеристикам и названию"
+    if warnings:
+        line += "  ⚠ " + "; ".join(warnings)
+    return line
 
 
 def _median(prices: list[int]) -> int | None:
@@ -1683,6 +1886,23 @@ _last_token_alert = 0.0
 # троттлинга, что у _last_token_alert выше). Текст пользователю НЕ показывается:
 # блок ЯМ в сравнении просто остаётся пустым, как и раньше.
 _last_ym_alert = 0.0
+
+# Волна 8A: предупреждения о расхождениях параметров (регион смартфонов).
+# Заполняется в _similar(), читается через matching_warnings() и очищается.
+_match_warnings: list[str] = []
+
+
+def matching_warnings() -> list[str]:
+    """Прочитать и очистить накопленные предупреждения мэтчинга."""
+    out = list(_match_warnings)
+    _match_warnings.clear()
+    return out
+
+
+def _register_warning(warning: str) -> None:
+    """Добавить предупреждение к результатам текущего сравнения."""
+    if warning not in _match_warnings:
+        _match_warnings.append(warning)
 
 
 def _ym_unavailable_alert() -> None:

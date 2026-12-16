@@ -58,6 +58,11 @@ honest_refusal:
   min_params_matched: 2
   min_search_results: 4
 
+# Транслит бренда: «Лакоста» ↔ Lacoste (одинаковый бренд, разные написания).
+brand_aliases:
+  лакоста: lacoste
+  lacoste: лакоста
+
 # Именованные модели: «Air Force 1» = «AF1» = «Air Force 1 Low» = «Air Force 1 '07»
 model_words:
   - token: af1

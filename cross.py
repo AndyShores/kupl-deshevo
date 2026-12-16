@@ -985,6 +985,37 @@ def _code_conflict(title: str, cand: str) -> bool:
     return False
 
 
+# Волна 8 (живой сбор 16.12, пылесосы): артикул с точками/дефисами
+# («1.198-053.0») — это SKU производителя. У Karcher VC 3 и VC 3 Floor разные
+# артикулы — разные товары, хотя оба «VC 3». Коды такого вида не попадают в
+# model_tokens (там алифанумерика без точек), поэтому проверяются отдельно.
+_ARTICLE_RE = re.compile(r"(?<![\d.])(\d{1,3}\.\d{3}[-.]\d{3}\.\d)(?![\d])")
+
+
+def _article_codes(text: str) -> set[str]:
+    return {m.group(1) for m in _ARTICLE_RE.finditer((text or "").lower())}
+
+
+def _article_conflict(title: str, cand: str) -> bool:
+    """У обеих сторон есть артикул-с-точками, и они разные → другой SKU."""
+    a, b = _article_codes(title), _article_codes(cand)
+    return bool(a and b and not (a & b))
+
+
+def _long_code_conflict(mt: set[str], cmt: set[str]) -> bool:
+    """У ОБЕИХ сторон есть длинный модельный код (≥6 символов, с цифрой), но
+    коды не совпадают → общий короткий токен не делает товары одним.
+
+    Волна 8, живая выдача: «Jet 85S, VS70H25WLG» ↔ «Jet 85S VS70H25WFT/EV»
+    шли как тот же пылесос из-за общего «85s», хотя это разные цветовые
+    версии (у них разные SKU и цена). Короткие коды вида SV46/QD132 не
+    считаются различительными — они часто отсутствуют у одной стороны.
+    """
+    la = {t for t in mt if len(t) >= 6 and any(ch.isdigit() for ch in t)}
+    lb = {t for t in cmt if len(t) >= 6 and any(ch.isdigit() for ch in t)}
+    return bool(la and lb and not (la & lb))
+
+
 _PERFUM_TAIL_OK = frozenset({
     "parfum", "perfume", "eau", "de", "du", "toilette", "edp", "edt",
     "extrait", "cologne", "spray", "vaporisateur", "natural", "refill",
@@ -1328,6 +1359,9 @@ def _similar(title: str, cand: str, cand_brand: str = "",
     # 1ж. тот же базовый код, другая цветовая версия (NF0A5GJF-KX7 vs -BRI).
     if _code_conflict(title, cand):
         return False
+    # 1и. артикул с точками (1.198-053.0) у обеих сторон и он разный — другой SKU.
+    if _article_conflict(title, cand):
+        return False
     # 1з. фланкер аромата (Eros → Eros Energy/Flame) — другой парфюм.
     if _flanker_conflict(title, cand):
         return False
@@ -1357,6 +1391,10 @@ def _similar(title: str, cand: str, cand_brand: str = "",
     model_match = bool(mt & cmt)
     if not model_match and tv and mt:
         model_match = bool(_model_cores(mt) & _model_cores(cmt))
+    # 4в. волна 8: длинные модельные коды у обеих сторон и они разные —
+    # короткое общее («85s») не делает это тем же товаром.
+    if model_match and _long_code_conflict(mt, cmt):
+        model_match = False
     st = size_tokens(title, tv)
     if st:
         cs = size_tokens(cand, tv)

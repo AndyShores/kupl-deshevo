@@ -73,6 +73,16 @@ def main():
             "city_asked INTEGER NOT NULL DEFAULT 0)")
         con.execute("INSERT INTO user_prefs(user_id, city, city_asked) "
                     "VALUES(1,'Казань',0)")
+        # старая таблица watches без колонки drop_pct
+        con.execute(
+            "CREATE TABLE watches(id INTEGER PRIMARY KEY AUTOINCREMENT, "
+            "user_id INTEGER NOT NULL, nm INTEGER NOT NULL, "
+            "base_price_u INTEGER NOT NULL, last_price_u INTEGER, "
+            "created_ts REAL NOT NULL, updated_ts REAL NOT NULL, "
+            "UNIQUE(user_id, nm))")
+        con.execute("INSERT INTO watches(user_id, nm, base_price_u, "
+                    "last_price_u, created_ts, updated_ts) "
+                    "VALUES(1, 111, 100000, 100000, 1, 1)")
         con.commit()
         con.close()
         config.DB_FILE = legacy
@@ -80,9 +90,18 @@ def main():
         con = sqlite3.connect(str(legacy))
         cols = [r[1] for r in con.execute(
             "PRAGMA table_info(user_prefs)").fetchall()]
+        wcols = [r[1] for r in con.execute(
+            "PRAGMA table_info(watches)").fetchall()]
         con.close()
         check("миграция: добавлена колонка watch_drop_pct",
               "watch_drop_pct" in cols, cols)
+        check("миграция: в watches добавлена колонка drop_pct",
+              "drop_pct" in wcols, wcols)
+        check("миграция: старая подписка сохранилась, drop_pct = NULL",
+              store.watch_list() == [{"user_id": 1, "nm": 111,
+                                      "base_price_u": 100000,
+                                      "last_price_u": 100000,
+                                      "drop_pct": None}])
         check("миграция: старые данные сохранены (город)",
               store.user_city_get(1) == "Казань")
         check("миграция: старый пользователь получает стандарт 10%",
@@ -247,11 +266,151 @@ def main():
               len(m.sent) == 1
               and "Порог снижения цены: 8%" in m.sent[0][0], m.sent)
 
+        # --- 6b. Порог на конкретную подписку ---
+        check("_sub_threshold_pct: свой порог подписки приоритетнее общего",
+              bot._sub_threshold_pct(U1, 5.0) == 5.0
+              and bot._sub_threshold_pct(U1, None) == 8.0)
+        store.watch_add(U1, 734458915, 100000)
+        store.ozon_watch_add(U1, 12345, 200000)
+        store.avito_watch_add(U1, 555, "https://avito.ru/1", 300000)
+        store.yandex_watch_add(U1, "777", "https://market.yandex.ru/1",
+                               400000)
+        store.watch_add(U2, 999, 50000)
+        m = _Msg(U1)
+        run(bot.cmd_threshold(m, SimpleNamespace(args="5 734458915")))
+        wb_row = [w for w in store.watch_list()
+                  if w["user_id"] == U1 and w["nm"] == 734458915][0]
+        check("подписка WB: /порог 5 <артикул> → drop_pct=5",
+              wb_row["drop_pct"] == 5.0 and "5%" in m.sent[0][0], wb_row)
+        check("общий порог пользователя не изменился",
+              store.user_drop_pct_get(U1) == 8.0)
+        check("_sub_threshold_pct для подписки WB = 5",
+              bot._sub_threshold_pct(U1, wb_row["drop_pct"]) == 5.0)
+        check("_watch_pct_info: свой порог WB = (5%, True)",
+              bot._watch_pct_info(U1, "wb", 734458915) == (5.0, True))
+        m = _Msg(U1)
+        run(bot.cmd_threshold(m, SimpleNamespace(args="15 123 456")))
+        check("лишние слова (/порог 15 123 456): отказ",
+              "Слишком много слов" in m.sent[0][0]
+              and store.user_drop_pct_get(U1) == 8.0)
+        oz_row = [w for w in store.ozon_watch_list()
+                  if w["user_id"] == U1 and w["sku"] == 12345][0]
+        av_row = [w for w in store.avito_watch_list()
+                  if w["user_id"] == U1 and w["item_id"] == 555][0]
+        ym_row = [w for w in store.yandex_watch_list()
+                  if w["user_id"] == U1 and w["item_id"] == "777"][0]
+        check("другие подписки не затронуты (drop_pct NULL)",
+              oz_row["drop_pct"] is None and av_row["drop_pct"] is None
+              and ym_row["drop_pct"] is None)
+        m = _Msg(U1)
+        run(bot.cmd_threshold(m, SimpleNamespace(args="20 ozon:12345")))
+        oz_row = [w for w in store.ozon_watch_list()
+                  if w["user_id"] == U1 and w["sku"] == 12345][0]
+        check("подписка Ozon: /порог 20 ozon:12345 → drop_pct=20",
+              oz_row["drop_pct"] == 20.0, oz_row)
+        m = _Msg(U1)
+        run(bot.cmd_threshold(m, SimpleNamespace(args="15 avito:555")))
+        av_row = store.avito_watch_get(U1, 555)
+        check("подписка Авито: /порог 15 avito:555 → drop_pct=15",
+              av_row["drop_pct"] == 15.0, av_row)
+        m = _Msg(U1)
+        run(bot.cmd_threshold(m, SimpleNamespace(args="25 ym:777")))
+        ym_row = store.yandex_watch_get(U1, "777")
+        check("подписка ЯМ: /порог 25 ym:777 → drop_pct=25",
+              ym_row["drop_pct"] == 25.0, ym_row)
+        # смена общего порога не трогает индивидуальные
+        m = _Msg(U1)
+        run(bot.cmd_threshold(m, SimpleNamespace(args="12")))
+        wb_row = [w for w in store.watch_list()
+                  if w["user_id"] == U1 and w["nm"] == 734458915][0]
+        check("смена общего порога не сбрасывает индивидуальный",
+              wb_row["drop_pct"] == 5.0
+              and store.user_drop_pct_get(U1) == 12.0)
+        # без префикса по однозначному коду
+        m = _Msg(U1)
+        run(bot.cmd_threshold(m, SimpleNamespace(args="7 555")))
+        check("без префикса (код уникален): порог подписки Авито = 7",
+              store.avito_watch_get(U1, 555)["drop_pct"] == 7.0)
+        # несуществующая подписка
+        m = _Msg(U1)
+        run(bot.cmd_threshold(m, SimpleNamespace(args="7 000000")))
+        check("несуществующий код: отказ, порог не создан",
+              "Не нашёл подписку" in m.sent[0][0])
+        # чужая подписка недоступна
+        m = _Msg(U1)
+        run(bot.cmd_threshold(m, SimpleNamespace(args="7 999")))
+        u2_row = [w for w in store.watch_list()
+                  if w["user_id"] == U2 and w["nm"] == 999][0]
+        check("чужая подписка не найдена и не изменена",
+              "Не нашёл подписку" in m.sent[0][0]
+              and u2_row["drop_pct"] is None)
+        # неверный префикс площадки
+        m = _Msg(U1)
+        run(bot.cmd_threshold(m, SimpleNamespace(args="7 ebay:555")))
+        check("неизвестный префикс площадки: отказ",
+              "Не понял площадку" in m.sent[0][0])
+        # неверный диапазон при указании подписки
+        m = _Msg(U1)
+        run(bot.cmd_threshold(m, SimpleNamespace(args="0 734458915")))
+        wb_row = [w for w in store.watch_list()
+                  if w["user_id"] == U1 and w["nm"] == 734458915][0]
+        check("порог 0 для подписки: отказ, значение не изменено",
+              wb_row["drop_pct"] == 5.0 and "от 1 до 90" in m.sent[0][0])
+        # коллизия кода на двух площадках
+        store.watch_add(U1, 123, 10000)
+        store.ozon_watch_add(U1, 123, 20000)
+        m = _Msg(U1)
+        run(bot.cmd_threshold(m, SimpleNamespace(args="9 123")))
+        wb123 = [w for w in store.watch_list()
+                 if w["user_id"] == U1 and w["nm"] == 123][0]
+        oz123 = [w for w in store.ozon_watch_list()
+                 if w["user_id"] == U1 and w["sku"] == 123][0]
+        check("код на двух площадках: просьба уточнить префикс",
+              "нескольких площадках" in m.sent[0][0]
+              and wb123["drop_pct"] is None and oz123["drop_pct"] is None)
+        m = _Msg(U1)
+        run(bot.cmd_threshold(m, SimpleNamespace(args="9 wb:123")))
+        wb123 = [w for w in store.watch_list()
+                 if w["user_id"] == U1 and w["nm"] == 123][0]
+        oz123 = [w for w in store.ozon_watch_list()
+                 if w["user_id"] == U1 and w["sku"] == 123][0]
+        check("с префиксом wb:123 — изменена только WB",
+              wb123["drop_pct"] == 9.0 and oz123["drop_pct"] is None)
+        # повторная подписка (upsert) сохраняет индивидуальный порог
+        store.watch_add(U1, 734458915, 90000)
+        wb_row = [w for w in store.watch_list()
+                  if w["user_id"] == U1 and w["nm"] == 734458915][0]
+        check("повторная подписка сохраняет свой порог",
+              wb_row["drop_pct"] == 5.0 and wb_row["base_price_u"] == 90000)
+        # сброс индивидуального порога
+        m = _Msg(U1)
+        run(bot.cmd_threshold(m, SimpleNamespace(args="сброс 734458915")))
+        wb_row = [w for w in store.watch_list()
+                  if w["user_id"] == U1 and w["nm"] == 734458915][0]
+        check("/порог сброс <код>: drop_pct = NULL, действует общий 12%",
+              wb_row["drop_pct"] is None
+              and bot._sub_threshold_pct(U1, wb_row["drop_pct"]) == 12.0)
+        check("_watch_pct_info после сброса: (12%, False)",
+              bot._watch_pct_info(U1, "wb", 734458915) == (12.0, False))
+        # показ своих порогов в /порог без аргумента
+        m = _Msg(U1)
+        run(bot.cmd_threshold(m, SimpleNamespace(args=None)))
+        check("/порог без аргумента показывает свои пороги подписок",
+              "Свои пороги" in m.sent[0][0] and "20%" in m.sent[0][0]
+              and "12%" in m.sent[0][0])
+        # /мои_подписки показывает порог подписки и пометку «свой»
+        m = _Msg(U1)
+        run(bot.cmd_mysubs(m))
+        check("/мои_подписки: порог 20% (свой) и общий 12%",
+              "порог 20% (свой)" in m.sent[0][0]
+              and "порог 12%" in m.sent[0][0], m.sent[0][0])
+
         # --- 7. Исходники и регистрация ---
         src = open(os.path.join(REPO, "bot.py"), encoding="utf-8").read()
-        n_pct = src.count('pct = _drop_threshold_pct(w["user_id"])')
+        n_pct = src.count(
+            'pct = _sub_threshold_pct(w["user_id"], w.get("drop_pct"))')
         n_notify = src.count("if _watch_should_notify(price_u, base, pct):")
-        check("watch_loop: порог по пользователю на 4 площадках",
+        check("watch_loop: порог по подписке на 4 площадках",
               n_pct == 4, n_pct)
         check("watch_loop: проверка через _watch_should_notify на 4 площадках",
               n_notify == 4, n_notify)

@@ -59,6 +59,7 @@ CREATE TABLE IF NOT EXISTS watches(
     nm INTEGER NOT NULL,
     base_price_u INTEGER NOT NULL,
     last_price_u INTEGER,
+    drop_pct REAL,
     created_ts REAL NOT NULL,
     updated_ts REAL NOT NULL,
     UNIQUE(user_id, nm)
@@ -89,6 +90,7 @@ CREATE TABLE IF NOT EXISTS ozon_watches(
     sku INTEGER NOT NULL,
     base_price_u INTEGER NOT NULL,
     last_price_u INTEGER,
+    drop_pct REAL,
     created_ts REAL NOT NULL,
     updated_ts REAL NOT NULL,
     UNIQUE(user_id, sku)
@@ -136,6 +138,7 @@ CREATE TABLE IF NOT EXISTS avito_watches(
     url TEXT NOT NULL,
     base_price_u INTEGER NOT NULL,
     last_price_u INTEGER,
+    drop_pct REAL,
     created_ts REAL NOT NULL,
     updated_ts REAL NOT NULL,
     UNIQUE(user_id, item_id)
@@ -147,6 +150,7 @@ CREATE TABLE IF NOT EXISTS yandex_watches(
     url TEXT NOT NULL,
     base_price_u INTEGER NOT NULL,
     last_price_u INTEGER,
+    drop_pct REAL,
     created_ts REAL NOT NULL,
     updated_ts REAL NOT NULL,
     UNIQUE(user_id, item_id)
@@ -240,6 +244,14 @@ def init_db() -> None:
         if cols and "watch_drop_pct" not in cols:
             con.execute("ALTER TABLE user_prefs "
                         "ADD COLUMN watch_drop_pct REAL")
+        # Миграция 16.12.2026: индивидуальный порог на конкретную подписку
+        # (NULL — берётся порог пользователя, затем стандарт config).
+        for _t in ("watches", "ozon_watches", "avito_watches",
+                   "yandex_watches"):
+            cols = [r[1] for r in con.execute(
+                "PRAGMA table_info(%s)" % _t).fetchall()]
+            if cols and "drop_pct" not in cols:
+                con.execute("ALTER TABLE %s ADD COLUMN drop_pct REAL" % _t)
         con.commit()
     finally:
         con.close()
@@ -454,12 +466,13 @@ def watch_list() -> list[dict]:
     con = db()
     try:
         rows = con.execute(
-            "SELECT user_id, nm, base_price_u, last_price_u FROM watches"
+            "SELECT user_id, nm, base_price_u, last_price_u, drop_pct "
+            "FROM watches"
         ).fetchall()
     finally:
         con.close()
-    return [dict(zip(("user_id", "nm", "base_price_u", "last_price_u"), r))
-            for r in rows]
+    keys = ("user_id", "nm", "base_price_u", "last_price_u", "drop_pct")
+    return [dict(zip(keys, r)) for r in rows]
 
 
 def watch_update(user_id: int, nm: int, last_price_u: int) -> None:
@@ -510,12 +523,13 @@ def ozon_watch_list() -> list[dict]:
     con = db()
     try:
         rows = con.execute(
-            "SELECT user_id, sku, base_price_u, last_price_u FROM ozon_watches"
+            "SELECT user_id, sku, base_price_u, last_price_u, drop_pct "
+            "FROM ozon_watches"
         ).fetchall()
     finally:
         con.close()
-    return [dict(zip(("user_id", "sku", "base_price_u", "last_price_u"), r))
-            for r in rows]
+    keys = ("user_id", "sku", "base_price_u", "last_price_u", "drop_pct")
+    return [dict(zip(keys, r)) for r in rows]
 
 
 def ozon_watch_update(user_id: int, sku: int, last_price_u: int) -> None:
@@ -614,11 +628,12 @@ def avito_watch_list() -> list[dict]:
     con = db()
     try:
         rows = con.execute(
-            "SELECT user_id, item_id, url, base_price_u, last_price_u "
-            "FROM avito_watches").fetchall()
+            "SELECT user_id, item_id, url, base_price_u, last_price_u, "
+            "drop_pct FROM avito_watches").fetchall()
     finally:
         con.close()
-    keys = ("user_id", "item_id", "url", "base_price_u", "last_price_u")
+    keys = ("user_id", "item_id", "url", "base_price_u", "last_price_u",
+            "drop_pct")
     return [dict(zip(keys, r)) for r in rows]
 
 
@@ -626,14 +641,15 @@ def avito_watch_get(user_id: int, item_id: int) -> dict | None:
     con = db()
     try:
         row = con.execute(
-            "SELECT user_id, item_id, url, base_price_u, last_price_u "
-            "FROM avito_watches WHERE user_id=? AND item_id=?",
+            "SELECT user_id, item_id, url, base_price_u, last_price_u, "
+            "drop_pct FROM avito_watches WHERE user_id=? AND item_id=?",
             (user_id, item_id)).fetchone()
     finally:
         con.close()
     if not row:
         return None
-    keys = ("user_id", "item_id", "url", "base_price_u", "last_price_u")
+    keys = ("user_id", "item_id", "url", "base_price_u", "last_price_u",
+            "drop_pct")
     return dict(zip(keys, row))
 
 
@@ -689,11 +705,12 @@ def yandex_watch_list() -> list[dict]:
     con = db()
     try:
         rows = con.execute(
-            "SELECT user_id, item_id, url, base_price_u, last_price_u "
-            "FROM yandex_watches").fetchall()
+            "SELECT user_id, item_id, url, base_price_u, last_price_u, "
+            "drop_pct FROM yandex_watches").fetchall()
     finally:
         con.close()
-    keys = ("user_id", "item_id", "url", "base_price_u", "last_price_u")
+    keys = ("user_id", "item_id", "url", "base_price_u", "last_price_u",
+            "drop_pct")
     return [dict(zip(keys, r)) for r in rows]
 
 
@@ -701,14 +718,15 @@ def yandex_watch_get(user_id: int, item_id: str) -> dict | None:
     con = db()
     try:
         row = con.execute(
-            "SELECT user_id, item_id, url, base_price_u, last_price_u "
-            "FROM yandex_watches WHERE user_id=? AND item_id=?",
+            "SELECT user_id, item_id, url, base_price_u, last_price_u, "
+            "drop_pct FROM yandex_watches WHERE user_id=? AND item_id=?",
             (user_id, str(item_id))).fetchone()
     finally:
         con.close()
     if not row:
         return None
-    keys = ("user_id", "item_id", "url", "base_price_u", "last_price_u")
+    keys = ("user_id", "item_id", "url", "base_price_u", "last_price_u",
+            "drop_pct")
     return dict(zip(keys, row))
 
 
@@ -982,6 +1000,34 @@ def user_drop_pct_set(user_id: int, pct: float | None) -> None:
             "watch_drop_pct=excluded.watch_drop_pct",
             (user_id, None if pct is None else float(pct)))
         con.commit()
+    finally:
+        con.close()
+
+
+# таблица/колонка/тип id для порога конкретной подписки
+WATCH_ID_TABLES = {
+    "wb": ("watches", "nm", int),
+    "ozon": ("ozon_watches", "sku", int),
+    "avito": ("avito_watches", "item_id", int),
+    "yandex": ("yandex_watches", "item_id", str),
+}
+
+
+def watch_drop_pct_set(user_id: int, platform: str, item_id,
+                       pct: float | None) -> int:
+    """Порог конкретной подписки; None — вернуть общий порог пользователя.
+
+    Возвращает число изменённых подписок (0 — подписка не найдена).
+    """
+    table, col, cast = WATCH_ID_TABLES[platform]
+    value = cast(item_id)
+    con = db()
+    try:
+        cur = con.execute(
+            "UPDATE %s SET drop_pct=? WHERE user_id=? AND %s=?" % (table, col),
+            (None if pct is None else float(pct), user_id, value))
+        con.commit()
+        return cur.rowcount
     finally:
         con.close()
 

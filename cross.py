@@ -1261,6 +1261,9 @@ def _gender_conflict(title: str, cand: str) -> bool:
     # Ноль с любой стороны — допустимая асимметрия
     if gt is None or gc is None:
         return False
+    # ОДИНАКОВЫЙ пол — не конфликт (оба Pour Homme = тот же товар)
+    if gt == gc:
+        return False
     # Разные значения пола → разные товары
     return True
 

@@ -592,6 +592,57 @@ _LINE_NOISE = {"with", "from", "care", "skin", "face", "eyes", "eye", "hair",
     "highlighter", "blush", "perfume"}
 
 
+# Англо-русский канон значимых слов (волна 5F, 16.12.2026). Площадки пишут
+# один и тот же товар на разных языках: WB — «Water for removing», Ozon —
+# «Вода для снятия макияжа»; WB — «Filler Hyaluronic Acid and PDR», Ozon —
+# «Филлер … с гиалуроновой кислотой и ПДРН+». Без словаря строгий гейт названия
+# требует от кандидата буквально латинское слово и честно отказывается от
+# верного совпадения. Канон — латинский токен; русские словоформы и латинские
+# варианты написания сводятся к нему. Словарь УЗКИЙ: только термины с
+# однозначным переводом (крем/сыворотка и прочие формы — в _COSMETIC_FORM).
+_TERM_CANON = {
+    # состав/назначение косметики
+    "water": "water", "aqua": "water",
+    "вода": "water", "воды": "water", "водой": "water", "воде": "water",
+    "водный": "water", "водная": "water", "водное": "water",
+    "removing": "removing", "remove": "removing",
+    "снятия": "removing", "снятие": "removing", "снятию": "removing",
+    "снять": "removing", "снимающий": "removing",
+    "удаления": "removing", "удаление": "removing",
+    "filler": "filler", "филлер": "filler", "филлера": "filler",
+    "филлером": "filler", "филлере": "filler",
+    "hyaluronic": "hyaluronic", "hyaluron": "hyaluronic",
+    "hyaluronik": "hyaluronic", "hyaluronate": "hyaluronic",
+    "гиалуроновой": "hyaluronic", "гиалуроновая": "hyaluronic",
+    "гиалуроновый": "hyaluronic", "гиалуроновым": "hyaluronic",
+    "гиалуроновое": "hyaluronic", "гиалуронат": "hyaluronic",
+    "гиалуроната": "hyaluronic",
+    "acid": "acid", "кислотой": "acid", "кислота": "acid",
+    "кислоты": "acid", "кислотный": "acid", "кислотная": "acid",
+    "pdr": "pdr", "pdrn": "pdr", "пдрн": "pdr", "пдр": "pdr",
+    "micellar": "micellar", "мицеллярная": "micellar",
+    "мицеллярный": "micellar", "мицеллярное": "micellar",
+    "мицеллярной": "micellar", "мицеллярка": "micellar",
+    "aloe": "aloe", "алоэ": "aloe",
+    "moisturizing": "moisturizing", "moisturising": "moisturizing",
+    "увлажняющая": "moisturizing", "увлажняющий": "moisturizing",
+    "увлажняющее": "moisturizing", "увлажняющим": "moisturizing",
+    "увлажнение": "moisturizing", "увлажнения": "moisturizing",
+    "nourishing": "nourishing", "питательная": "nourishing",
+    "питательный": "nourishing", "питательное": "nourishing",
+    "питание": "nourishing", "питания": "nourishing",
+    "cleansing": "cleansing", "очищающая": "cleansing",
+    "очищающий": "cleansing", "очищающее": "cleansing",
+    "очищение": "cleansing", "очищения": "cleansing",
+    # одежда
+    "hooded": "hooded", "hood": "hooded", "капюшоном": "hooded",
+    "капюшон": "hooded", "капюшона": "hooded",
+    "down": "down", "пух": "down", "пуховый": "down",
+    "пуховая": "down", "пуховое": "down", "пухом": "down",
+    "ultra": "ultra", "ультра": "ultra",
+}
+
+
 def _garment_types(text: str) -> set[str]:
     """Классы изделий, названные в тексте (outerwear/pants/dress/shoes…)."""
     out: set[str] = set()
@@ -603,10 +654,18 @@ def _garment_types(text: str) -> set[str]:
 
 
 def _syn_normalize(text: str) -> str:
-    """Тип изделия → канонический id: «куртка»/«пуховик»/«jacket» → outerwear."""
+    """Тип изделия → канонический id: «куртка»/«пуховик»/«jacket» → outerwear.
+
+    Волна 5F: плюс англо-русский канон значимых терминов (_TERM_CANON):
+    «вода для снятия макияжа» → «water removing», «филлер с гиалуроновой
+    кислотой и ПДРН» → «filler hyaluronic acid pdr».
+    """
     def rep(m):
         w = m.group(0).lower().replace("ё", "е")
-        return _GARMENT_CANON.get(w, m.group(0))
+        g = _GARMENT_CANON.get(w)
+        if g:
+            return g
+        return _TERM_CANON.get(w, m.group(0))
     return re.sub(r"[A-Za-zА-Яа-яЁё]+", rep, text or "")
 
 
@@ -774,6 +833,12 @@ def _soft_similar(title: str, cand: str) -> bool:
     return avito_api.is_similar(title, cand)
 
 
+def _head_latin(text: str) -> str:
+    """Первое латинское слово названия (обычно бренд: uniqlo, nike, garnier)."""
+    words = _LATIN_WORD_RE.findall((text or "").lower())
+    return words[0] if words else ""
+
+
 def _strict_title_match(title: str, cand: str) -> bool:
     """Для товара БЕЗ модели: кандидат повторяет все значимые слова исходного
     названия (стемы терпят падежи), кроме категории/цветов/спеков из
@@ -788,12 +853,26 @@ def _strict_title_match(title: str, cand: str) -> bool:
     «другой товар» — но требовать совпадения остальных слов всё равно нужно
     (иначе «Nike Windrunner Hooded» ≡ «Nike Windrunner Loose UV» — разные
     модели одной линейки).
+
+    Волна 5F: значимые слова сверяются после англо-русского канона
+    (_TERM_CANON) — «Water for removing» ≡ «Вода для снятия макияжа»,
+    «Filler Hyaluronic Acid and PDR» ≡ «Филлер … с гиалуроновой кислотой и
+    ПДРН+». Бренд источника, стоящий ПЕРВЫМ латинским словом названия,
+    кандидат вправе не повторять: Ozon держит бренд в поле brand, а не в
+    заголовке («uniqlo Ultra Light Down Jacket» ↔ «Пуховик Ultra Light Down
+    486171»). Послабка не действует, когда первое латинское слово — часть
+    линейки: у Nike оно есть у обеих сторон, поэтому «Hooded» vs «Loose UV»
+    по-прежнему разные товары.
     """
     bare_t = _strip_parens(title)
     sig = _sig_words(_syn_normalize(bare_t)) - _GATE_SKIP
     if len(sig) < 2:
         return True
     cl = _syn_normalize(_strip_parens(cand)).lower()
+    head = _head_latin(bare_t)
+    if head in sig and head in brand_tokens(bare_t) and head not in cl \
+            and len(sig) > 2:
+        sig.discard(head)
     return all(_stem(w) in cl for w in sig)
 
 

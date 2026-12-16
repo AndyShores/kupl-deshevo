@@ -470,7 +470,17 @@ _TITLE_FLUFF = {"дома", "дом", "квартиры", "офиса", "дач�
                 "мужской", "мужские", "мужская", "мужской", "мужчинам",
                 "женский", "женские", "женская", "женщинам", "унисекс",
                 "unisex", "лифтинг", "уход", "ухода", "уходом",
-                "омоложение", "объем", "объём", "штуки", "штук"}
+                "омоложение", "объем", "объём", "штуки", "штук",
+                # Волна 5F: служебные английские слова заголовков WB. В русском
+                # заголовке Ozon их не бывает, а требовать их буквально —
+                # гарантированный отказ на верной паре («… with hood» vs
+                # «… с капюшоном»). Смысла товара эти слова не несут.
+                "with", "from", "into", "over", "without", "your", "yours",
+                "more", "most", "best", "free", "only", "also", "than",
+                "when", "what", "which", "while", "each", "other", "this",
+                "that", "these", "those", "have", "very", "much", "many",
+                "both", "about", "after", "before", "during", "made", "make",
+                "using", "size", "type", "color"}
 _SIG_WORD_RE = re.compile(r"[a-zа-яё]{4,}", re.I)
 
 
@@ -665,6 +675,12 @@ def _syn_normalize(text: str) -> str:
         g = _GARMENT_CANON.get(w)
         if g:
             return g
+        f = _COSMETIC_FORM.get(w)
+        if f:
+            # форма косметики тоже двуязычна: «крем» ≡ «cream», «сыворотка» ≡
+            # «serum» — иначе английский заголовок WB требует от русского
+            # заголовка Ozon буквальное «cream» (данные инвентаря 16.12).
+            return f
         return _TERM_CANON.get(w, m.group(0))
     return re.sub(r"[A-Za-zА-Яа-яЁё]+", rep, text or "")
 

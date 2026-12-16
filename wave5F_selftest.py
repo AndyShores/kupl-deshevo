@@ -88,6 +88,18 @@ def main():
           cross._head_latin("Куртка (Night Sky) The North Face") == "night")
 
     say()
+    say("== 5F-2: форма косметики и служебные английские слова ==")
+    check("«крем» ≡ «cream» (крем Olay Regenerist 48 г ↔ Olay Regenerist cream 48 g)",
+          sim("Крем Olay Regenerist 48 г",
+              "Olay Regenerist cream 48 g"))
+    check("«with hood» ≡ «с капюшоном»",
+          sim("Куртка Nike Windrunner with hood",
+              "Куртка Nike Windrunner с капюшоном"))
+    check("служебные слова не отменяют разницу моделей: Loose UV ≠ Hooded",
+          not sim("Куртка Nike Windrunner Hooded",
+                  "Куртка Nike Windrunner Loose UV Woven full-zip jacket"))
+
+    say()
     say("== прежние волны не тронуты ==")
     check("Greenland Winter Parka: куртка ≡ парка",
           sim("Куртка Greenland Winter Parka W 575 (Night Sky)",

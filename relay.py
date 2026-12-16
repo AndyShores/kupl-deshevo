@@ -445,6 +445,14 @@ async def _apply_dom_cookies(tab: dict, payload: list[dict]) -> None:
     Один запрос на куку; url-форма либо domain+path — как собрал cookie_payload.
     Ошибки навешивает вызывающий (фолбэк: работаем без куки).
     """
+    # Network.setCookie надёжнее вызывать при включённом домене Network этой
+    # сессии; в остальном релей домены не включает, поэтому включаем здесь и
+    # best-effort: не включился — всё равно пробуем ставить куки.
+    try:
+        await _cdp.send("Network.enable", {},
+                        session_id=tab["session_id"], timeout=15)
+    except Exception as e:
+        log.info("relay: Network.enable не сработал (%s)", e)
     for c in payload:
         params = {"name": c["name"], "value": c["value"]}
         if "url" in c:

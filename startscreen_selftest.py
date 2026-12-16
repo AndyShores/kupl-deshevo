@@ -2,7 +2,8 @@
 """Самотест стартового экрана (16.12.2026).
 
 Проверяет:
-  1) стартовое сообщение короткое, с корректным HTML и спойлером команд;
+  1) стартовое сообщение короткое, с корректным HTML и разворачивающимся
+     блоком команд (blockquote expandable, не скрывающий tg-spoiler);
   2) инлайн-кнопки (4 шт., callback_data <= 64 байт) и их обработчики;
   3) cmd_start/cmd_help отправляют новый экран с клавиатурой;
   4) знакомство с городом (первый /start) не сломано;
@@ -36,19 +37,22 @@ def check(name, ok, detail=""):
                          (" :: " + str(detail)) if detail and not ok else ""))
 
 
-ALLOWED_TAGS = {"b", "i", "code", "tg-spoiler"}
+ALLOWED_TAGS = {"b", "i", "code", "blockquote"}
 
 
 def html_ok(text):
     """Строгий разбор разрешённых Telegram-HTML тегов."""
     stack = []
     for t in re.findall(r"<[^>]*>", text):
-        m = re.fullmatch(r"<(/?)([a-z-]+)>", t)
+        m = re.fullmatch(r"<(/?)([a-z-]+)(?:\s+([a-z]+))?>", t)
         if not m:
             return False, "плохой тег " + t
-        closing, name = m.group(1), m.group(2)
+        closing, name, attr = m.group(1), m.group(2), m.group(3)
         if name not in ALLOWED_TAGS:
             return False, "неизвестный тег " + t
+        if attr and not (name == "blockquote" and attr == "expandable"
+                         and not closing):
+            return False, "лишний атрибут " + t
         if closing:
             if not stack or stack[-1] != name:
                 return False, "несбалансированный " + t
@@ -66,9 +70,12 @@ def html_ok(text):
 
 
 # --- 1. Главный текст ---
-main_visible = bot.START_TEXT.split("<tg-spoiler>")[0]
-check("START_TEXT: есть спойлер", "<tg-spoiler>" in bot.START_TEXT
-      and bot.START_TEXT.rstrip().endswith("</tg-spoiler>"))
+main_visible = bot.START_TEXT.split("<blockquote expandable>")[0]
+check("START_TEXT: разворачивающийся блок (blockquote expandable)",
+      "<blockquote expandable>" in bot.START_TEXT
+      and bot.START_TEXT.rstrip().endswith("</blockquote>"))
+check("START_TEXT: скрывающего tg-spoiler нет",
+      "<tg-spoiler>" not in bot.START_TEXT)
 check("START_TEXT: общий размер <= 1024", len(bot.START_TEXT) <= 1024,
       len(bot.START_TEXT))
 check("START_TEXT: видимая часть <= 500", len(main_visible) <= 500,

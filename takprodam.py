@@ -305,6 +305,28 @@ def _core_tokens(text: str) -> set[str]:
     return out
 
 
+_side_cache: dict[str, tuple[set[str], set[str], set[str]]] = {}
+
+
+def _side(title: str) -> tuple[set[str], set[str], set[str]]:
+    """Ядро/бренды/модели названия с мемоизацией.
+
+    Каталог партнёра перебирается на каждый вывод сравнения (до 4000 карточек),
+    поэтому регекспы считаются один раз на тайтл, а не на каждый клик.
+    """
+    hit = _side_cache.get(title)
+    if hit is not None:
+        return hit
+    import cross
+
+    hit = (_core_tokens(title), cross.brand_tokens(title),
+           set(cross.model_tokens(title)))
+    if len(_side_cache) > 20000:
+        _side_cache.clear()
+    _side_cache[title] = hit
+    return hit
+
+
 def same_product(title: str, offer_title: str) -> bool:
     """Партнёрский оффер — тот же товар, что и наша карточка?
 
@@ -330,18 +352,17 @@ def same_product(title: str, offer_title: str) -> bool:
             return False
     except Exception:
         return False
-    bt = cross.brand_tokens(title)
-    if bt and not (bt & cross.brand_tokens(offer_title)):
+    a, a_brand, a_model = _side(title)
+    b, b_brand, b_model = _side(offer_title)
+    if a_brand and not (a_brand & b_brand):
         return False
-    mt = cross.model_tokens(title)
     # Числа в названиях одежды/косметики — артикул и размер (урок 5E), поэтому
     # индексы без букв не требуем: иначе «Greenland Winter Parka W 575» никогда
     # не совпадёт с партнёрской карточкой без артикула. Буквенно-цифровые
     # модели (s24, n4000) сверяются жёстко.
-    mt_letters = {t for t in mt if any(ch.isalpha() for ch in t)}
-    if mt_letters and not (mt_letters & cross.model_tokens(offer_title)):
+    a_letters = {t for t in a_model if any(ch.isalpha() for ch in t)}
+    if a_letters and not (a_letters & b_model):
         return False
-    a, b = _core_tokens(title), _core_tokens(offer_title)
     if len(a) < 2 or len(b) < 2:
         return False
     inter = len(a & b)

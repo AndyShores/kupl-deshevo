@@ -1243,6 +1243,76 @@ def _modifier_conflict(title: str, cand: str) -> bool:
     return bool(tw - cw or cw - tw)
 
 
+# ---------- Волна 9: состояние, панель ТВ, комплектация «N в 1» ----------
+# Матрица параметров 16.12.2026 (golden/param_matrix_20261216.md) назвала три
+# параметра, которые в живых парах решают «тот же товар или другой», а гейтом
+# не покрывались. Все три правила СИММЕТРИЧНЫЕ: срабатывают, только когда
+# параметр назвали ОБЕ стороны. Однобокость в живых заголовках — норма (WB не
+# пишет «новый», Ozon не пишет панель у QLED-серии), и отказ по ней дал бы
+# ложный different на верной паре.
+_STATE_USED_RE = re.compile(
+    r"восстановленн|востановленн|refurbish|refurb|подержан|"
+    r"б\s*/\s*у\b|активированн", re.I)
+_STATE_NEW_RE = re.compile(
+    r"(?<![а-яё])(?:нов(?:ый|ая|ое|ые|ого|ому)|запечатан\w*|sealed)", re.I)
+_PANEL_RULES = (
+    # Маркеры панели ищем как подстроки: у LG панель вклеена в код модели
+    # («55QNED82A6B»), и граница слова \b там не срабатывает.
+    ("qled", re.compile(r"qled", re.I)),
+    ("oled", re.compile(r"oled", re.I)),
+    ("qned", re.compile(r"qned", re.I)),
+    ("miniled", re.compile(r"mini\s*-?\s*led", re.I)),
+    ("plasma", re.compile(r"plasma", re.I)),
+)
+_KIT_RE = re.compile(r"(?<!\d)(\d{1,2})\s*в\s*1(?!\d)", re.I)
+
+
+def _state_level(text: str) -> int:
+    """Состояние товара: 0 — б/у/восстановленный/активированный, 1 — новый.
+
+    Признак «восстановленный» сильнее «как новый»: если в заголовке есть оба,
+    считаем товар восстановленным (0), иначе пара «восстановленный как новый»
+    против «восстановленный» давала бы разное по пустяку.
+    """
+    t = text or ""
+    if _STATE_USED_RE.search(t):
+        return 0
+    if _STATE_NEW_RE.search(t):
+        return 1
+    return -1
+
+
+def _state_conflict(title: str, cand: str) -> bool:
+    """Новый против восстановленного/б/у — другой товар, не вариация."""
+    a, b = _state_level(title), _state_level(cand)
+    return bool(a >= 0 and b >= 0 and a != b)
+
+
+def _panel_kind(text: str) -> set[str]:
+    t = text or ""
+    return {name for name, rx in _PANEL_RULES if rx.search(t)}
+
+
+def _panel_conflict(title: str, cand: str) -> bool:
+    """Разные типы панели ТВ (QLED против OLED) — разные телевизоры.
+
+    Только в ТВ-контексте: у смартфонов «OLED» в заголовке — характеристика
+    экрана, и там сравнение панелей шум. Срабатывает лишь когда панель
+    названа у обеих сторон.
+    """
+    if not (_tv_like(title) or _tv_like(cand)):
+        return False
+    a, b = _panel_kind(title), _panel_kind(cand)
+    return bool(a and b and not (a & b))
+
+
+def _kit_conflict(title: str, cand: str) -> bool:
+    """Комплектация «N в 1»: блендер 5 в 1 ≠ 8 в 1 — другой набор, другой SKU."""
+    a = {m.group(1) for m in _KIT_RE.finditer(title or "")}
+    b = {m.group(1) for m in _KIT_RE.finditer(cand or "")}
+    return bool(a and b and not (a & b))
+
+
 _WORD_SPLIT_RE = re.compile(r"[^0-9a-zа-я]+")
 
 
@@ -1421,6 +1491,12 @@ def _similar(title: str, cand: str, cand_brand: str = "",
     if s.get("color_affects_identity") and _color_cores(title) and _color_cores(cand):
         if _color_cores(title) != _color_cores(cand):
             return False
+    # 4d. волна 9 (матрица параметров 16.12): состояние товара, тип панели ТВ
+    # и комплектация «N в 1» — разные SKU. Правила симметричные (см. их
+    # определения): однобокое указание параметра отказом не считается.
+    if (_state_conflict(title, cand) or _panel_conflict(title, cand)
+            or _kit_conflict(title, cand)):
+        return False
     # 5. точное совпадение модельного индекса — сильнейший сигнал «same»
     if model_match:
         return True

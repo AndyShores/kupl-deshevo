@@ -250,12 +250,17 @@ _CPU_TOKEN_RE = re.compile(r"\d{2,5}[uhp](?:[hsx0-9])?")
 # Линейки телефонов: «iPhone 17 Pro Max» — это код модели целиком, хотя
 # обычных алфанумерических токенов в нём нет. Без этого смартфон считался
 # «без модели» и сравнение скользило в строгий гейт названия.
+# Волна 6B (16.12.2026): у Honor \d{1,2} обрезало трёхзначные номера («Honor 600
+# Lite» → «honor60»), такого токена нет ни у одной карточки → 5b давал ложный
+# отказ. Для Honor номер бывает трёхзначным, поэтому там \d{2,3}. У galaxy A55
+# номер строго двузначный: \d{2,3} на «Galaxy A556S» давало «galaxya556» и
+# ломало честную пару A55≡A556S — остальные линейки не трогаем.
 _LINE_RE = re.compile(
     r"\b(iphone\s?\d{1,2}(?:\s?(?:pro|max|plus|lite|ultra|mini|e|s)){0,2}"
     r"|redmi\s?note\s?\d{1,2}(?:\s?(?:pro|plus|lite))?"
     r"|galaxy\s?[a-z]\s?\d{1,2}(?:\s?(?:ultra|plus|fe|lite))?"
     r"|pixel\s?\d{1,2}(?:\s?(?:pro|a|xl))?"
-    r"|honor\s?\d{1,2}(?:\s?(?:pro|plus|lite))?"
+    r"|honor\s?\d{2,3}(?:\s?(?:pro|plus|lite))?"
     r"|mate\s?\d{1,2}(?:\s?pro)?)",
     re.I)
 
@@ -993,6 +998,16 @@ def _strict_title_match(title: str, cand: str) -> bool:
     """
     bare_t = _strip_parens(title)
     sig = _sig_words(_syn_normalize(bare_t)) - _GATE_SKIP
+    # Волна 6B (16.12.2026): цвет — опция SKU, а не идентичность, ВЕЗДЕ, где
+    # категория не объявила color_affects_identity и товар не одежда. Иначе
+    # женские формы цвета («черная», «белая») не попадали в _GATE_SKIP и
+    # кандидат другого цвета отбраковывался строгим гейтом. Для одежды
+    # правило прежнее: цветокод — часть модели (решение владельца по курткам
+    # в волне 6A), поэтому там цвет из значимых слов НЕ снимается.
+    _cat = strategies.classify(title=title or "")
+    if not strategies.get(_cat).get("color_affects_identity") \
+            and not _garment_types(title):
+        sig = {w for w in sig if w not in _COLOR_CANON}
     if len(sig) < 2:
         return True
     cl = _syn_normalize(_strip_parens(cand)).lower()

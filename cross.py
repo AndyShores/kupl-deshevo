@@ -499,17 +499,161 @@ _GATE_SKIP = {
 }
 
 
+# Синонимы ТИПА ИЗДЕЛИЯ (волна 5D, 16.12.2026): одну и ту же вещь площадки
+# называют по-разному — «куртка» / «пуховик» / «jacket» у одной модели. Без
+# приведения к канону строгий гейт названия требует от кандидата буквально
+# «куртк», и модель Nuptse не совпадает никогда (кейс: «Куртка The North Face
+# M 1996 Retro Nuptse Jacket» ↔ «Пуховик ... Nuptse Jacket» → diff).
+# Группы намеренно УЗКИЕ: канон объединяет только слова, которыми реально
+# называют одно изделие. Пальто/шуба/дубленка сюда НЕ входят — это отдельные
+# типы, и различие между ними остаётся различием.
+_GARMENT_CANON = {
+    # верхняя одежда (одно изделие, разные слова)
+    "куртка": "outerwear", "куртки": "outerwear", "курточка": "outerwear",
+    "пуховик": "outerwear", "пуховики": "outerwear", "пуховичок": "outerwear",
+    "парка": "outerwear", "парки": "outerwear",
+    "ветровка": "outerwear", "ветровки": "outerwear",
+    "анорак": "outerwear", "бомбер": "outerwear", "бомберы": "outerwear",
+    "плащ": "outerwear", "дождевик": "outerwear",
+    "jacket": "outerwear", "coat": "outerwear", "parka": "outerwear",
+    "windbreaker": "outerwear", "puffer": "outerwear",
+    # брюки/низ
+    "брюки": "pants", "штаны": "pants", "джинсы": "pants",
+    "леггинсы": "pants", "шорты": "pants",
+    "pants": "pants", "trousers": "pants", "jeans": "pants", "shorts": "pants",
+    # платья/юбки: РАЗНЫЕ классы (платье ≠ юбка)
+    "платье": "dress", "платья": "dress", "dress": "dress",
+    "юбка": "skirt", "юбки": "skirt", "skirt": "skirt",
+    # обувь
+    "кроссовки": "shoes", "ботинки": "shoes", "сапоги": "shoes",
+    "туфли": "shoes", "сандалии": "shoes", "кеды": "shoes",
+    "sneakers": "shoes", "boots": "shoes", "shoes": "shoes",
+    # сумки
+    "рюкзак": "backpack", "рюкзаки": "backpack", "backpack": "backpack",
+    "сумка": "handbag", "сумки": "handbag", "handbag": "handbag",
+}
+
+# ФОРМА/назначение косметики (волна 5D). «Крем для глаз Hyalu B5» и «Сыворотка
+# Cicaplast B5» делят бренд и код B5, но это разные товары: код B5 —
+# концентрация пантенола, а не модель. Формы внутри одной функции (духи /
+# парфюмерная / туалетная вода) считаются одной формой намеренно.
+_COSMETIC_FORM = {
+    "крем": "cream", "крема": "cream", "кремом": "cream",
+    "creme": "cream", "cream": "cream",
+    "сыворотка": "serum", "сыворотки": "serum", "serum": "serum",
+    "лосьон": "lotion", "лосьона": "lotion", "lotion": "lotion",
+    "молочко": "lotion",
+    "тоник": "tonic", "тоника": "tonic", "tonic": "tonic", "toner": "tonic",
+    "маска": "mask", "маски": "mask", "mask": "mask", "патчи": "mask",
+    "гель": "gel", "геля": "gel", "gel": "gel",
+    "бальзам": "balm", "бальзама": "balm", "balm": "balm",
+    "масло": "oil", "масла": "oil", "oil": "oil",
+    "скраб": "scrub", "scrub": "scrub", "пилинг": "scrub", "peeling": "scrub",
+    "шампунь": "shampoo", "shampoo": "shampoo",
+    "кондиционер": "conditioner", "conditioner": "conditioner",
+    "пенка": "foam", "пенки": "foam", "мусс": "foam", "mousse": "foam",
+    "foam": "foam", "эмульсия": "emulsion", "emulsion": "emulsion",
+    "спрей": "spray", "spray": "spray",
+    "пудра": "powder", "тушь": "mascara", "помада": "lipstick",
+    "помады": "lipstick", "тени": "eyeshadow", "карандаш": "pencil",
+    "лак": "nailpolish", "консилер": "concealer", "хайлайтер": "highlighter",
+    "румяна": "blush",
+    "духи": "perfume", "парфюмерная": "perfume", "парфюмерный": "perfume",
+    "туалетная": "perfume", "туалетный": "perfume",
+}
+
+# Служебные латинские слова карточек: не имя линейки/модели. Сюда же —
+# латинские названия форм (cream/serum/…): это форма, а не линейка.
+_LINE_NOISE = {"with", "from", "care", "skin", "face", "eyes", "eye", "hair",
+               "body", "spf", "beauty", "flacon", "flac", "грамм"} | {
+    "cream", "serum", "lotion", "tonic", "mask", "gel", "balm", "oil", "scrub",
+    "shampoo", "conditioner", "foam", "mousse", "emulsion", "spray", "powder",
+    "mascara", "lipstick", "eyeshadow", "pencil", "nailpolish", "concealer",
+    "highlighter", "blush", "perfume"}
+
+
+def _garment_types(text: str) -> set[str]:
+    """Классы изделий, названные в тексте (outerwear/pants/dress/shoes…)."""
+    out: set[str] = set()
+    for w in re.findall(r"[a-zа-яё]+", (text or "").lower().replace("ё", "е")):
+        g = _GARMENT_CANON.get(w)
+        if g:
+            out.add(g)
+    return out
+
+
+def _syn_normalize(text: str) -> str:
+    """Тип изделия → канонический id: «куртка»/«пуховик»/«jacket» → outerwear."""
+    def rep(m):
+        w = m.group(0).lower().replace("ё", "е")
+        return _GARMENT_CANON.get(w, m.group(0))
+    return re.sub(r"[A-Za-zА-Яа-яЁё]+", rep, text or "")
+
+
+def _type_conflict(title: str, cand: str) -> bool:
+    """У обеих сторон назван тип изделия, и классы не пересекаются
+    (куртка vs брюки) — заведомо другой товар. Синонимы одного класса
+    (куртка/пуховик/jacket) конфликтом НЕ считаются."""
+    st, ct = _garment_types(title), _garment_types(cand)
+    return bool(st and ct and not (st & ct))
+
+
+def _cosmetic_forms(text: str) -> set[str]:
+    out: set[str] = set()
+    for w in re.findall(r"[a-zа-яё]+", (text or "").lower().replace("ё", "е")):
+        f = _COSMETIC_FORM.get(w)
+        if f:
+            out.add(f)
+    return out
+
+
+def _form_conflict(title: str, cand: str) -> bool:
+    """Разные формы/назначения косметики (крем vs сыворотка) — другой товар.
+    Пересечение форм («крем-гель» vs «крем») конфликтом не считается."""
+    st, ct = _cosmetic_forms(title), _cosmetic_forms(cand)
+    return bool(st and ct and not (st & ct))
+
+
+def _identity_words(text: str) -> set[str]:
+    """Значимые латинские слова названия (кандидаты в имя линейки/модели)."""
+    stop = (avito_api._MODEL_CRITICAL | avito_api._GENERIC | _TECH_NOT_BRAND
+            | _NOT_BRAND_EXTRA | _BRAND_STOP_EXTRA | _LINE_NOISE)
+    low = (text or "").lower().replace("ё", "е")
+    return {w for w in _LATIN_WORD_RE.findall(low) if w not in stop}
+
+
+def _line_conflict(title: str, cand: str) -> bool:
+    """Разные линейки косметики: у каждой стороны своё имя линейки (hyalu vs
+    cicaplast) ИЛИ одна сторона добавляет имя подлинейки из 2+ слов, которого
+    нет у другой («Olay Regenerist» vs «Olay Regenerist Micro Sculpting» —
+    решение владельца 13.12.2026: Micro Sculpting это отдельная линейка, а не
+    базовый Regenerist).
+
+    Гейт применим ТОЛЬКО к косметике (в названии есть слово формы): у техники
+    короткий код — это настоящая модель (MacBook «m5», Galaxy «s3»),
+    и «своё слово» у каждой стороны там норма (RAM/SSD/MacOS).
+    """
+    if not (_cosmetic_forms(title) or _cosmetic_forms(cand)):
+        return False
+    sw, cw = _identity_words(title), _identity_words(cand)
+    left, right = sw - cw, cw - sw
+    if left and right:
+        return True
+    return max(len(left), len(right)) >= 2
+
+
 def _strict_title_match(title: str, cand: str) -> bool:
     """Для товара БЕЗ модели: кандидат повторяет все значимые слова исходного
     названия (стемы терпят падежи), кроме категории/цветов/спеков из
-    _GATE_SKIP. Иначе поиск скатывается в общую категорию: на
+    _GATE_SKIP и синонимов типа изделия (волна 5D: куртка≡пуховик≡jacket у
+    одной модели). Иначе поиск скатывается в общую категорию: на
     «увлажнитель воздуха для дома камин аромадиффузор» выдаёт «просто
     увлажнитель» или «с эффектом пламени» без диффузора (жалоба владельца
     12.12.2026 «вообще другие товары находит»)."""
-    sig = _sig_words(title) - _GATE_SKIP
+    sig = _sig_words(_syn_normalize(title)) - _GATE_SKIP
     if len(sig) < 2:
         return True
-    cl = (cand or "").lower()
+    cl = _syn_normalize(cand).lower()
     return all(_stem(w) in cl for w in sig)
 
 
@@ -641,6 +785,17 @@ def _similar(title: str, cand: str, cand_brand: str = "",
     """
     # 1. категорийные ловушки (состояние/реплика/аксессуар кандидата)
     if _category_gate(title, cand):
+        return False
+    # 1б. разные классы изделий (куртка vs брюки) — заведомо другой товар;
+    # синонимы одного класса (куртка/пуховик/jacket) сюда не попадают.
+    if _type_conflict(title, cand):
+        return False
+    # 1в. разные формы косметики (крем vs сыворотка) — тоже другой товар.
+    if _form_conflict(title, cand):
+        return False
+    # 1г. разные линейки косметики (Hyalu vs Cicaplast, базовый Regenerist vs
+    # Micro Sculpting) — решение владельца: это разные товары.
+    if _line_conflict(title, cand):
         return False
     full = " ".join(x for x in (title, src_spec_text) if x)
     # 2. объёмы памяти (конфликт явных параметров — другая конфигурация)

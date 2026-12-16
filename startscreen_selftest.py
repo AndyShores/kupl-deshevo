@@ -4,7 +4,7 @@
 Проверяет:
   1) стартовое сообщение короткое, с корректным HTML и разворачивающимся
      блоком команд (blockquote expandable, не скрывающий tg-spoiler);
-  2) инлайн-кнопки (4 шт., callback_data <= 64 байт) и их обработчики;
+  2) инлайн-кнопки (5 шт., callback_data <= 64 байт) и их обработчики;
   3) cmd_start/cmd_help отправляют новый экран с клавиатурой;
   4) знакомство с городом (первый /start) не сломано;
   5) тексты кнопок «Как это работает», «Примеры», «Команды», «Город»
@@ -84,19 +84,19 @@ ok, why = html_ok(bot.START_TEXT)
 check("START_TEXT: HTML корректен", ok, why)
 for word in ("Wildberries", "Ozon", "Авито", "Яндекс Маркет"):
     check("START_TEXT: упомянут " + word, word in bot.START_TEXT)
-for cmd in ("/сравнить", "/цена", "/мои_подписки", "/отписаться",
+for cmd in ("/сравнить", "/цена", "/порог", "/мои_подписки", "/отписаться",
             "/city", "/тариф", "/help"):
     check("START_TEXT: команда " + cmd, cmd in bot.START_TEXT)
 
 # --- 2. Клавиатура ---
 kb = bot.start_kb()
 rows = kb.inline_keyboard
-check("start_kb: 2 ряда", len(rows) == 2, len(rows))
+check("start_kb: 3 ряда", len(rows) == 3, len(rows))
 flat = [b for r in rows for b in r]
-check("start_kb: 4 кнопки", len(flat) == 4, len(flat))
+check("start_kb: 5 кнопок", len(flat) == 5, len(flat))
 cbs = [b.callback_data for b in flat]
-check("start_kb: callback_data", cbs == ["s:how", "s:ex", "s:cmd", "s:city"],
-      cbs)
+check("start_kb: callback_data",
+      cbs == ["s:how", "s:ex", "s:cmd", "s:city", "s:pct"], cbs)
 check("start_kb: callback_data <= 64 байт",
       all(cb and len(cb.encode("utf-8")) <= 64 for cb in cbs))
 check("start_kb: подписи не пустые", all((b.text or "").strip() for b in flat))
@@ -111,7 +111,7 @@ ok, why = html_ok(bot.START_HOW_TEXT)
 check("how: упомянуты 4 площадки и слежка",
       all(w in bot.START_HOW_TEXT for w in ("Wildberries", "Ozon", "Авито",
                                             "Яндекс Маркет", "10%")))
-for cmd in ("/сравнить", "/цена", "/мои_подписки", "/отписаться",
+for cmd in ("/сравнить", "/цена", "/порог", "/мои_подписки", "/отписаться",
             "/city", "/тариф", "/help"):
     check("START_COMMANDS_TEXT: " + cmd, cmd in bot.START_COMMANDS_TEXT)
 
@@ -152,8 +152,10 @@ def main():
         "asked": bot.store.user_city_asked,
         "ask_set": bot.store.user_city_ask_set,
         "log": bot.store.event_log,
+        "pct": bot.store.user_drop_pct_get,
     }
-    state = {"city": None, "asked": False, "ask_calls": 0, "events": []}
+    state = {"city": None, "asked": False, "ask_calls": 0, "events": [],
+             "pct": 10.0}
 
     def city_get(uid):
         return state["city"]
@@ -172,6 +174,7 @@ def main():
     bot.store.user_city_asked = city_asked
     bot.store.user_city_ask_set = city_ask_set
     bot.store.event_log = event_log
+    bot.store.user_drop_pct_get = lambda uid: state["pct"]
     try:
         # /start: новый пользователь — короткий экран + вопрос о городе
         m = _Msg(1001)
@@ -243,6 +246,15 @@ def main():
         ok, why = html_ok(msg.sent[0][0]) if msg.sent else (False, "нет текста")
         check("callback s:city: HTML экранирован", ok, why)
 
+        # порог цены: показывается текущий порог пользователя
+        state["pct"] = 15.0
+        msg = _Msg(1009)
+        q = _Query(1009, "s:pct", msg)
+        run(bot.on_start_cb(q))
+        check("callback s:pct: показан порог 15%",
+              q.answers == 1 and len(msg.sent) == 1
+              and "15%" in msg.sent[0][0] and "/порог" in msg.sent[0][0])
+
         # неизвестный callback s:* — просто подтверждаем, ничего не шлём
         msg = _Msg(1008)
         q = _Query(1008, "s:unknown", msg)
@@ -254,6 +266,7 @@ def main():
         bot.store.user_city_asked = orig["asked"]
         bot.store.user_city_ask_set = orig["ask_set"]
         bot.store.event_log = orig["log"]
+        bot.store.user_drop_pct_get = orig["pct"]
 
     # --- 5. Регистрация обработчика в main() ---
     src = open(os.path.join(REPO, "bot.py"), encoding="utf-8").read()

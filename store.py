@@ -185,7 +185,8 @@ CREATE TABLE IF NOT EXISTS tbank_payments(
 CREATE TABLE IF NOT EXISTS user_prefs(
     user_id INTEGER PRIMARY KEY,
     city TEXT,
-    city_asked INTEGER NOT NULL DEFAULT 0
+    city_asked INTEGER NOT NULL DEFAULT 0,
+    watch_drop_pct REAL
 );
 -- Платёжные предпочтения (12.12.2026): e-mail для чека 54-ФЗ (обязателен
 -- для Receipt Т-Банка) и тариф, который ждёт этот e-mail после нажатия кнопки
@@ -232,6 +233,13 @@ def init_db() -> None:
         if cols and "pending_method" not in cols:
             con.execute("ALTER TABLE user_pay_prefs "
                         "ADD COLUMN pending_method TEXT")
+        # Миграция 16.12.2026: персональный порог снижения цены для
+        # watch-уведомлений (NULL — стандарт config.WATCH_DROP_PCT = 10%).
+        cols = [r[1] for r in con.execute(
+            "PRAGMA table_info(user_prefs)").fetchall()]
+        if cols and "watch_drop_pct" not in cols:
+            con.execute("ALTER TABLE user_prefs "
+                        "ADD COLUMN watch_drop_pct REAL")
         con.commit()
     finally:
         con.close()
@@ -943,6 +951,36 @@ def user_city_ask_clear(user_id: int) -> None:
             "INSERT INTO user_prefs(user_id, city, city_asked) "
             "VALUES(?,NULL,0) ON CONFLICT(user_id) DO UPDATE SET city_asked=0",
             (user_id,))
+        con.commit()
+    finally:
+        con.close()
+
+
+# ---------------- порог снижения цены (watch-уведомления, 16.12.2026) ----------------
+
+def user_drop_pct_get(user_id: int) -> float:
+    """Порог снижения цены для уведомлений, %; NULL — стандарт из config."""
+    con = db()
+    try:
+        row = con.execute(
+            "SELECT watch_drop_pct FROM user_prefs WHERE user_id=?",
+            (user_id,)).fetchone()
+    finally:
+        con.close()
+    if row and row[0] is not None:
+        return float(row[0])
+    return float(config.WATCH_DROP_PCT)
+
+
+def user_drop_pct_set(user_id: int, pct: float | None) -> None:
+    """Сохраняет персональный порог; None — вернуть стандартный."""
+    con = db()
+    try:
+        con.execute(
+            "INSERT INTO user_prefs(user_id, watch_drop_pct) VALUES(?,?) "
+            "ON CONFLICT(user_id) DO UPDATE SET "
+            "watch_drop_pct=excluded.watch_drop_pct",
+            (user_id, None if pct is None else float(pct)))
         con.commit()
     finally:
         con.close()

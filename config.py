@@ -180,6 +180,9 @@ REVIEWS_TTL = 24 * 3600
 # --- watch-подписки ---
 WATCH_INTERVAL_SEC = int(os.getenv("WATCH_INTERVAL_SEC", "1800"))  # 30 мин
 WATCH_DROP_PCT = float(os.getenv("WATCH_DROP_PCT", "10"))
+# Допустимый диапазон персонального порога (/порог) в процентах.
+WATCH_DROP_PCT_MIN = float(os.getenv("WATCH_DROP_PCT_MIN", "1"))
+WATCH_DROP_PCT_MAX = float(os.getenv("WATCH_DROP_PCT_MAX", "90"))
 
 # --- тарифы отслеживания (решения владельца 11.12.2026) ---
 # Бесплатно 1 отслеживание; 99 ₽/мес — 5; 299 ₽/мес — безлимит.

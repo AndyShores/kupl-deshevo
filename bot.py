@@ -832,9 +832,12 @@ async def scenario_search(message: Message, query: str) -> None:
 # (blockquote expandable) с командами + инлайн-кнопки с подробностями. Полный
 # текст не теряется — он разложен по кнопкам «Как это работает», «Примеры»,
 # «Команды», «Город» (on_start_cb).
+_DEFAULT_PCT_TXT = "%g" % float(config.WATCH_DROP_PCT)
+
 _START_COMMANDS = (
     "/сравнить &lt;название&gt; — сравнить товар на 4 площадках\n"
     "/цена &lt;артикул&gt; — следить за ценой артикула WB\n"
+    f"/порог &lt;N&gt; — порог снижения цены, % (по умолчанию {_DEFAULT_PCT_TXT})\n"
     "/мои_подписки — что сейчас отслеживается\n"
     "/отписаться — убрать подписку (артикул или все)\n"
     "/city &lt;город&gt; — город для расчёта доставки\n"
@@ -864,8 +867,8 @@ START_HOW_TEXT = (
     "4️⃣ Для объявлений Авито проверю продавца и признаки скама.\n\n"
     "💬 Можно и без ссылки: напиши, что ищешь, например «наушники до 3000», — "
     "соберу топ-5 по цене и топ-3 по рейтингу.\n\n"
-    "🔔 Кнопка «Следить за ценой» или /цена &lt;артикул&gt; — сообщу, когда "
-    "цена упадёт больше чем на 10%.\n"
+    f"🔔 Кнопка «Следить за ценой» или /цена &lt;артикул&gt; — сообщу, когда "
+    f"цена упадёт на выбранный порог (по умолчанию {_DEFAULT_PCT_TXT}%). Настроить: /порог.\n"
     "⚙️ Вердикты считаю по живым ценам, отзывам и нашей истории наблюдений."
 )
 
@@ -879,7 +882,8 @@ START_EXAMPLES_TEXT = (
     "💬 <b>Запрос словами</b>\n"
     "«наушники до 3000» · «пылесос дайсон» · «куртка зимняя мужская»\n\n"
     "🔔 <b>Следить за ценой</b>\n"
-    "Нажми кнопку под карточкой товара — напишу, когда цена упадёт."
+    "Нажми кнопку под карточкой товара — напишу, когда цена упадёт на твой "
+    f"порог (по умолчанию {_DEFAULT_PCT_TXT}%)."
 )
 
 START_COMMANDS_TEXT = "📋 <b>Команды</b>\n\n" + _START_COMMANDS
@@ -892,6 +896,7 @@ def start_kb() -> InlineKeyboardMarkup:
          InlineKeyboardButton(text="💡 Примеры", callback_data="s:ex")],
         [InlineKeyboardButton(text="📋 Команды", callback_data="s:cmd"),
          InlineKeyboardButton(text="📍 Город", callback_data="s:city")],
+        [InlineKeyboardButton(text="🔔 Порог цены", callback_data="s:pct")],
     ])
 
 
@@ -935,8 +940,72 @@ async def cmd_help(message: Message) -> None:
                          disable_web_page_preview=True)
 
 
+async def cmd_threshold(message: Message, command: CommandObject) -> None:
+    """/порог [N | сброс] — порог снижения цены для уведомлений (10% по умолчанию)."""
+    uid = message.from_user.id
+    arg = (command.args or "").strip()
+    lo = float(config.WATCH_DROP_PCT_MIN)
+    hi = float(config.WATCH_DROP_PCT_MAX)
+    cur = _drop_threshold_pct(uid)
+    if not arg:
+        await message.answer(
+            f"🔔 Порог снижения цены: <b>{esc(_fmt_pct(cur))}%</b>.\n"
+            "Напишу, когда цена упадёт минимум на этот процент от базовой "
+            "(цены в момент подписки).\n\n"
+            f"Изменить: <code>/порог 15</code> (целое от {esc(_fmt_pct(lo))} "
+            f"до {esc(_fmt_pct(hi))}%).\n"
+            f"Вернуть стандартный ({esc(_fmt_pct(config.WATCH_DROP_PCT))}%): "
+            "<code>/порог сброс</code>.",
+            parse_mode=ParseMode.HTML)
+        return
+    if arg.lower() in ("сброс", "reset", "стандарт", "default"):
+        store.user_drop_pct_set(uid, None)
+        await message.answer(
+            "🔔 Порог сброшен к стандартному: "
+            f"<b>{esc(_fmt_pct(config.WATCH_DROP_PCT))}%</b>.",
+            parse_mode=ParseMode.HTML)
+        return
+    try:
+        pct = int(arg)
+    except ValueError:
+        pct = None
+    if pct is None or not (lo <= pct <= hi):
+        await message.answer(
+            f"Нужно целое число от {esc(_fmt_pct(lo))} до "
+            f"{esc(_fmt_pct(hi))} %, например: <code>/порог 15</code>.\n"
+            f"Сейчас твой порог — {esc(_fmt_pct(cur))}%.",
+            parse_mode=ParseMode.HTML)
+        return
+    store.user_drop_pct_set(uid, float(pct))
+    await message.answer(
+        f"✅ Готово: порог снижения цены — <b>{pct}%</b>.\n"
+        "Сообщу, когда цена упадёт минимум на столько от базы — по всем "
+        "твоим подпискам (WB, Ozon, Авито, Яндекс Маркет).",
+        parse_mode=ParseMode.HTML)
+
+
+def _fmt_pct(pct: float) -> str:
+    """Процент без лишних нулей: 10.0 → «10», 7.5 → «7.5»."""
+    return f"{float(pct):g}"
+
+
+def _drop_threshold_pct(user_id: int) -> float:
+    """Порог снижения цены пользователя, % (при сбое — стандарт из config)."""
+    try:
+        return store.user_drop_pct_get(user_id)
+    except Exception:  # noqa: BLE001 — уведомления важнее настройки
+        return float(config.WATCH_DROP_PCT)
+
+
+def _watch_should_notify(price_u: int, base_price_u: int, pct: float) -> bool:
+    """Сработал ли порог: цена упала минимум на pct% от базовой."""
+    if not price_u or not base_price_u:
+        return False
+    return price_u <= base_price_u * (1 - pct / 100)
+
+
 async def on_start_cb(query: CallbackQuery) -> None:
-    """Кнопки стартового сообщения: подробности, примеры, команды, город."""
+    """Кнопки стартового сообщения: подробности, примеры, команды, город, порог."""
     data = query.data or ""
     if data == "s:how":
         text = START_HOW_TEXT
@@ -949,6 +1018,16 @@ async def on_start_cb(query: CallbackQuery) -> None:
         text = (f"📍 <b>Город</b>\n\nСейчас: <b>{esc(cur)}</b>\n"
                 "Поменять: <code>/city Казань</code> — учту при сравнении "
                 "доставки и сроков.")
+    elif data == "s:pct":
+        cur = _drop_threshold_pct(query.from_user.id)
+        text = (f"🔔 <b>Порог снижения цены</b>\n\n"
+                f"Сейчас: <b>{esc(_fmt_pct(cur))}%</b>\n"
+                "Напишу, когда цена упадёт минимум на этот процент от "
+                "базовой.\n"
+                f"Изменить: <code>/порог 15</code> (от "
+                f"{esc(_fmt_pct(config.WATCH_DROP_PCT_MIN))} до "
+                f"{esc(_fmt_pct(config.WATCH_DROP_PCT_MAX))}%), "
+                "сбросить: <code>/порог сброс</code>.")
     else:
         await query.answer()
         return
@@ -996,10 +1075,11 @@ async def cmd_price(message: Message, command: CommandObject) -> None:
     store.watch_add(message.from_user.id, nm, price_u)
     store.event_log(message.from_user.id, "watch_add", platform="wb")
     name = (card_data or {}).get("name") or f"Товар {nm}"
+    pct = _drop_threshold_pct(message.from_user.id)
     await message.answer(
         f"🔔 Подписал тебя на цену «{esc(name[:60])}». База: <b>{money(price_u)}</b>. "
         f"Проверяю каждые {config.WATCH_INTERVAL_SEC // 60} минут, напишу при "
-        f"падении более {config.WATCH_DROP_PCT:.0f}%.",
+        f"падении на {esc(_fmt_pct(pct))}% и больше. Сменить порог: /порог.",
         parse_mode=ParseMode.HTML, reply_markup=buy_watch_kb(nm, subscribed=True))
 
 
@@ -1036,8 +1116,10 @@ async def on_watch_cb(query: CallbackQuery) -> None:
     store.event_log(query.from_user.id, "watch_add", platform="wb")
     await query.answer("Уже в подписке" if not added else "Готово — сообщу при падении цены")
     title = (card_data or {}).get("name") or f"Товар {nm}"
+    pct = _drop_threshold_pct(query.from_user.id)
     await query.message.answer(  # отдельное подтверждение, чтоб кнопку не трогать
-        f"🔔 Слежу за «{esc(title[:60])}», база {money(price_u)}.")
+        f"🔔 Слежу за «{esc(title[:60])}», база {money(price_u)}, "
+        f"порог {esc(_fmt_pct(pct))}%.")
 
 
 async def on_ozon_watch_cb(query: CallbackQuery) -> None:
@@ -1061,8 +1143,10 @@ async def on_ozon_watch_cb(query: CallbackQuery) -> None:
     store.event_log(query.from_user.id, "watch_add", platform="ozon")
     await query.answer("Уже в подписке" if not added else "Готово — сообщу при падении цены")
     title = (card_data or {}).get("name") or f"Ozon {sku}"
+    pct = _drop_threshold_pct(query.from_user.id)
     await query.message.answer(
-        f"🔔 Слежу за «{esc(title[:60])}» на Ozon, база {money(price_u)}.")
+        f"🔔 Слежу за «{esc(title[:60])}» на Ozon, база {money(price_u)}, "
+        f"порог {esc(_fmt_pct(pct))}%.")
 
 
 async def on_avito_watch_cb(query: CallbackQuery) -> None:
@@ -1089,8 +1173,10 @@ async def on_avito_watch_cb(query: CallbackQuery) -> None:
     store.event_log(query.from_user.id, "watch_add", platform="avito")
     await query.answer("Уже в подписке" if not added else "Готово — сообщу при падении цены")
     title = (it or {}).get("title") or f"Авито {item_id}"
+    pct = _drop_threshold_pct(query.from_user.id)
     await query.message.answer(
-        f"🔔 Слежу за «{esc(title[:60])}» на Авито, база {money(price_u)}.")
+        f"🔔 Слежу за «{esc(title[:60])}» на Авито, база {money(price_u)}, "
+        f"порог {esc(_fmt_pct(pct))}%.")
 
 
 async def on_yandex_watch_cb(query: CallbackQuery) -> None:
@@ -1117,8 +1203,10 @@ async def on_yandex_watch_cb(query: CallbackQuery) -> None:
     store.event_log(query.from_user.id, "watch_add", platform="yandex")
     await query.answer("Уже в подписке" if not added else "Готово — сообщу при падении цены")
     title = (it or {}).get("title") or f"Яндекс {item_id}"
+    pct = _drop_threshold_pct(query.from_user.id)
     await query.message.answer(
-        f"🔔 Слежу за «{esc(title[:60])}» на Яндекс Маркете, база {money(price_u)}.")
+        f"🔔 Слежу за «{esc(title[:60])}» на Яндекс Маркете, база {money(price_u)}, "
+        f"порог {esc(_fmt_pct(pct))}%.")
 
 
 # ---------------- кросс-платформенное сравнение ----------------
@@ -1468,6 +1556,12 @@ def _tariff_status_line(uid: int) -> str:
         return f"Тариф: {label} до {till} ({days} дн.) · занято {used}"
     return (f"Тариф: бесплатный (лимит {config.TARIFF_FREE_LIMIT}) · "
             f"занято {used}")
+
+
+def _threshold_status_line(uid: int) -> str:
+    """Строка порога снижения цены для /subs."""
+    return (f"🔔 Порог снижения цены: {_fmt_pct(_drop_threshold_pct(uid))}% "
+            "(изменить: /порог)")
 
 
 async def cmd_tariff(message: Message) -> None:
@@ -1822,10 +1916,12 @@ async def cmd_mysubs(message: Message) -> None:
     ym_rows = [w for w in store.yandex_watch_list() if w["user_id"] == uid]
     if not wb_rows and not oz_rows and not av_rows and not ym_rows:
         await message.answer(
-            _tariff_status_line(uid) + "\n\nПодписок нет. Добавь: "
+            _tariff_status_line(uid) + "\n" + _threshold_status_line(uid)
+            + "\n\nПодписок нет. Добавь: "
             "/цена <артикул> или кнопкой на карточке.")
         return
-    lines = [_tariff_status_line(uid), "", "<b>Мои подписки:</b>"]
+    lines = [_tariff_status_line(uid), _threshold_status_line(uid), "",
+             "<b>Мои подписки:</b>"]
     for w in wb_rows:
         base = money(w["base_price_u"])
         last = money(w["last_price_u"]) if w["last_price_u"] else "—"
@@ -2058,13 +2154,15 @@ async def watch_loop(bot: Bot) -> None:
                     continue
                 store.record_price(nm, price_u, None)
                 base = w["base_price_u"] or price_u
-                if price_u and price_u <= base * (1 - config.WATCH_DROP_PCT / 100):
+                pct = _drop_threshold_pct(w["user_id"])
+                if _watch_should_notify(price_u, base, pct):
                     diff = round((1 - price_u / base) * 100)
                     name = (card_data or {}).get("name") or f"Товар {nm}"
                     try:
                         await bot.send_message(
                             w["user_id"],
-                            f"📉 Дешевле на {diff}%!\n{esc(name[:60])}\n"
+                            f"📉 Дешевле на {diff}% (порог {_fmt_pct(pct)}%)!\n"
+                            f"{esc(name[:60])}\n"
                             f"Было (твоя база): {money(base)} → стало: "
                             f"<b>{money(price_u)}</b>",
                             parse_mode=ParseMode.HTML, reply_markup=buy_kb(nm))
@@ -2085,12 +2183,13 @@ async def watch_loop(bot: Bot) -> None:
                 if not price_u:
                     continue
                 base = w["base_price_u"] or price_u
-                if price_u <= base * (1 - config.WATCH_DROP_PCT / 100):
+                pct = _drop_threshold_pct(w["user_id"])
+                if _watch_should_notify(price_u, base, pct):
                     diff = round((1 - price_u / base) * 100)
                     try:
                         await bot.send_message(
                             w["user_id"],
-                            f"📉 Дешевле на {diff}% на Ozon!\n"
+                            f"📉 Дешевле на {diff}% на Ozon (порог {_fmt_pct(pct)}%)!\n"
                             f"{esc((card_data.get('name') or f'Ozon {sku}')[:60])}\n"
                             f"Было (твоя база): {money(base)} → стало: "
                             f"<b>{money(price_u)}</b>",
@@ -2113,12 +2212,13 @@ async def watch_loop(bot: Bot) -> None:
                 if not price_u:
                     continue
                 base = w["base_price_u"] or price_u
-                if price_u <= base * (1 - config.WATCH_DROP_PCT / 100):
+                pct = _drop_threshold_pct(w["user_id"])
+                if _watch_should_notify(price_u, base, pct):
                     diff = round((1 - price_u / base) * 100)
                     try:
                         await bot.send_message(
                             w["user_id"],
-                            f"📉 Дешевле на {diff}% на Авито!\n"
+                            f"📉 Дешевле на {diff}% на Авито (порог {_fmt_pct(pct)}%)!\n"
                             f"{esc((it.get('title') or 'Объявление')[:60])}\n"
                             f"Было (твоя база): {money(base)} → стало: "
                             f"<b>{money(price_u)}</b>",
@@ -2142,12 +2242,14 @@ async def watch_loop(bot: Bot) -> None:
                 if not price_u:
                     continue
                 base = w["base_price_u"] or price_u
-                if price_u <= base * (1 - config.WATCH_DROP_PCT / 100):
+                pct = _drop_threshold_pct(w["user_id"])
+                if _watch_should_notify(price_u, base, pct):
                     diff = round((1 - price_u / base) * 100)
                     try:
                         await bot.send_message(
                             w["user_id"],
-                            f"📉 Дешевле на {diff}% на Яндекс Маркете!\n"
+                            f"📉 Дешевле на {diff}% на Яндекс Маркете "
+                            f"(порог {_fmt_pct(pct)}%)!\n"
                             f"{esc((it.get('title') or 'Товар')[:60])}\n"
                             f"Было (твоя база): {money(base)} → стало: "
                             f"<b>{money(price_u)}</b>",
@@ -2269,6 +2371,7 @@ async def main() -> None:
     dp.message.register(cmd_compare, Command("сравнить", "compare"))
     dp.message.register(cmd_tariff, Command("tariff", "тариф"))
     dp.message.register(cmd_city, Command("city", "город"))
+    dp.message.register(cmd_threshold, Command("порог", "threshold"))
     dp.message.register(cmd_stats, Command("stats", "статистика"))
     # Доход владельца по партнёрке: в публичное меню BotCommand НЕ добавляем —
     # команда только для владельца, покупатель о доходе не узнаёт (16.12.2026).
@@ -2293,6 +2396,7 @@ async def main() -> None:
     await bot.set_my_commands([
         BotCommand(command="start", description="Начать"),
         BotCommand(command="price", description="Следить за ценой артикула"),
+        BotCommand(command="threshold", description="Порог снижения цены, %"),
         BotCommand(command="subs", description="Мои подписки"),
         BotCommand(command="unsub", description="Отписаться (артикул или все)"),
         BotCommand(command="compare", description="Сравнить цены на площадках"),

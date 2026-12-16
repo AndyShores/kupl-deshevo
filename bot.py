@@ -38,6 +38,7 @@ import cross
 import config
 import ozon_api
 import store
+import takprodam
 import tbank_api
 import verdict
 import wb_api
@@ -2066,6 +2067,43 @@ class RetryingSession(AiohttpSession):
         raise last_err  # type: ignore[misc]
 
 
+async def cmd_income(message: Message) -> None:
+    """/income — доход владельца по ТакПродаму.
+
+    Решение владельца 16.12.2026: награда/доход покупателю НЕ показывается —
+    команда работает только для владельца (TELEGRAM_ADMIN_IDS). Маркировка
+    «Реклама» в карточках при этом остаётся обязательной (legal_text).
+    """
+    uid = message.from_user.id
+    if uid not in config.get_admin_ids():
+        await message.answer("Доход доступен только владельцу бота.")
+        return
+    if not takprodam.enabled():
+        await message.answer(
+            "ТакПродам выключен (TAKPRODAM_ENABLED=0) — доход не считается.")
+        return
+    try:
+        s = await takprodam.income_summary()
+    except Exception as e:  # noqa: BLE001 — владельцу нужен ответ, а не трейс
+        log.warning("income_summary: сбой %s", type(e).__name__)
+        await message.answer("ТакПродам не ответил — попробуйте позже.")
+        return
+    left_u = max(0, int(s.get("payout_min_u") or 0)
+                 - int(s.get("approved_u") or 0))
+    lines = [
+        "<b>\u0414\u043e\u0445\u043e\u0434 \u2014 \u0422\u0430\u043a\u041f\u0440\u043e\u0434\u0430\u043c</b>",
+        "",
+        f"\u041d\u0430\u0447\u0438\u0441\u043b\u0435\u043d\u043e: {money(s.get('total_u'))}",
+        f"\u041f\u043e\u0434\u0442\u0432\u0435\u0440\u0436\u0434\u0435\u043d\u043e: {money(s.get('approved_u'))}",
+        f"\u0412 \u043e\u0436\u0438\u0434\u0430\u043d\u0438\u0438: {money(s.get('pending_u'))}",
+        f"\u0414\u043e \u0432\u044b\u043f\u043b\u0430\u0442\u044b: {money(left_u)} "
+        f"(\u043f\u043e\u0440\u043e\u0433 {money(s.get('payout_min_u'))})",
+        "",
+        f"\u041d\u0430\u0447\u0438\u0441\u043b\u0435\u043d\u0438\u0439 \u0432 \u0432\u044b\u0431\u043e\u0440\u043a\u0435: {int(s.get('rows') or 0)}",
+    ]
+    await message.answer("\n".join(lines), parse_mode=ParseMode.HTML)
+
+
 def make_bot() -> Bot:
     # proxy — строкой: кортеж из одного элемента aiogram трактует как
     # ЦЕПОЧКУ прокси (ChainProxyConnector), у которого нет rdns/family.
@@ -2105,6 +2143,9 @@ async def main() -> None:
     dp.message.register(cmd_tariff, Command("tariff", "тариф"))
     dp.message.register(cmd_city, Command("city", "город"))
     dp.message.register(cmd_stats, Command("stats", "статистика"))
+    # Доход владельца по партнёрке: в публичное меню BotCommand НЕ добавляем —
+    # команда только для владельца, покупатель о доходе не узнаёт (16.12.2026).
+    dp.message.register(cmd_income, Command("income"))
     dp.message.register(on_successful_payment, F.successful_payment)
     dp.pre_checkout_query.register(on_pre_checkout)
     dp.message.register(on_text, F.text)

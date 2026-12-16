@@ -496,7 +496,13 @@ _TITLE_FLUFF = {"дома", "дом", "квартиры", "офиса", "дач�
                 "when", "what", "which", "while", "each", "other", "this",
                 "that", "these", "those", "have", "very", "much", "many",
                 "both", "about", "after", "before", "during", "made", "make",
-                "using", "size", "type", "color"}
+                "using", "size", "type", "color",
+                # Волна 6C (ТВ): категория и единица диагонали — не идентичность.
+                # WB пишет «Телевизор смарт 55 дюймов TV S Pro…», Ozon —
+                # «Xiaomi Телевизор TV S Pro…»; без этого строгий гейт требовал
+                # от кандидата слова «смарт»/«дюймов» и давал ложный отказ.
+                "смарт", "smart", "дюйм", "дюйма", "дюймов", "дюймах",
+                "дюймовый", "дюймовой"}
 _SIG_WORD_RE = re.compile(r"[a-zа-яё]{4,}", re.I)
 
 
@@ -946,6 +952,31 @@ def _flanker_conflict(title: str, cand: str) -> bool:
     return False
 
 
+_CORE_UNIT_WORDS = {"дюйм", "дюйма", "дюймов", "дюймах", "дюймовый",
+                    "дюймовой", "inch", "inches", "см", "мм", "гц", "вт",
+                    "мл", "гб", "тб"}
+
+
+def _soft_core(text: str) -> str:
+    """Название без маркетинга, категории и единиц — для мягкого сравнения.
+
+    Волна 6C (ТВ): avito_api.is_similar обрезает ИСХОДНОЕ название до первых
+    6 слов. У WB типовой заголовок «Телевизор смарт 55 дюймов TV S Pro Mini LED
+    55 2026 черный» — в первые 6 слов попадают «телевизор смарт 55 дюймов tv
+    pro», и слова модели (mini/led) теряются: мягкий гейт падал, а проверка
+    «у кандидата есть критичный модификатор, у источника нет» давала ложный
+    different («mini» у Ozon). Снимаем шум и единицы ДО вызова is_similar,
+    тогда в шестёрку попадает модель.
+    """
+    words = []
+    for w in re.findall(r"[A-Za-zА-Яа-яЁё0-9]+", _strip_parens(text)):
+        lw = w.lower().replace("ё", "е")
+        if lw in _TITLE_FLUFF or lw in _GATE_SKIP or lw in _CORE_UNIT_WORDS:
+            continue
+        words.append(w)
+    return " ".join(words)
+
+
 def _soft_similar(title: str, cand: str) -> bool:
     """avito_api.is_similar для товара без модели, с поправкой на одежду.
 
@@ -955,14 +986,15 @@ def _soft_similar(title: str, cand: str) -> bool:
     расходятся — это разные артикулы («Nano Puff 84242» vs «84243»), разные
     товары. Техника сравнивается как раньше (там цифры и есть модель).
     """
+    core = _soft_core(title)
     if _garment_types(title) or _garment_types(cand):
-        bd = set(re.findall(r"\b\d{2,}\b", title or ""))
+        bd = set(re.findall(r"\b\d{2,}\b", core))
         cd = set(re.findall(r"\b\d{2,}\b", cand or ""))
         if bd and cd and not (bd & cd):
             return False
-        return avito_api.is_similar(re.sub(r"\b\d+\b", " ", title or ""),
+        return avito_api.is_similar(re.sub(r"\b\d+\b", " ", core),
                                     re.sub(r"\b\d+\b", " ", cand or ""))
-    return avito_api.is_similar(title, cand)
+    return avito_api.is_similar(core, cand)
 
 
 def _head_latin(text: str) -> str:
@@ -1064,11 +1096,29 @@ def _color_cores(text: str) -> set[str]:
     return out
 
 
+_ULTRA_HD_RE = re.compile(r"\bultra[\s-]*hd\b", re.I)
+
+# Буквенные серии ТВ: «Xiaomi TV S», «TV X Mini LED». Одна буква после «TV» —
+# это имя линейки (A/S/X/Q), а не шум, и S ≠ X. Только ТВ-контекст: у одежды
+# одиночные S/M/L — размеры, там правило не нужно и опасно.
+_SERIES_RE = re.compile(r"\b(?:tv|series|серия)\s+([a-z])(?![a-z0-9])", re.I)
+
+
+def _series_letters(text: str) -> set[str]:
+    """Буквы серий ТВ из названия («TV S» → {'s'})."""
+    return {m.group(1).lower() for m in _SERIES_RE.finditer(text or "")}
+
+
 def _modifier_conflict(title: str, cand: str) -> bool:
-    """Асимметрия вариант-модификаторов (pro/plus/ultra/max…) → другая модель."""
-    tw = {w for w in re.findall(r"[a-zа-яё]+", (title or "").lower())
+    """Асимметрия вариант-модификаторов (pro/plus/ultra/max…) → другая модель.
+
+    Волна 6C: «ultra» — вариант только вне фразы «Ultra HD» (это разрешение).
+    На ТВ половина карточек идёт с «4K Ultra HD», и старая логика давала
+    ложный different, когда «Ultra HD» было лишь у одной стороны.
+    """
+    tw = {w for w in re.findall(r"[a-zа-яё]+", _ULTRA_HD_RE.sub(" ", (title or "").lower()))
           if w in _VARIANT_MODS}
-    cw = {w for w in re.findall(r"[a-zа-яё]+", (cand or "").lower())
+    cw = {w for w in re.findall(r"[a-zа-яё]+", _ULTRA_HD_RE.sub(" ", (cand or "").lower()))
           if w in _VARIANT_MODS}
     return bool(tw - cw or cw - tw)
 
@@ -1220,6 +1270,15 @@ def _similar(title: str, cand: str, cand_brand: str = "",
         cs = size_tokens(cand, tv)
         if cs and not (st & cs):
             return False
+    # 4а. буквенные серии ТВ: «Xiaomi TV S Mini LED» ≠ «TV X Mini LED» —
+    # в ТВ-названиях одиночная буква после TV это имя линейки, а остальные
+    # значимые слова («mini», «led») у серий общие, и мягкий гейт их путал.
+    if tv or _tv_like(cand):
+        sl_t, sl_c = _series_letters(title), _series_letters(cand)
+        if sl_t and sl_c and not (sl_t & sl_c):
+            return False
+    # 4б. ТВ-модель с ведущей диагональю («55U7S» ≡ «U7S 55″») уже покрыта
+    # шагом 4 через _model_cores; дублировать не нужно.
     # 4b. вариант-модификаторы (pro/plus/ultra/max…) — асимметрия = другая модель.
     # Только для КОРОТКИХ модельных кодов (S40 vs S40 Pro): у длинного уникального
     # индекса (VS20B75ADR5 ≡ «Jet 75B pro VS20B75ADR5») «pro» — маркетинг, не вариант.

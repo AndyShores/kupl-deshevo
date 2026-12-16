@@ -463,8 +463,14 @@ def _hard_conflicts(src: str, cand: str) -> list[str]:
 
 # Маркетинговый шум названия: не определяет товар, требовать его в кандидате
 # нельзя («для дома» есть не в каждом честном заголовке того же лота).
+# Волна 5E (живые кросс-площадочные пары): сюда же пол, маркетинг косметики
+# (WB перегружает заголовки словами «лифтинг уход») и служебные слова.
 _TITLE_FLUFF = {"дома", "дом", "квартиры", "офиса", "дачи", "подарок",
-                "подарка", "купить", "недорого", "распродажа", "акция"}
+                "подарка", "купить", "недорого", "распродажа", "акция",
+                "мужской", "мужские", "мужская", "мужской", "мужчинам",
+                "женский", "женские", "женская", "женщинам", "унисекс",
+                "unisex", "лифтинг", "уход", "ухода", "уходом",
+                "омоложение", "объем", "объём", "штуки", "штук"}
 _SIG_WORD_RE = re.compile(r"[a-zа-яё]{4,}", re.I)
 
 
@@ -484,6 +490,15 @@ def _stem(word: str) -> str:
     return word if len(word) <= 4 else word[:max(4, min(6, len(word) - 2))]
 
 
+_PAREN_RE = re.compile(r"\([^)]*\)|\[[^\]]*\]")
+
+
+def _strip_parens(text: str) -> str:
+    """Убрать содержимое скобок: там цветовые коды и регион поставки
+    («Night Sky», «(EN)», «(SV47)»), а не идентичность товара."""
+    return _PAREN_RE.sub(" ", text or "")
+
+
 # Слова, которые строгий гейт названия НЕ требует от кандидата: категория
 # (любой смартфон назовут смартфоном), связь/спеки, цвета — их отсутствие
 # не признак другого товара (кейс 12.12.2026: карточка iPhone не нашла
@@ -496,6 +511,9 @@ _GATE_SKIP = {
     "красный", "зеленый", "зелёный", "желтый", "жёлтый", "розовый",
     "серый", "фиолетовый", "бирюзовый", "бежевый", "золотой",
     "серебристый", "прозрачный", "коричневый",
+    # волна 5E: модификаторы оттенка («темно-синий» пишется через дефис и
+    # попадает в значимые слова отдельным словом)
+    "темно", "светло", "ярко", "нежно",
 }
 
 
@@ -531,6 +549,8 @@ _GARMENT_CANON = {
     # сумки
     "рюкзак": "backpack", "рюкзаки": "backpack", "backpack": "backpack",
     "сумка": "handbag", "сумки": "handbag", "handbag": "handbag",
+    # жилет: без рукавов, отдельная вещь от куртки/пуховика
+    "жилет": "gilet", "жилеты": "gilet", "gilet": "gilet", "vest": "gilet",
 }
 
 # ФОРМА/назначение косметики (волна 5D). «Крем для глаз Hyalu B5» и «Сыворотка
@@ -622,12 +642,39 @@ def _identity_words(text: str) -> set[str]:
     return {w for w in _LATIN_WORD_RE.findall(low) if w not in stop}
 
 
+def _wordish_same(a: str, b: str) -> bool:
+    """Одно и то же слово в разных написаниях площадок: hyaluronic/hyaluronik,
+    moisturizing/moisturising. Совпадает первые 6 букв (длинные слова) —
+    короче этого общий префикс ничего не значит."""
+    if a == b:
+        return True
+    return len(a) >= 6 and len(b) >= 6 and a[:6] == b[:6]
+
+
+def _only_in(left: set[str], right: set[str]) -> set[str]:
+    """Слова left, для которых в right нет даже близкого написания."""
+    return {w for w in left if not any(_wordish_same(w, x) for x in right)}
+
+
+def _latin_words_ordered(text: str) -> list[str]:
+    low = (text or "").lower().replace("ё", "е")
+    return _LATIN_WORD_RE.findall(low)
+
+
+def _identity_covered(title: str, cand: str) -> bool:
+    """Латинское ядро названия (бренд + линейка/модель) полностью повторено
+    кандидатом. Маркетинговые РУССКИЕ слова источника («лифтинг уход»,
+    «мужской дождевик», «Night Sky» — цвет) кандидат повторять не обязан."""
+    core = _identity_words(title)
+    if not core:
+        return False
+    cw = _identity_words(cand)
+    return all(any(_wordish_same(w, x) for x in cw) for w in core)
+
+
 def _line_conflict(title: str, cand: str) -> bool:
     """Разные линейки косметики: у каждой стороны своё имя линейки (hyalu vs
-    cicaplast) ИЛИ одна сторона добавляет имя подлинейки из 2+ слов, которого
-    нет у другой («Olay Regenerist» vs «Olay Regenerist Micro Sculpting» —
-    решение владельца 13.12.2026: Micro Sculpting это отдельная линейка, а не
-    базовый Regenerist).
+    cicaplast) — решение владельца 13.12.2026: это разные товары.
 
     Гейт применим ТОЛЬКО к косметике (в названии есть слово формы): у техники
     короткий код — это настоящая модель (MacBook «m5», Galaxy «s3»),
@@ -635,25 +682,118 @@ def _line_conflict(title: str, cand: str) -> bool:
     """
     if not (_cosmetic_forms(title) or _cosmetic_forms(cand)):
         return False
-    sw, cw = _identity_words(title), _identity_words(cand)
-    left, right = sw - cw, cw - sw
-    if left and right:
-        return True
-    return max(len(left), len(right)) >= 2
+    left = _only_in(_identity_words(title), _identity_words(cand))
+    right = _only_in(_identity_words(cand), _identity_words(title))
+    return bool(left and right)
+
+
+def _tail_extension(title: str, cand: str) -> bool:
+    """Кандидат добавляет 2+ значимых латинских слова ПОСЛЕ общего имени
+    линейки — это подлинейка, а не брендовый префикс:
+      «Olay Regenerist …» → «Olay Regenerist Micro Sculpting …» — разные
+      товары (Micro Sculpting = отдельная линейка, решение владельца);
+      «HYALU B5 …» → «La Roche-Posay Hyalu B5 …» — тот же товар (бренд стоит
+      ДО линейки).
+    """
+    if not (_cosmetic_forms(title) or _cosmetic_forms(cand)):
+        return False
+    tw = set(_latin_words_ordered(title))
+    cw = _latin_words_ordered(cand)
+    if not tw or not cw:
+        return False
+    stop = (avito_api._MODEL_CRITICAL | avito_api._GENERIC | _TECH_NOT_BRAND
+            | _NOT_BRAND_EXTRA | _BRAND_STOP_EXTRA | _LINE_NOISE)
+    last = -1
+    for i, w in enumerate(cw):
+        if w in tw:
+            last = i
+    if last < 0:
+        return False
+    tail = [w for w in cw[last + 1:] if w not in stop and w not in tw
+            and not any(_wordish_same(w, x) for x in tw)]
+    return len(tail) >= 2
+
+
+# Объём/вес содержимого косметики: «50 мл», «1 л», «48 г», «1,5 л». Одно
+# число с единицей; в сравнение идёт каноническое значение (л→мл, кг→г), а
+# не единица: «50 мл» и «50 г» у косметики — одна и та же упаковка.
+_VOLUME_RE = re.compile(
+    r"(\d+(?:[.,]\d+)?)\s*(мл|ml|мг|mg|кг|kg|гр|г|g|л|l)(?![а-яa-z])", re.I)
+
+
+def _fmt_num(val: float) -> str:
+    return ("%d" % val) if abs(val - round(val)) < 1e-9 else ("%g" % val)
+
+
+def _volume_tokens(text: str) -> set[str]:
+    """Объём/вес содержимого в канонических числах: «1,5 л»→1500, «48 г»→48."""
+    out: set[str] = set()
+    for m in _VOLUME_RE.finditer(text or ""):
+        try:
+            val = float(m.group(1).replace(",", "."))
+        except ValueError:
+            continue
+        unit = m.group(2).lower()
+        if unit in ("л", "l"):
+            val *= 1000
+        elif unit in ("кг", "kg"):
+            val *= 1000
+        elif unit in ("мг", "mg"):
+            val /= 1000
+        out.add(_fmt_num(val))
+    return out
+
+
+def _volume_conflict(title: str, cand: str) -> bool:
+    """Разный объём/вес содержимого (100 мл vs 250 мл, 200 мл vs 300 мл) — это
+    другой SKU, а не «тот же товар». Единицы мл/л и г/кг сравниваются как одно
+    вещество: «50 мл» ≡ «50 г» (для косметики это одна упаковка), «1 л» ≡
+    «1000 мл». Объёмы памяти (ГБ/ТБ) и диагонали (дюймы/мм) сюда НЕ попадают —
+    это другие единицы. Если объём указан только с одной стороны — конфликта нет.
+    """
+    a, b = _volume_tokens(title), _volume_tokens(cand)
+    return bool(a and b and not (a & b))
+
+
+def _soft_similar(title: str, cand: str) -> bool:
+    """avito_api.is_similar для товара без модели, с поправкой на одежду.
+
+    В названиях одежды числа — артикул/размер («Parka W 575», «S (42-44)»), и
+    требовать их от кандидата нельзя (в 5D-волне это давало ложный отказ на
+    честной паре куртка≡парка). Но если числа есть С ОБЕИХ сторон и они
+    расходятся — это разные артикулы («Nano Puff 84242» vs «84243»), разные
+    товары. Техника сравнивается как раньше (там цифры и есть модель).
+    """
+    if _garment_types(title) or _garment_types(cand):
+        bd = set(re.findall(r"\b\d{2,}\b", title or ""))
+        cd = set(re.findall(r"\b\d{2,}\b", cand or ""))
+        if bd and cd and not (bd & cd):
+            return False
+        return avito_api.is_similar(re.sub(r"\b\d+\b", " ", title or ""),
+                                    re.sub(r"\b\d+\b", " ", cand or ""))
+    return avito_api.is_similar(title, cand)
 
 
 def _strict_title_match(title: str, cand: str) -> bool:
     """Для товара БЕЗ модели: кандидат повторяет все значимые слова исходного
     названия (стемы терпят падежи), кроме категории/цветов/спеков из
-    _GATE_SKIP и синонимов типа изделия (волна 5D: куртка≡пуховик≡jacket у
-    одной модели). Иначе поиск скатывается в общую категорию: на
-    «увлажнитель воздуха для дома камин аромадиффузор» выдаёт «просто
-    увлажнитель» или «с эффектом пламени» без диффузора (жалоба владельца
-    12.12.2026 «вообще другие товары находит»)."""
-    sig = _sig_words(_syn_normalize(title)) - _GATE_SKIP
+    _GATE_SKIP, синонимов типа изделия (волна 5D: куртка≡пуховик≡jacket у
+    одной модели) и маркетингового шума _TITLE_FLUFF. Иначе поиск скатывается
+    в общую категорию: на «увлажнитель воздуха для дома камин аромадиффузор»
+    выдаёт «просто увлажнитель» или «с эффектом пламени» без диффузора
+    (жалоба владельца 12.12.2026 «вообще другие товары находит»).
+
+    Волна 5E: словарный бренд-гейт здесь не дублируется: если у кандидата
+    бренда в названии нет вовсе, проверить его нечем, и это не аргумент
+    «другой товар» — но требовать совпадения остальных слов всё равно нужно
+    (иначе «Nike Windrunner Hooded» ≡ «Nike Windrunner Loose UV» — разные
+    модели одной линейки).
+    """
+    bare_t = _strip_parens(title)
+    sig = _sig_words(_syn_normalize(bare_t)) - _GATE_SKIP
     if len(sig) < 2:
         return True
-    cl = _syn_normalize(cand).lower()
+    cl = _syn_normalize(_strip_parens(cand)).lower()
     return all(_stem(w) in cl for w in sig)
 
 
@@ -793,9 +933,13 @@ def _similar(title: str, cand: str, cand_brand: str = "",
     # 1в. разные формы косметики (крем vs сыворотка) — тоже другой товар.
     if _form_conflict(title, cand):
         return False
-    # 1г. разные линейки косметики (Hyalu vs Cicaplast, базовый Regenerist vs
-    # Micro Sculpting) — решение владельца: это разные товары.
-    if _line_conflict(title, cand):
+    # 1г. разные линейки косметики (Hyalu vs Cicaplast) и подлинейки
+    # («Olay Regenerist» vs «Olay Regenerist Micro Sculpting») — решение
+    # владельца: это разные товары.
+    if _line_conflict(title, cand) or _tail_extension(title, cand):
+        return False
+    # 1д. разный объём/вес косметики (100 мл vs 250 мл) — другой SKU.
+    if _volume_conflict(title, cand):
         return False
     full = " ".join(x for x in (title, src_spec_text) if x)
     # 2. объёмы памяти (конфликт явных параметров — другая конфигурация)
@@ -846,10 +990,12 @@ def _similar(title: str, cand: str, cand_brand: str = "",
         return False
     # 6. модели у источника нет — мягкая проверка названия
     try:
-        if not avito_api.is_similar(title, cand):
+        if not _soft_similar(title, cand):
             return False
     except Exception:
         return False
+    # 6а. русские служебные слова источника (цветовой код в скобках, пол,
+    # маркетинг) кандидат повторять не обязан — их снимаем ДО строгого гейта.
     if not _strict_title_match(title, cand):
         return False
     return True

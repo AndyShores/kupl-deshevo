@@ -21,6 +21,7 @@
 """
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import logging
@@ -74,16 +75,29 @@ async def _get(path: str, params: dict) -> dict | None:
     }
     try:
         timeout = aiohttp.ClientTimeout(total=config.TAKPRODAM_TIMEOUT)
-        async with aiohttp.ClientSession(timeout=timeout) as sess:
-            async with sess.get(url, params=query, headers=headers) as resp:
-                if resp.status == 401:
-                    _alert("ТакПродам: токен недействителен (401) — проверь "
-                           "TAKPRODAM_TOKEN в .env")
-                    return None
-                if resp.status != 200:
-                    _alert("ТакПродам: HTTP %s на /%s" % (resp.status, path))
-                    return None
-                data = await resp.json(content_type=None)
+        data = None
+        for attempt in (1, 2):
+            async with aiohttp.ClientSession(timeout=timeout) as sess:
+                async with sess.get(url, params=query, headers=headers) as resp:
+                    if resp.status == 429 and attempt == 1:
+                        # Лимит частоты: пауза и ОДИН повтор без алерта. 429 на
+                        # прогреве каталога иначе оставлял парт-ссылки пустыми
+                        # до следующего прогрева (проверено 16.12.2026).
+                        try:
+                            wait = float(resp.headers.get("Retry-After") or 0)
+                        except Exception:
+                            wait = 0.0
+                        await asyncio.sleep(min(max(wait, 1.0), 10.0))
+                        continue
+                    if resp.status == 401:
+                        _alert("ТакПродам: токен недействителен (401) — проверь "
+                               "TAKPRODAM_TOKEN в .env")
+                        return None
+                    if resp.status != 200:
+                        _alert("ТакПродам: HTTP %s на /%s" % (resp.status, path))
+                        return None
+                    data = await resp.json(content_type=None)
+                    break
     except Exception as e:
         _alert("ТакПродам: ошибка запроса /%s (%s)" % (path, type(e).__name__))
         return None

@@ -1010,6 +1010,12 @@ def _long_code_conflict(mt: set[str], cmt: set[str]) -> bool:
     шли как тот же пылесос из-за общего «85s», хотя это разные цветовые
     версии (у них разные SKU и цена). Короткие коды вида SV46/QD132 не
     считаются различительными — они часто отсутствуют у одной стороны.
+
+    Волна 9: для ТВ коды сравниваются БЕЗ ведущей диагонали — «55QNED82A6B»
+    у WB и «55 QNED82A6B» у Ozon это та же модель: у одной стороны диагональ
+    вклеена в код, у другой отбита пробелом. Сравнение сырых токенов давало
+    ложный different. Для ноутбуков срез НЕ применяется: там ведущие две
+    цифры — часть реального кода (82XM0116IN).
     """
     la = {t for t in mt if len(t) >= 6 and any(ch.isdigit() for ch in t)}
     lb = {t for t in cmt if len(t) >= 6 and any(ch.isdigit() for ch in t)}
@@ -1462,8 +1468,10 @@ def _similar(title: str, cand: str, cand_brand: str = "",
     if not model_match and tv and mt:
         model_match = bool(_model_cores(mt) & _model_cores(cmt))
     # 4в. волна 8: длинные модельные коды у обеих сторон и они разные —
-    # короткое общее («85s») не делает это тем же товаром.
-    if model_match and _long_code_conflict(mt, cmt):
+    # короткое общее («85s») не делает это тем же товаром. Волна 9: у ТВ
+    # ведущая диагональ из кода вырезается («55QNED82A6B» ≡ «55 QNED82A6B»).
+    if model_match and _long_code_conflict(
+            _model_cores(mt) if tv else mt, _model_cores(cmt) if tv else cmt):
         model_match = False
     st = size_tokens(title, tv)
     if st:

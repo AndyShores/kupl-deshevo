@@ -1030,6 +1030,16 @@ _PERFUM_TAIL_OK = frozenset({
     "gift", "set", "mini", "travel",
 })
 
+# Слова категории парфюма: духи/парфюм/туалетная вода — не идентичность товара.
+# В каноне _syn_normalize «духи» уже превращаются в «perfume», поэтому здесь
+# и русские, и канонические формы.
+_PERFUM_CAT_WORDS = frozenset({
+    "духи", "духов", "парфюм", "парфюма", "парфюмерия",
+    "туалетная", "туалетной", "туалетные", "парфюмерная", "парфюмерной",
+    "парфюмерные", "вода", "воды",
+    "perfume", "parfum", "toilette", "eau", "cologne", "extrait", "edp", "edt",
+})
+
 
 def _perfum_like(text: str) -> bool:
     """Похоже на парфюмерию: есть концентрация или слово «духи/парфюм»."""
@@ -1046,6 +1056,10 @@ _PERFUM_FLANKER = frozenset({
     "very", "intense", "sport", "black", "gold", "night", "extreme",
     "elixir", "energy", "flame", "ikebana", "absolu", "tonic",
     "unlimited", "blossom", "blush", "ocean", "carbon",
+    # Волна 9 (живой replay 16.12): фланкеры, которые матчер склеивал с базой —
+    # «L.12.12 Rouge» ↔ «Rouge Energetic», «Dylan Blue Pour Femme» ↔ «Dylan
+    # Purple Pour Femme», «The One» ↔ «The Only One», «CK One» ↔ «CK All».
+    "energetic", "purple", "only", "all",
 })
 
 
@@ -1076,6 +1090,28 @@ def _flanker_conflict(title: str, cand: str) -> bool:
         if w in _PERFUM_FLANKER:
             return True
     return False
+
+
+_MINI_RE = re.compile(r"миниатюр|пробник|семпл|распив|travel|sample|mini\b", re.I)
+_SMALL_VOL_RE = re.compile(r"(?<!\d)(\d{1,2})\s*(?:мл|ml)\b", re.I)
+
+
+def _mini_conflict(title: str, cand: str) -> bool:
+    """Миниатюра/пробник/распив против полноразмерного флакона — разные SKU.
+
+    Волна 9, живой replay: «Духи Coco Mademoiselle 3мл» матчились с обычной
+    «Coco Mademoiselle» без объёма (WB объём часто не пишет). Цена миниатюры
+    в 10 раз ниже флакона, и в сравнение она попадать не должна.
+    """
+    if not (_perfum_like(title) or _perfum_like(cand)):
+        return False
+
+    def small(text: str) -> bool:
+        if _MINI_RE.search(text or ""):
+            return True
+        return any(int(m.group(1)) <= 10 for m in _SMALL_VOL_RE.finditer(text or ""))
+
+    return small(title) != small(cand)
 
 
 _CORE_UNIT_WORDS = {"дюйм", "дюйма", "дюймов", "дюймах", "дюймовый",
@@ -1156,6 +1192,12 @@ def _strict_title_match(title: str, cand: str) -> bool:
     """
     bare_t = _strip_parens(title)
     sig = _sig_words(_syn_normalize(bare_t)) - _GATE_SKIP
+    # Волна 9: слова категории парфюма — не идентичность. «Духи X» ≡ «Парфюм X»
+    # ≡ «Туалетная вода X»: без снятия этих слов строгий гейт требовал от
+    # кандидата буквально «духи» и резал честные пары живых площадок
+    # («Парфюм Dylan Blue Pour Homme» ↔ «Духи Versace Dylan Blue»).
+    if _perfum_like(title):
+        sig -= _PERFUM_CAT_WORDS
     # Волна 6B (16.12.2026): цвет — опция SKU, а не идентичность, ВЕЗДЕ, где
     # категория не объявила color_affects_identity и товар не одежда. Иначе
     # женские формы цвета («черная», «белая») не попадали в _GATE_SKIP и
@@ -1316,6 +1358,77 @@ def _kit_conflict(title: str, cand: str) -> bool:
     """Комплектация «N в 1»: блендер 5 в 1 ≠ 8 в 1 — другой набор, другой SKU."""
     a = {m.group(1) for m in _KIT_RE.finditer(title or "")}
     b = {m.group(1) for m in _KIT_RE.finditer(cand or "")}
+    return bool(a and b and not (a & b))
+
+
+# ---------- Волна 9, продолжение: тон косметики и номер серии телефона ----------
+# Обе находки — из живого replay 16.12 (27 сидов): матчер склеивал помаду
+# «тон 20» с «тон 03» и «Note 50» с «Note 60». Оба параметра у обеих сторон
+# читаются явно, поэтому правила симметричные.
+_SHADE_RES = (
+    re.compile(r"(?:тон|оттенок|shade)\s*[№#]?\s*(\d{1,2}(?:[.,]\d)?)", re.I),
+    re.compile(r"[№#]\s*(\d{1,2}(?:[.,]\d)?)"),
+)
+
+
+def _shades(text: str) -> set[str]:
+    """Тон/оттенок косметики: «тон 07», «#09», «№3». Только числа."""
+    out: set[str] = set()
+    for rx in _SHADE_RES:
+        for m in rx.finditer(text or ""):
+            v = m.group(1).replace(",", ".")
+            if re.fullmatch(r"\d+", v):
+                v = str(int(v))
+            else:
+                v = v.rstrip("0").rstrip(".")
+            out.add(v)
+    return out
+
+
+_COSMETIC_RE = re.compile(
+    r"помад|тушь|туш[ьи]|тональн|блеск для губ|карандаш (?:для|д[л]я) (?:бров|глаз)|"
+    r"палетк|сыворотк|крем для (?:лиц|рук|ног)|пудр|хайлайтер|консилер|"
+    r"румян|тинт|mascara|lipstick|foundation|eyeshadow|blush|concealer", re.I)
+
+
+def _shade_conflict(title: str, cand: str) -> bool:
+    """Разные тона одной помады/основы — разные SKU (цена и вид разные).
+
+    Только косметика: у обуви «№ 42» — размер, и путать его с тоном нельзя.
+    Гейт по словарю косметики в самом заголовке, а не по classify: YAML-алиасы
+    категорий косметику по этим словам не ловят и отдают «generic».
+    """
+    if not (_COSMETIC_RE.search(title or "") or _COSMETIC_RE.search(cand or "")):
+        return False
+    a, b = _shades(title), _shades(cand)
+    return bool(a and b and not (a & b))
+
+
+_SERIES_NUM_RE = re.compile(
+    r"(?<![\d.,/])(\d{1,2})(?![\d])(?!\s*(?:мп|мпкс|гб|тб|гц|вт|мач|мл|мм|см|"
+    r"шт|г|кг|mp|hz|w|ml|gb|tb|mah|mm|cm))", re.I)
+
+
+def _series_nums(text: str) -> set[str]:
+    """Номер серии телефона: 10..99 без единиц измерения («Note 50», «A35»)."""
+    out: set[str] = set()
+    for m in _SERIES_NUM_RE.finditer(text or ""):
+        value = int(m.group(1))
+        if 10 <= value <= 99:
+            out.add(str(value))
+    return out
+
+
+def _series_conflict(title: str, cand: str) -> bool:
+    """Note 50 ≠ Note 60: у телефонов номер серии — идентичность модели.
+
+    Сравниваются наборы чисел 10..99: если оба набора непусты и не
+    пересекаются, это разные серии. Общее число (совпавшая модель или
+    совпавшая память «12/256») конфликт снимает.
+    """
+    if not (_PHONE_RE.search(title or "") and _PHONE_RE.search(cand or "")):
+        return False
+    a, b = _series_nums(title), _series_nums(cand)
     return bool(a and b and not (a & b))
 
 
@@ -1503,7 +1616,8 @@ def _similar(title: str, cand: str, cand_brand: str = "",
     # и комплектация «N в 1» — разные SKU. Правила симметричные (см. их
     # определения): однобокое указание параметра отказом не считается.
     if (_state_conflict(title, cand) or _panel_conflict(title, cand)
-            or _kit_conflict(title, cand)):
+            or _kit_conflict(title, cand) or _shade_conflict(title, cand)
+            or _series_conflict(title, cand) or _mini_conflict(title, cand)):
         return False
     # 5. точное совпадение модельного индекса — сильнейший сигнал «same»
     if model_match:

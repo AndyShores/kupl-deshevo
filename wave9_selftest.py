@@ -92,7 +92,58 @@ PAIRS = [
     # и обратная защита: у ноутбуков ведущие цифры — часть кода, не диагональ
     ("Ноутбук ASUS 82XM0116IN",
      "ASUS Ноутбук XM0116IN", False, "код ноутбука не срезается"),
+    # волна 9, тон косметики — SKU
+    ("Смартфон Samsung Galaxy A35 6/128",
+     "Samsung Смартфон Galaxy A35 8/256 ГБ", False, "разная память — другой SKU"),
+    # волна 9, номер серии телефона — идентичность модели
+    ("Смартфон Note 50 8 256 + Смарт-часы",
+     "Infinix Смартфон NOTE 60 8/256 ГБ", False, "Note 50 ↔ Note 60 в паре"),
+    # волна 9, фланкеры парфюмерии (живой replay 16.12)
+    ("Lacoste L.12.12 Rouge 100 мл",
+     "Lacoste Туалетная вода L.12.12 Rouge Energetic 100 мл", False, "Rouge ↔ Rouge Energetic"),
+    ("Духи женские Versace Pour Femme Dylan Blue",
+     "Versace Dylan Purple Pour Femme, 30 мл", False, "Dylan Blue ↔ Dylan Purple"),
+    ("Духи Dolce & Gabbana The Only One 100 мл",
+     "Вода парфюмерная DOLCE & GABBANA The One 100 мл", False, "The One ↔ The Only One"),
+    ("Духи Versace Dylan Blue 100 мл",
+     "Versace Pour Homme Dylan Blue 100 мл", True, "Dylan Blue у обеих"),
+    ("Парфюм Dylan Blue Pour Homme 100мл",
+     "Духи Versace Pour Homme Dylan Blue 100 мл", True, "парфюм ≡ духи по категории"),
+    # волна 9, миниатюра/распив против флакона
+    ("Chanel \"Coco Mademoiselle\"",
+     "Духи Coco Mademoiselle 3мл", False, "3 мл миниатюра"),
+    ("Духи Coco Mademoiselle 50 мл",
+     "Chanel Coco Mademoiselle, 50 ml", True, "50 мл у обеих"),
 ]
+
+# волна 9, тон косметики и номер серии телефона — проверки на уровне правил
+# (в паре эти заголовки разводит и мягкий гейт, поэтому нужен юнит).
+RULES = [
+    (cross._shade_conflict, "Bourjois матовая помада тон 20",
+     "Bourjois матовая помада тон 03", True, "тон 20 ↔ тон 03"),
+    (cross._shade_conflict, "Bourjois матовая помада тон 07",
+     "Bourjois матовая помада, тон 7", False, "тон 07 = тон 7"),
+    (cross._shade_conflict, "Bourjois Rouge Edition Velvet",
+     "Bourjois матовая помада тон 03", False, "тон однобоко"),
+    (cross._shade_conflict, "Кроссовки Nike Air № 42",
+     "Кроссовки Nike Air № 43", False, "размер обуви — не тон"),
+    (cross._series_conflict, "Смартфон Note 50 8 256",
+     "Infinix Смартфон NOTE 60 8/256 ГБ", True, "Note 50 ↔ Note 60"),
+    (cross._series_conflict, "Смартфон Samsung Galaxy A35 6/128",
+     "Samsung Смартфон Galaxy A35 8/256 ГБ", False, "A35 = A35, память разная"),
+    (cross._series_conflict, "Смартфон iPhone 14 128",
+     "Apple Смартфон iPhone 14 128 ГБ", False, "iPhone 14 = iPhone 14"),
+    (cross._series_conflict, "Смартфон iPhone 14 128",
+     "Apple Смартфон iPhone 15 128 ГБ", True, "iPhone 14 ↔ iPhone 15"),
+]
+for fn, a, b, want, note in RULES:
+    got = fn(a, b)
+    ok = got == want
+    if not ok:
+        fails += 1
+    print("%-4s rule=%-5s want=%-5s %-24s | %s <-> %s" % (
+        "OK" if ok else "FAIL", got, want, note, a[:38], b[:38]))
+
 for src, cand, want, note in PAIRS:
     got = cross._similar(src, cand)
     ok = got == want

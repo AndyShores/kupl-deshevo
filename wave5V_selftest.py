@@ -153,6 +153,12 @@ def case_on():
     check("bot: маркировка рекламы присутствует", ad.startswith("Реклама"), ad)
     check("bot: слов «награда»/«доход» нет",
           ("наград" not in ad.lower()) and ("доход" not in ad.lower()), ad)
+    top = {"price_u": 4599000,
+           "url": "https://www.wildberries.ru/catalog/2/detail.aspx",
+           "title": "Куртка Greenland Winter Parka W 575"}
+    href_t, _ad_t = asyncio.run(bot._partner_link(top, TITLE, platform="wb"))
+    check("топ-оффер без своего platform берёт площадку родителя",
+          "tdu.ru" in href_t, href_t)
 
     say("== кейс 3: маркировка-фолбэк, когда в оффере её нет ==")
     CACHE.clear()

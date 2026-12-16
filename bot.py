@@ -1084,8 +1084,8 @@ def _compare_kb(offers: list[dict], best: dict | None,
     return InlineKeyboardMarkup(inline_keyboard=rows) if rows else None
 
 
-async def _partner_link(o: dict, title: str,
-                        log_event: bool = False) -> tuple[str, str]:
+async def _partner_link(o: dict, title: str, log_event: bool = False,
+                        platform: str = "") -> tuple[str, str]:
     """(href, маркировка рекламы): партнёрская ссылка ТакПродама или исходная.
 
     Волна 5В (денежная зона, решение владельца 16.12.2026): подменяем ссылку
@@ -1094,6 +1094,7 @@ async def _partner_link(o: dict, title: str,
     флагом «другой товар/не подтверждён/подозрительно дешево» не трогаем.
     Цену сравнения не меняем. Награду покупателю не показываем; legal_text
     маркировки «Реклама» — требование закона, а не раскрытие дохода.
+    platform — площадка родительского оффера: у элементов top её нет в словаре.
     """
     url = (o or {}).get("url") or ""
     if not url or o.get("is_source") or o.get("mismatch") \
@@ -1101,8 +1102,9 @@ async def _partner_link(o: dict, title: str,
         return url, ""
     if not takprodam.enabled():
         return url, ""
+    unit = o if o.get("platform") else dict(o, platform=platform)
     try:
-        p = await takprodam.partner_for(o, title)
+        p = await takprodam.partner_for(unit, title)
     except Exception:
         p = None
     if not p or not p.get("tracking_link"):
@@ -1110,7 +1112,7 @@ async def _partner_link(o: dict, title: str,
     if log_event:
         try:
             store.event_log(None, "partner_link_replaced",
-                            platform=(o.get("platform") or None))
+                            platform=(unit.get("platform") or None))
         except Exception:
             pass
     return p["tracking_link"], (p.get("legal_text") or "")
@@ -1246,7 +1248,7 @@ async def _send_compare(message, name: str,
                     t_extra += " ⚠️ не подтверждён как тот же товар"
                 if t.get("is_source"):
                     t_extra += " · исходная карточка"
-                t_href, t_ad = await _partner_link(t, name)
+                t_href, t_ad = await _partner_link(t, name, platform=o["platform"])
                 t_link = (f" — <a href=\"{t_href}\">открыть</a>"
                           if t_href else "")
                 t_price = (money(t["price_u"]) if t["price_u"] is not None

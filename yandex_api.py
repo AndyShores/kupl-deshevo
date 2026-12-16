@@ -146,6 +146,49 @@ def _clean_url(url: str) -> str:
     return url.split("?")[0].split("#")[0].rstrip("/")
 
 
+# --- Share-ссылки Яндекс Маркета (волна 5C) ---
+
+# Share-ссылка вида https://market.yandex.ru/shared/<код> — распознаём по пути.
+# Коротких доменов редиректа в репозитории нет — не выдумываем: ограничиваемся
+# market.yandex.ru/shared/.
+_SHARE_RE = re.compile(r"market\.yandex\.ru/shared/", re.IGNORECASE)
+
+# JS для релея: итоговый URL после всех редиректов (share-ссылка редиректит
+# на карточку товара; релей ждёт wait_ms и вытаскивает location.href).
+SHARE_RESOLVE_JS = r"""(function(){return location.href;})()"""
+
+# Сколько релей ждёт редирект share-ссылки (мс) — больше обычного ожидания
+# карточки (9000), т.к. ссылка сначала редиректит.
+SHARE_RESOLVE_WAIT_MS = 12000
+
+
+def is_share_url(url: str) -> bool:
+    """Share-ссылка Яндекс Маркета (market.yandex.ru/shared/<код>) → True."""
+    return bool(_SHARE_RE.search(str(url or "")))
+
+
+async def resolve_share(url: str) -> str | None:
+    """Разрешает share-ссылку через релей → итоговый URL после редиректов.
+
+    Релей открывает URL в Edge и возвращает location.href после ожидания;
+    из финального URL достаётся id товара (url_id). Нет id / пустой ответ /
+    любая ошибка (включая YandexError) → None — наружу исключений НЕ бросаем.
+    """
+    try:
+        href = await _relay_dom(url, SHARE_RESOLVE_JS, SHARE_RESOLVE_WAIT_MS)
+    except Exception as e:  # YandexError и прочее — не распространяем наружу
+        log.info("resolve_share: ошибка релея (%s): %s", type(e).__name__, e)
+        return None
+    href = (href or "").strip()
+    if not href:
+        log.info("resolve_share: пустой ответ релея (%s)", (url or "")[:120])
+        return None
+    if not url_id(href):
+        log.info("resolve_share: в итоговом URL нет id товара (%s)", href[:160])
+        return None
+    return href
+
+
 # --- Куки ЯМ (волна 5A, необязательные) ---
 
 # Кэш распарсенных куки: (путь, mtime файла) → dict. Файл не менялся —
@@ -250,6 +293,13 @@ async def item(url: str, force: bool = False) -> dict:
     if "market.yandex.ru/" not in url:
         raise YandexError("это не ссылка Яндекс Маркета")
     tid = url_id(url)
+    if tid is None and is_share_url(url):
+        # Share-ссылка: сначала через релей разрешаем её в итоговый URL,
+        # затем работаем как обычно; резолв не удался — поведение как прежде.
+        resolved = await resolve_share(url)
+        if resolved:
+            url = _clean_url(resolved)
+            tid = url_id(url)
     key = tid or hashlib.md5(url.encode("utf-8")).hexdigest()
     if not force:
         hit = store.cache_get("yandex_item_cache", "key", key,

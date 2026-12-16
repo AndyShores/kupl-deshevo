@@ -1,0 +1,32 @@
+== кейсы 1–3: url_id как раньше, /shared/ не парсится url_id ==
+[OK] кейс 1: /card/<slug>/<id> → id (как раньше) — 123456789
+[OK] кейс 2: /product--<slug>/<id> → id (как раньше)
+[OK] кейс 3: url_id(/shared/...) → None (ожидаемое поведение парсера) — None
+[OK] кейс 3: is_share_url(/shared/...) → True
+[OK] кейс 3: is_share_url(/card/...) → False
+== кейс 4: resolve_share мок-редиректит на карточку; item() находит id ==
+[OK] resolve_share → итоговый URL — https://market.yandex.ru/card/naushnik/7654321
+[OK] ожидание резолва больше обычного ожидания карточки (9000) — 12000
+[OK] запрос резолва: share-ссылка + SHARE_RESOLVE_JS + долгое ожидание — [('https://market.yandex.ru/shared/AbC123xYz9', '(function(){return location.href;})()', 12000)]
+[OK] item() по share-ссылке → id 7654321 — 7654321
+[OK] item() сам резолвит ссылку и берёт карточку по резолвнутому URL — [('https://market.yandex.ru/shared/AbC123xYz9', 12000), ('https://market.yandex.ru/shared/AbC123xYz9', 12000), ('https://market.yandex.ru/card/naushnik/7654321', 9000)]
+[OK] item(): url в результате — резолвнутый URL — https://market.yandex.ru/card/naushnik/7654321
+== кейс 5: ответ релея без id / пустой → None ==
+[OK] итоговый URL без id → None — None
+[OK] пустой ответ релея → None — None
+== кейс 6: релей бросает исключение → resolve_share возвращает None и не бросает ==
+[OK] YandexError → None (исключение наружу не уходит) — None
+== кейс 7: обычная ссылка НЕ уходит в resolve_share ==
+[OK] item() по обычной ссылке работает как раньше — 123456789
+[OK] релей вызван ровно один раз (вызова резолва НЕТ) — 1
+== кейс 8: пустой/мусорный url → None без исключения ==
+[OK] resolve_share('') → None — None
+[OK] resolve_share('   ') → None — None
+[OK] resolve_share('не ссылка') → None — None
+[OK] resolve_share('https://market.yandex.ru/search?text=x') → None — None
+[OK] is_share_url('') → False
+[OK] is_share_url(None) → False
+[OK] is_share_url(123) → False
+[OK] is_share_url('не ссылка') → False
+
+ИТОГ: 0 падений

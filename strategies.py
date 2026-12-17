@@ -177,6 +177,17 @@ _DEVICE_OBJ_RE = re.compile(
     r"bosch|philips|dyson|roborock|dreame|lg\b|sony|jbl|apple|аipad|айфон)"
 )
 _PREP_WORDS = frozenset({"для", "на", "под", "for", "к", "от"})
+# 17.12.2026: прилагательные «аккумуляторный/батарейный» — характеристика
+# товара («дрель аккумуляторная»), а не отдельное устройство-родитель.
+_DEVICE_ADJ_RE = re.compile(r"(?i)^(?:аккумуляторн|батарейн)")
+
+
+def _is_device_word(w: str) -> bool:
+    return bool(_DEVICE_NOUN_RE.match(w)) and not _DEVICE_ADJ_RE.match(w)
+
+
+def _is_device_obj_word(w: str) -> bool:
+    return bool(_DEVICE_OBJ_RE.match(w)) and not _DEVICE_ADJ_RE.match(w)
 
 _cache: dict[str, dict] | None = None
 _categories: list[str] = []
@@ -461,6 +472,10 @@ def _acc_word_match(head: str, core: str) -> bool:
     if head.startswith(core) and head[len(core):] in _ACC_SUFFIXES:
         return True
     if len(core) >= 3 and head[:3] == core[:3]:
+        # 17.12.2026: длинные слова — требуем совпадение первых 5 букв, иначе
+        # «картон» ловился как «картина» (одинаковый скелет согласных кртн).
+        if len(core) >= 6 and len(head) >= 6 and head[:5] != core[:5]:
+            return False
         return _skeleton(head) == _skeleton(core)
     return False
 
@@ -527,7 +542,7 @@ def is_accessory(title: str) -> bool:
         for j in range(pos, min(len(words), pos + 5)):
             if words[j] in _PREP_WORDS:
                 for k in range(j + 1, min(len(words), j + 3)):
-                    if _DEVICE_OBJ_RE.match(words[k]):
+                    if _is_device_obj_word(words[k]):
                         return True
         return False
 
@@ -535,11 +550,13 @@ def is_accessory(title: str) -> bool:
         for idx, w in enumerate(words):
             if span_start <= idx < span_start + span_len:
                 continue
-            if _DEVICE_NOUN_RE.match(w):
+            if _is_device_word(w):
                 return True
         return False
 
     def hit(i: int, cw: tuple[str, ...], needs_prep: bool) -> bool:
+        if cw == ("аккумулятор",) and words[i].startswith("аккумуляторн"):
+            return False
         if not _acc_core_matches(words[i:], cw):
             return False
         soft = cw[0] in _SOFT_STANDALONE_CORES
@@ -571,6 +588,16 @@ def is_accessory(title: str) -> bool:
                 if hit(i, cw, needs_prep):
                     return True
         return False
+    # 17.12.2026 (300 товаров): «внешний аккумулятор»/повербанк — полноценный
+    # товар, а не аксессуар «аккумулятор для …»; «Дрель аккумуляторная»
+    # (прилагательное) — тоже товар.
+    head3 = words[start:start + 4]
+    if any(w.startswith(("повербанк", "powerbank")) for w in head3):
+        return False
+    if "power" in head3 and "bank" in head3:
+        return False
+    if "внешний" in head3 and any(w.startswith("аккумулятор") for w in head3):
+        return False
     head = words[start:]
     for cw, needs_prep, _pat in specs:
         if _acc_core_matches(head, cw) and hit(start, cw, needs_prep):
@@ -582,6 +609,11 @@ def is_accessory(title: str) -> bool:
                 continue
             if words[i - 1] in ("с", "со"):
                 continue  # «с чехлом/насадками» — комплект, не аксессуар
+            # «кастрюля … крышка в комплекте» — перечисление комплектации
+            _nxt = words[i + len(cw): i + len(cw) + 2]
+            if len(_nxt) == 2 and _nxt[0] == "в" and _nxt[1] in (
+                    "комплекте", "наборе", "подарке", "коробке"):
+                continue
             # волна 8: «ноутбук с подсветкой клавиатуры», «русской раскладкой
             # клавиатуры» — это характеристика товара, а не деталь.
             if words[i - 1].startswith(("подсветк", "раскладк", "блокировк")):

@@ -2043,18 +2043,33 @@ def _mem_line(txt: str) -> str:
             break
     for rx in (
         re.compile(r"(?i)(\d{1,4})\s*(gb|гб|tb|тб)\s*(?:ssd|hdd|emmc|накопител\w*|rom)\b"),
-        re.compile(r"(?i)\b(?:ssd|hdd|emmc|накопител\w*|пзу|rom)\b[^0-9]{0,12}(\d{1,4})\s*(gb|гб|tb|тб)?"),
-        re.compile(r"(?i)встроенн\w*\s+памят\w*[^0-9]{0,12}(\d{1,4})\s*(gb|гб|tb|тб)?"),
+        re.compile(r"(?i)\b(?:ssd|hdd|emmc|накопител\w*|пзу|rom)\b[^0-9]{0,12}(\d{1,4})\s*(gb|гб|tb|тб)\b"),
+        re.compile(r"(?i)встроенн\w*\s+памят\w*[^0-9]{0,12}(\d{1,4})\s*(gb|гб|tb|тб)\b"),
     ):
         m = rx.search(t)
         if m:
             sto = (m.group(1), _mem_unit(m.group(2)))
             break
     if not ram and not sto:
-        m = re.search(r"(?i)(\d{1,3})\s*[/+]\s*(\d{1,4})\s*(gb|гб|tb|тб)?", t)
+        # 17.12.2026: пара «12/256 ГБ» — только с явной единицей, иначе
+        # «12/24 В» (отопитель), «205/55 R16» (шины), «60+60 таблеток»,
+        # «iPhone 13/14» превращались в «память 205 ГБ (RAM)».
+        m = re.search(r"(?i)(\d{1,3})\s*[/+]\s*(\d{1,4})\s*(gb|гб|tb|тб)\b", t)
         if m:
+            n1, n2 = int(m.group(1)), int(m.group(2))
             u = _mem_unit(m.group(3))
-            return f"память {m.group(1)} {u} (RAM) + {m.group(2)} {u} (накопитель)"
+            scale = 1024 if u == "ТБ" else 1
+            if n1 <= 64 and 16 <= n2 * scale and n2 > n1:
+                return f"память {n1} {u} (RAM) + {n2} {u} (накопитель)"
+        # «HONOR Play20с 4+64» — пара без единиц, только у устройств и с
+        # правдоподобными границами (RAM 2–32, накопитель 32+).
+        if re.search(r"(?i)смартфон|телефон|планшет|ноутбук|нетбук|моноблок|"
+                     r"компьютер|телевизор|\bтв\b", t):
+            m = re.search(r"(?i)\b(\d{1,2})\s*[+/]\s*(\d{2,4})\b", t)
+            if m:
+                n1, n2 = int(m.group(1)), int(m.group(2))
+                if 2 <= n1 <= 32 and 32 <= n2 <= 4096 and n2 > n1:
+                    return f"память {n1} ГБ (RAM) + {n2} ГБ (накопитель)"
         vals = []
         for m in re.finditer(r"(?i)(\d{1,4})\s*(gb|гб|tb|тб)", t):
             n = int(m.group(1))
@@ -2064,7 +2079,10 @@ def _mem_line(txt: str) -> str:
                 vals.append((norm, n, u))
         if len(vals) == 1:
             _norm, n, u = vals[0]
-            return f"память {_fmt_mem(str(n), u)}"
+            line = f"память {_fmt_mem(str(n), u)}"
+            if re.search(r"(?i)ssd|hdd|флеш|накопител|пзу|\brom\b", t):
+                line += " (накопитель)"
+            return line
         if len(vals) >= 2:
             vals.sort()
             ram = (str(vals[0][1]), vals[0][2])

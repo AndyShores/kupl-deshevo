@@ -363,6 +363,27 @@ AVITO_CITY_MAP = os.getenv("AVITO_CITY_MAP", "")
 EVENTS_KEEP_DAYS = int(os.getenv("EVENTS_KEEP_DAYS", "90"))
 
 
+# --- веб-панель администратора (17.12.2026, запрос владельца) ---
+# Встроенный aiohttp-сервер внутри процесса бота (bot.py main): аналитика,
+# панель настроек, провайдеры LLM и очередь моделей. Вход — по паролю
+# (WEBADMIN_PASSWORD из .env, иначе генерируется при первом старте и
+# пишется в .webadmin_password с правами 600). При сбое панель не роняет бота.
+WEBADMIN_ENABLED = os.getenv("WEBADMIN_ENABLED", "1").strip().lower() not in (
+    "0", "false", "no", "off")
+WEBADMIN_HOST = os.getenv("WEBADMIN_HOST", "0.0.0.0")
+WEBADMIN_PORT = int(os.getenv("WEBADMIN_PORT", "8099"))
+WEBADMIN_PASSWORD = os.getenv("WEBADMIN_PASSWORD", "")
+WEBADMIN_SECRET = os.getenv("WEBADMIN_SECRET", "")
+WEBADMIN_SESSION_TTL = int(os.getenv("WEBADMIN_SESSION_TTL", "604800"))
+WEBADMIN_PASSWORD_FILE = PROJECT_DIR / ".webadmin_password"
+
+# Значения по умолчанию для настроек времени выполнения (rtsettings.py):
+# провайдеры и очередь модели задаются здесь, а из веб-панели хранятся как
+# переопределения в БД и применяются к config без перезапуска.
+LLM_DEFAULT_ENDPOINTS = {k: dict(v) for k, v in LLM_ENDPOINTS.items()}
+LLM_DEFAULT_CHAIN = list(LLM_CHAIN)
+
+
 def ensure_dirs() -> None:
     EDGE_PROFILE_DIR.mkdir(exist_ok=True)
     EDGE_RELAY_PROFILE_DIR.mkdir(exist_ok=True)

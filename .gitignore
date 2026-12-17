@@ -12,3 +12,5 @@ token.json.tmp
 need_refresh
 __pycache__/
 *.pyc
+.webadmin_password
+.webadmin_secret

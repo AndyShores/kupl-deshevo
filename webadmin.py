@@ -1,0 +1,1025 @@
+# -*- coding: utf-8 -*-
+"""Веб-панель администратора бота «Купить дешевле» (17.12.2026).
+
+Запускается фоновой задачей внутри процесса бота (bot.py main), слушает
+WEBADMIN_HOST:WEBADMIN_PORT (по умолчанию 0.0.0.0:8099). Возможности:
+  • аналитика: пользователи, события по дням/типам, площадки, воронка,
+    города, подписки, тарифы, платежи, семантический слой, кеши, доход;
+  • очередь моделей LLM: порядок провайдеров, таймауты, review;
+  • провайдеры LLM: fevm/scout/tesla и добавленные вручную (модель, адрес,
+    ключ, effort, приоритет/занятость, поля статуса) + живая проверка;
+  • настройки семантики и поведения бота (сохраняются в БД, применяются
+    без перезапуска — rtsettings.py);
+  • вход по паролю, favicon (SVG/ICO/PNG), /health для проверок деплоя.
+"""
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import hmac
+import html
+import json
+import logging
+import secrets
+import struct
+import time
+import urllib.parse
+import zlib
+
+from aiohttp import web
+
+import config
+import rtsettings
+import store
+
+log = logging.getLogger("webadmin")
+
+COOKIE = "kupl_web"
+
+
+# ---------------- favicon (без внешних файлов и зависимостей) ----------------
+
+def _png_rgba(width: int, height: int, rows: list[bytes]) -> bytes:
+    def _chunk(tag: bytes, data: bytes) -> bytes:
+        return (struct.pack(">I", len(data)) + tag + data
+                + struct.pack(">I", zlib.crc32(tag + data) & 0xffffffff))
+    raw = b"".join(b"\x00" + r for r in rows)
+    ihdr = struct.pack(">IIBBBBB", width, height, 8, 6, 0, 0, 0)
+    return (b"\x89PNG\r\n\x1a\n" + _chunk(b"IHDR", ihdr)
+            + _chunk(b"IDAT", zlib.compress(raw, 9)) + _chunk(b"IEND", b""))
+
+
+_RUBLE = (
+    "..1111.",
+    ".1....1",
+    ".1....1",
+    ".1....1",
+    "..1111.",
+    ".11111.",
+    ".1.....",
+    ".11111.",
+    ".1.....",
+)
+
+
+def _make_icon_png(size: int = 32) -> bytes:
+    """Иконка: градиентный скруглённый квадрат + белый знак рубля."""
+    scale = max(1, size // 16)
+    gw, gh = 7 * scale, 9 * scale
+    gx0, gy0 = (size - gw) // 2, (size - gh) // 2
+    radius = size * 0.22
+    rows = []
+    for y in range(size):
+        row = bytearray()
+        for x in range(size):
+            # скруглённый квадрат
+            dx = max(radius - x, 0.0, x - (size - 1 - radius))
+            dy = max(radius - y, 0.0, y - (size - 1 - radius))
+            if dx * dx + dy * dy > radius * radius:
+                row += b"\x00\x00\x00\x00"
+                continue
+            t = (x + y) / max(1, 2 * (size - 1))
+            r = int(37 + (16 - 37) * t)
+            g = int(99 + (185 - 99) * t)
+            b = int(235 + (129 - 235) * t)
+            px = (r, g, b, 255)
+            gxi, gyi = (x - gx0) // scale, (y - gy0) // scale
+            if 0 <= gxi < 7 and 0 <= gyi < 9:
+                if _RUBLE[gyi][gxi] == "1":
+                    px = (255, 255, 255, 255)
+            row += bytes(px)
+        rows.append(bytes(row))
+    return _png_rgba(size, size, rows)
+
+
+def _ico_from_png(png: bytes, size: int = 32) -> bytes:
+    """ICO-контейнер с PNG-кадром (понимают все современные браузеры)."""
+    header = struct.pack("<HHH", 0, 1, 1)
+    entry = struct.pack("<BBBBHHII", size if size < 256 else 0,
+                        size if size < 256 else 0, 0, 0, 1, 32,
+                        len(png), 6 + 16)
+    return header + entry + png
+
+
+_FAVICON_SVG = (
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">'
+    '<defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1">'
+    '<stop offset="0" stop-color="#2563eb"/>'
+    '<stop offset="1" stop-color="#10b981"/></linearGradient></defs>'
+    '<rect width="64" height="64" rx="14" fill="url(#g)"/>'
+    '<path d="M17 23h30l-3.5 29h-23z" fill="#ffffff" opacity="0.95"/>'
+    '<path d="M24 24c0-5.5 3.6-10 8-10s8 4.5 8 10" fill="none" '
+    'stroke="#ffffff" stroke-width="4" stroke-linecap="round"/>'
+    '<text x="32" y="47" text-anchor="middle" font-size="22" '
+    'font-weight="700" font-family="Arial,Helvetica,sans-serif" '
+    'fill="#1d4ed8">&#8381;</text></svg>'
+).encode("utf-8")
+_FAVICON_PNG32 = _make_icon_png(32)
+_FAVICON_ICO = _ico_from_png(_FAVICON_PNG32, 32)
+_FAVICON_PNG180 = _make_icon_png(180)
+
+
+# ---------------- пароль и сессия ----------------
+
+def _pw_hash(password: str, salt: str | None = None) -> str:
+    salt = salt or secrets.token_hex(12)
+    digest = hashlib.sha256((salt + ":" + password).encode("utf-8")).hexdigest()
+    return salt + "$" + digest
+
+
+def _pw_verify(password: str, stored: str) -> bool:
+    if "$" not in stored:
+        return False
+    salt, digest = stored.split("$", 1)
+    calc = hashlib.sha256((salt + ":" + password).encode("utf-8")).hexdigest()
+    return hmac.compare_digest(calc, digest)
+
+
+def _write_pw_file(password: str) -> None:
+    try:
+        path = config.WEBADMIN_PASSWORD_FILE
+        path.write_text(password, encoding="utf-8")
+        try:
+            path.chmod(0o600)
+        except OSError:
+            pass
+    except OSError as e:
+        log.warning("webadmin: не удалось записать файл пароля: %s", e)
+
+
+def ensure_password() -> None:
+    """Пароль: WEBADMIN_PASSWORD из .env → иначе из БД → иначе генерируем
+    и пишем в .webadmin_password (600). В лог сам пароль не попадает."""
+    if store.setting_get("webadmin_password"):
+        return
+    if config.WEBADMIN_PASSWORD:
+        return
+    pw = secrets.token_urlsafe(12)
+    store.setting_set("webadmin_password", _pw_hash(pw))
+    _write_pw_file(pw)
+    log.warning("webadmin: сгенерирован пароль входа — см. файл %s",
+                config.WEBADMIN_PASSWORD_FILE)
+
+
+def _check_password(password: str) -> bool:
+    stored = store.setting_get("webadmin_password")
+    if stored:
+        return _pw_verify(password, str(stored))
+    if config.WEBADMIN_PASSWORD:
+        return hmac.compare_digest(password, config.WEBADMIN_PASSWORD)
+    return False
+
+
+def change_password(old: str, new: str) -> tuple[bool, str]:
+    if not _check_password(old or ""):
+        return False, "неверный текущий пароль"
+    new = str(new or "")
+    if len(new) < 8:
+        return False, "новый пароль: минимум 8 символов"
+    if len(new) > 200:
+        return False, "новый пароль слишком длинный"
+    store.setting_set("webadmin_password", _pw_hash(new))
+    _write_pw_file(new)
+    return True, ""
+
+
+def _secret() -> str:
+    if config.WEBADMIN_SECRET:
+        return config.WEBADMIN_SECRET
+    val = store.setting_get("webadmin_secret")
+    if not val:
+        val = secrets.token_hex(32)
+        store.setting_set("webadmin_secret", val)
+    return str(val)
+
+
+def _sign(payload: str) -> str:
+    return hmac.new(_secret().encode("utf-8"), payload.encode("utf-8"),
+                    hashlib.sha256).hexdigest()
+
+
+def _make_session() -> str:
+    exp = str(int(time.time()) + int(config.WEBADMIN_SESSION_TTL))
+    return exp + "." + _sign(exp)
+
+
+def _session_ok(token: str | None) -> bool:
+    if not token or "." not in token:
+        return False
+    exp, sig = token.split(".", 1)
+    if not exp.isdigit() or int(exp) < int(time.time()):
+        return False
+    return hmac.compare_digest(sig, _sign(exp))
+
+
+def _authed(request: web.Request) -> bool:
+    return _session_ok(request.cookies.get(COOKIE))
+
+
+def _json(data, status: int = 200) -> web.Response:
+    return web.json_response(data, status=status,
+                             dumps=lambda o: json.dumps(o, ensure_ascii=False))
+
+
+def _unauth(request: web.Request) -> web.StreamResponse:
+    if request.path.startswith("/api/"):
+        return _json({"ok": False, "error": "требуется вход"}, 401)
+    raise web.HTTPFound("/login")
+
+
+# ---------------- HTML/CSS/JS ----------------
+
+_CSS = r"""
+:root{--bg:#0f172a;--card:#16213e;--card2:#1b2a4a;--line:#27395d;--txt:#e6edf7;
+--mut:#8ea3c4;--acc:#38bdf8;--ok:#34d399;--warn:#fbbf24;--bad:#f87171;--violet:#a78bfa}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--txt);
+font:14px/1.45 -apple-system,Segoe UI,Roboto,Arial,sans-serif}
+a{color:var(--acc);text-decoration:none}a:hover{text-decoration:underline}
+header{display:flex;align-items:center;gap:18px;padding:12px 22px;
+background:linear-gradient(90deg,#13203f,#0f172a);border-bottom:1px solid var(--line);
+position:sticky;top:0;z-index:5}
+header img{width:30px;height:30px;border-radius:8px}
+header .brand{font-weight:700;font-size:16px;letter-spacing:.2px}
+nav{display:flex;gap:6px;margin-left:8px}
+nav a{padding:7px 12px;border-radius:8px;color:var(--mut);font-weight:600}
+nav a.on,nav a:hover{background:#1c2c50;color:var(--txt);text-decoration:none}
+header .sp{flex:1}header .out{color:var(--mut)}
+main{max-width:1280px;margin:0 auto;padding:20px 22px 50px}
+h1{font-size:20px;margin:4px 0 14px}h2{font-size:15px;margin:0 0 12px;color:#cbd9ee}
+.grid{display:grid;gap:14px}.g4{grid-template-columns:repeat(auto-fit,minmax(190px,1fr))}
+.g2{grid-template-columns:repeat(auto-fit,minmax(380px,1fr))}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;
+padding:16px}.card h2{display:flex;align-items:center;gap:8px}
+.kpi .v{font-size:26px;font-weight:700;margin-top:4px}.kpi .l{color:var(--mut);font-size:12px}
+.kpi .s{color:var(--mut);font-size:12px;margin-top:3px}
+table{width:100%;border-collapse:collapse;font-size:13px}
+th,td{text-align:left;padding:6px 8px;border-bottom:1px solid #213154}
+th{color:var(--mut);font-weight:600;font-size:12px}td.num,th.num{text-align:right}
+.badge{display:inline-block;padding:2px 8px;border-radius:99px;font-size:12px;
+font-weight:600;background:#22345a;color:#cfe0ff}
+.badge.ok{background:#123a2e;color:var(--ok)}.badge.bad{background:#3d1d22;color:var(--bad)}
+.badge.warn{background:#3d331a;color:var(--warn)}
+label{display:block;font-size:12px;color:var(--mut);margin:10px 0 4px}
+input[type=text],input[type=number],input[type=password],select,textarea{
+width:100%;background:#0e1930;border:1px solid #2b3f66;color:var(--txt);
+border-radius:8px;padding:8px 10px;font:inherit}
+textarea{min-height:56px;resize:vertical}
+.btn{display:inline-flex;align-items:center;gap:6px;background:#23407a;color:#fff;
+border:0;border-radius:8px;padding:8px 14px;font:inherit;font-weight:600;cursor:pointer}
+.btn:hover{background:#2c4f96}.btn.ok{background:#1f7a5c}.btn.ok:hover{background:#26906d}
+.btn.gray{background:#2a3757}.btn.red{background:#7a2330}.btn.sm{padding:4px 9px;font-size:12px}
+.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.mut{color:var(--mut)}.mono{font-family:Consolas,Menlo,monospace}
+.prov{border:1px solid var(--line);border-radius:12px;padding:14px;background:var(--card2);
+margin-bottom:12px}.prov .top{display:flex;align-items:center;gap:10px;margin-bottom:4px}
+.prov .name{font-weight:700;font-size:15px}
+.fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:4px 14px}
+.chain-item{display:flex;align-items:center;gap:8px;padding:7px 10px;margin:6px 0;
+background:#12203c;border:1px solid var(--line);border-radius:9px}
+.chain-item .n{flex:1;font-weight:600}
+.bars{display:flex;flex-direction:column;gap:6px}
+.bar{display:grid;grid-template-columns:150px 1fr 60px;gap:8px;align-items:center;font-size:12px}
+.bar .t{color:var(--mut);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.bar .tr{background:#0e1930;border-radius:6px;height:16px;overflow:hidden}
+.bar .f{height:100%;background:linear-gradient(90deg,#2563eb,#38bdf8);border-radius:6px}
+.bar .f.v{background:linear-gradient(90deg,#7c3aed,#a78bfa)}
+.bar .f.g{background:linear-gradient(90deg,#059669,#34d399)}
+.bar .n{text-align:right;color:#cbd9ee}
+.chart svg{width:100%;height:220px;display:block}
+.login{max-width:380px;margin:9vh auto;padding:0 16px}
+.login .card{padding:26px}.login img{width:56px;height:56px;border-radius:14px}
+.msg{margin-top:10px;font-size:13px}.msg.err{color:var(--bad)}.msg.okc{color:var(--ok)}
+.tabs{display:flex;gap:8px;margin-bottom:14px;flex-wrap:wrap}
+.tabs .tab{padding:6px 12px;border-radius:8px;background:#16213e;border:1px solid var(--line);
+cursor:pointer;color:var(--mut);font-weight:600}.tabs .tab.on{color:#fff;background:#23407a}
+.hide{display:none!important}
+"""
+
+_COMMON_JS = r"""
+async function api(url, method, body){
+  const opt={method:method||'GET',headers:{}};
+  if(body!==undefined){opt.headers['Content-Type']='application/json';
+    opt.body=JSON.stringify(body);}
+  const r=await fetch(url,opt);
+  if(r.status===401){location.href='/login';throw new Error('auth');}
+  let j={};try{j=await r.json();}catch(e){}
+  if(!r.ok||j.ok===false)throw new Error(j.error||('HTTP '+r.status));
+  return j;
+}
+function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,c=>({
+  '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
+function fmtNum(n){return Number(n||0).toLocaleString('ru-RU');}
+function fmtBytes(b){b=Number(b||0);if(b<1024)return b+' Б';
+  if(b<1048576)return (b/1024).toFixed(1)+' КБ';return (b/1048576).toFixed(2)+' МБ';}
+function fmtTs(ts){const d=new Date(ts*1000);return d.toLocaleString('ru-RU',
+  {day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'});}
+function bars(el,items,cls){
+  const mx=Math.max(1,...items.map(x=>x[1]));
+  el.innerHTML='<div class="bars">'+items.map(([k,v])=>
+    `<div class="bar"><div class="t" title="${esc(k)}">${esc(k)}</div>
+     <div class="tr"><div class="f ${cls||''}" style="width:${Math.max(2,Math.round(100*v/mx))}%"></div></div>
+     <div class="n">${fmtNum(v)}</div></div>`).join('')+'</div>';
+}
+function lineChart(el,series,keys,colors){
+  const w=760,h=220,pl=40,pr=12,pt=14,pb=26;
+  if(!series||!series.length){el.innerHTML='<div class="mut">нет данных</div>';return;}
+  const max=Math.max(1,...series.flatMap(s=>keys.map(k=>s[k]||0)));
+  const xs=i=>pl+(w-pl-pr)*(series.length===1?0.5:i/(series.length-1));
+  const ys=v=>h-pb-(h-pt-pb)*v/max;
+  let g='';
+  for(let i=0;i<=4;i++){const y=pt+(h-pt-pb)*i/4;
+    g+=`<line x1="${pl}" x2="${w-pr}" y1="${y}" y2="${y}" stroke="#22345a" stroke-width="1"/>
+        <text x="${pl-6}" y="${y+4}" fill="#8ea3c4" font-size="10" text-anchor="end">${Math.round(max*(1-i/4))}</text>`;}
+  const step=Math.max(1,Math.ceil(series.length/8));
+  series.forEach((s,i)=>{if(i%step===0)g+=`<text x="${xs(i)}" y="${h-8}" fill="#8ea3c4" font-size="10" text-anchor="middle">${esc(s.day)}</text>`;});
+  keys.forEach((k,ki)=>{
+    const pts=series.map((s,i)=>`${xs(i)},${ys(s[k]||0)}`).join(' ');
+    g+=`<polyline points="${pts}" fill="none" stroke="${colors[ki]}" stroke-width="2.2"/>`;
+    series.forEach((s,i)=>{g+=`<circle cx="${xs(i)}" cy="${ys(s[k]||0)}" r="2.6" fill="${colors[ki]}"><title>${esc(s.day)}: ${s[k]||0}</title></circle>`;});
+  });
+  let lg='';keys.forEach((k,ki)=>{lg+=`<span style="margin-right:14px"><span style="display:inline-block;width:10px;height:10px;border-radius:3px;background:${colors[ki]};margin-right:5px"></span>${esc(k)}</span>`;});
+  el.innerHTML=`<div class="chart"><svg viewBox="0 0 ${w} ${h}" preserveAspectRatio="none">${g}</svg></div><div class="mut" style="font-size:12px;margin-top:4px">${lg}</div>`;
+}
+"""
+
+
+def _layout(title: str, active: str, body: str, script: str = "") -> str:
+    nav = "".join(
+        '<a href="%s" class="%s">%s</a>' % (href, "on" if key == active else "", label)
+        for key, href, label in (("analytics", "/", "Аналитика"),
+                                 ("providers", "/providers", "Провайдеры и очередь"),
+                                 ("settings", "/settings", "Настройки")))
+    return (
+        "<!doctype html><html lang=\"ru\"><head><meta charset=\"utf-8\">"
+        "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
+        "<title>" + html.escape(title) + "</title>"
+        "<link rel=\"icon\" type=\"image/svg+xml\" href=\"/favicon.svg\">"
+        "<link rel=\"icon\" type=\"image/png\" href=\"/favicon-32.png\">"
+        "<link rel=\"apple-touch-icon\" href=\"/apple-touch-icon.png\">"
+        "<style>" + _CSS + "</style></head><body>"
+        "<header><img src=\"/favicon.svg\" alt=\"logo\">"
+        "<span class=\"brand\">Купить дешевле · админка</span>"
+        "<nav>" + nav + "</nav><span class=\"sp\"></span>"
+        "<a class=\"out\" href=\"/logout\">Выйти</a></header>"
+        "<main>" + body + "</main>"
+        "<script>" + _COMMON_JS + script + "</script></body></html>"
+    )
+
+
+_LOGIN_HTML = (
+    "<!doctype html><html lang=\"ru\"><head><meta charset=\"utf-8\">"
+    "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
+    "<title>Вход · админка</title>"
+    "<link rel=\"icon\" type=\"image/svg+xml\" href=\"/favicon.svg\">"
+    "<link rel=\"icon\" type=\"image/png\" href=\"/favicon-32.png\">"
+    "<style>" + _CSS + "</style></head><body>"
+    "<div class=\"login\"><div class=\"card\">"
+    "<div class=\"row\"><img src=\"/favicon.svg\" alt=\"logo\">"
+    "<div><div style=\"font-size:18px;font-weight:700\">Админка бота</div>"
+    "<div class=\"mut\">Купить дешевле — WB, Ozon, Авито, ЯМ</div></div></div>"
+    "<form method=\"post\" action=\"/login\" style=\"margin-top:18px\">"
+    "<label for=\"pw\">Пароль администратора</label>"
+    "<input id=\"pw\" name=\"password\" type=\"password\" autofocus "
+    "autocomplete=\"current-password\" required>"
+    "%ERR%"
+    "<div style=\"margin-top:16px\"><button class=\"btn ok\" type=\"submit\">Войти</button></div>"
+    "</form><div class=\"mut\" style=\"margin-top:14px;font-size:12px\">"
+    "Пароль задаётся WEBADMIN_PASSWORD в .env или создаётся при первом старте "
+    "в файле .webadmin_password.</div>"
+    "</div></div></body></html>"
+)
+
+
+# ---------------- страницы ----------------
+
+_DASH_BODY = r"""
+<div class="row" style="justify-content:space-between">
+  <h1>Аналитика</h1>
+  <div class="row">
+    <span class="mut">Период:</span>
+    <select id="days" style="width:auto">
+      <option value="7">7 дней</option><option value="30" selected>30 дней</option>
+      <option value="90">90 дней</option><option value="365">365 дней</option>
+    </select>
+    <button class="btn" onclick="loadStats()">Обновить</button>
+  </div>
+</div>
+<div id="err" class="msg err"></div>
+<div class="grid g4" id="kpis"></div>
+<div class="grid g2" style="margin-top:14px">
+  <div class="card"><h2>События и пользователи по дням</h2><div id="chart"></div></div>
+  <div class="card"><h2>Воронка</h2><div id="funnel"></div>
+    <h2 style="margin-top:16px">Типы событий</h2><div id="events"></div></div>
+</div>
+<div class="grid g2" style="margin-top:14px">
+  <div class="card"><h2>Площадки</h2><div id="plats"></div></div>
+  <div class="card"><h2>Топ городов</h2><div id="cities"></div></div>
+</div>
+<div class="grid g2" style="margin-top:14px">
+  <div class="card"><h2>Подписки и тарифы</h2><div id="subs"></div></div>
+  <div class="card"><h2>Семантика, цены и кеши</h2><div id="sem"></div></div>
+</div>
+<div class="card" style="margin-top:14px"><h2>Последние события</h2>
+<div style="overflow-x:auto"><table id="recent"></table></div></div>
+"""
+
+_DASH_JS = r"""
+function kpi(l,v,s){return `<div class="card kpi"><div class="l">${esc(l)}</div>
+  <div class="v">${v}</div><div class="s">${s||''}</div></div>`;}
+let incHtml='';
+async function loadStats(){
+  try{
+    const days=document.getElementById('days').value;
+    const d=await api('/api/overview?days='+days);
+    const t=d.totals;
+    document.getElementById('kpis').innerHTML=
+      kpi('Пользователи (период)',fmtNum(t.users),'всего за всё время: '+fmtNum(t.users_all))+
+      kpi('События (период)',fmtNum(t.events),'всего за всё время: '+fmtNum(t.events_all))+
+      kpi('Подписки',fmtNum(Object.values(d.watches).reduce((a,w)=>a+w.count,0)),
+           Object.entries(d.watches).map(([k,w])=>k+': '+w.count).join(' · '))+
+      kpi('Активные тарифы',fmtNum(d.tariffs.active),
+           Object.entries(d.tariffs.by_plan||{}).map(([k,v])=>k+': '+v.count).join(' · ')||'—')+
+      kpi('Оплаты Т-Банк',fmtNum(Object.values(d.payments).reduce((a,p)=>a+p.count,0)),
+           Object.entries(d.payments||{}).map(([k,v])=>k+': '+v.count+' ('+(v.amount_u/100).toLocaleString('ru-RU')+' ₽)').join(' · ')||'—')+
+      kpi('База данных',fmtBytes(d.db_size),'сем. карточек: '+fmtNum(d.semantic.cards));
+    lineChart(document.getElementById('chart'),d.series,['events','users'],['#38bdf8','#34d399']);
+    bars(document.getElementById('funnel'),Object.entries(d.funnel),'g');
+    bars(document.getElementById('events'),Object.entries(d.by_event),'v');
+    bars(document.getElementById('plats'),Object.entries(d.platforms).map(([k,v])=>[k+' · '+v.users+' польз.',v.events]),'');
+    bars(document.getElementById('cities'),d.cities.map(x=>[x[0],x[1]]),'v');
+    const s=d.semantic, w=d.watches;
+    document.getElementById('subs').innerHTML=`<table>
+      <tr><th>Площадка</th><th class="num">Подписок</th><th class="num">Пользователей</th></tr>`+
+      Object.entries(w).map(([k,v])=>`<tr><td>${esc(k)}</td><td class="num">${fmtNum(v.count)}</td><td class="num">${fmtNum(v.users)}</td></tr>`).join('')+
+      `</table>`+(incHtml||'');
+    document.getElementById('sem').innerHTML=`<table>
+      <tr><td>Карточек товаров (LLM-кэш)</td><td class="num">${fmtNum(s.cards)}</td></tr>
+      <tr><td>Меток памяти решений</td><td class="num">${fmtNum(s.labels)}</td></tr>
+      <tr><td>… из них вручную (human)</td><td class="num">${fmtNum((s.labels_by_src||{}).human||0)}</td></tr>
+      <tr><td>Наблюдений истории цен</td><td class="num">${fmtNum(s.price_obs)}</td></tr>
+      <tr><td>Товаров в истории цен</td><td class="num">${fmtNum(s.price_concepts)}</td></tr>`+
+      Object.entries(d.caches).map(([k,v])=>`<tr><td class="mut">кеш ${esc(k)}</td><td class="num">${fmtNum(v)}</td></tr>`).join('')+`</table>`;
+    const evNames={start:'старт',card:'карточка',compare:'сравнение',watch_add:'подписка',
+      pay_start:'начало оплаты',pay_ok:'оплата',search:'поиск',income:'доход'};
+    document.getElementById('recent').innerHTML='<tr><th>Время</th><th>Пользователь</th><th>Событие</th><th>Площадка</th><th>Метод</th></tr>'+
+      d.recent.map(r=>`<tr><td>${fmtTs(r[0])}</td><td>${r[1]==null?'—':r[1]}</td><td>${esc(evNames[r[2]]||r[2])}</td><td>${esc(r[3]||'—')}</td><td>${esc(r[4]||'—')}</td></tr>`).join('');
+    if(d.income&&d.income.enabled&&!d.income.error){
+      const i=d.income;
+      incHtml=`<div class="mut" style="margin-top:10px">ТакПродам: начислено ${(Number(i.total_u||0)/100).toLocaleString('ru-RU')} ₽, подтверждено ${(Number(i.approved_u||0)/100).toLocaleString('ru-RU')} ₽, в ожидании ${(Number(i.pending_u||0)/100).toLocaleString('ru-RU')} ₽</div>`;
+    }else{incHtml='';}
+    document.getElementById('err').textContent='';
+  }catch(e){document.getElementById('err').textContent='Ошибка: '+e.message;}
+}
+document.getElementById('days').addEventListener('change',loadStats);
+loadStats();
+"""
+
+_PROV_BODY = r"""
+<h1>Провайдеры LLM и очередь моделей</h1>
+<div id="err" class="msg err"></div><div id="ok" class="msg okc"></div>
+<div class="card" style="margin-bottom:14px">
+  <div class="row" style="justify-content:space-between">
+    <h2>Свободный статус провайдеров</h2>
+    <button class="btn sm" onclick="loadStatus()">Проверить сейчас</button>
+  </div>
+  <div id="status" class="mut">нажмите «Проверить сейчас» (опрос fevm /slots роутера)</div>
+</div>
+<div class="grid g2">
+  <div class="card"><h2>Очередь моделей (порядок опроса)</h2>
+    <div id="chain"></div>
+    <div class="row" style="margin-top:10px">
+      <button class="btn ok" onclick="saveChain()">Сохранить очередь</button>
+      <button class="btn gray" onclick="resetChain()">Сбросить порядок</button>
+    </div>
+    <div class="mut" style="margin-top:8px;font-size:12px">Бот опрашивает провайдеров по порядку;
+    занятый или недоступный пропускается, цикл идёт до общего дедлайна.
+    Отключённые провайдеры из очереди исключены.</div>
+  </div>
+  <div class="card"><h2>Добавить провайдера</h2>
+    <div class="fields">
+      <div><label>Имя (латиница)</label><input id="np_name" type="text" placeholder="например, local2"></div>
+      <div><label>Модель</label><input id="np_model" type="text" placeholder="qwen4-bel-iq3"></div>
+      <div><label>Base URL (OpenAI-совместимый /v1)</label><input id="np_base" type="text" placeholder="http://192.168.1.74:8081/v1"></div>
+      <div><label>API-ключ</label><input id="np_key" type="password" placeholder="ключ (необязательно)"></div>
+      <div><label>Effort</label><select id="np_effort"><option value="">(нет)</option><option>off</option><option>low</option><option>medium</option><option>high</option></select></div>
+      <div><label>Ожидание первого чанка, с</label><input id="np_qw" type="number" step="0.5" value="0"></div>
+      <div><label>Занятость слота</label><select id="np_busy"><option value="any">any — один слот</option><option value="all">all — все слоты</option></select></div>
+      <div><label>Status URL (необязательно)</label><input id="np_status" type="text" placeholder="/v1/models со статусом loaded"></div>
+    </div>
+    <label>Slots URL (через запятую/перенос строки, необязательно)</label>
+    <textarea id="np_slots" placeholder="http://192.168.1.74:8097/slots"></textarea>
+    <div style="margin-top:10px"><button class="btn ok" onclick="addProvider()">Добавить</button></div>
+  </div>
+</div>
+<h2 style="margin:18px 0 10px">Провайдеры</h2>
+<div id="provs"></div>
+<h2 style="margin:18px 0 10px">Параметры очереди и review</h2>
+<div class="card"><div id="queue_scalars"></div>
+  <div style="margin-top:12px"><button class="btn ok" onclick="saveScalars('queue')">Сохранить параметры</button></div>
+</div>
+"""
+
+_PROV_JS = r"""
+let STATE=null;
+function show(msg,ok){document.getElementById(ok?'ok':'err').textContent=msg||'';
+  document.getElementById(ok?'err':'ok').textContent='';}
+function pf(p,field,label,type,extra){return `<div><label>${esc(label)}</label>
+  <input data-f="${field}" type="${type||'text'}" value="${esc(p[field]==null?'':p[field])}" ${extra||''}></div>`;}
+function renderState(){
+  const st=STATE;const eps={};st.providers.forEach(p=>eps[p.name]=p);
+  // цепочка
+  const ch=document.getElementById('chain');
+  ch.innerHTML=st.chain.map((n,i)=>{const p=eps[n]||{};
+    return `<div class="chain-item"><span class="badge">${i+1}</span>
+      <span class="n">${esc(n)} <span class="mut">· ${esc(p.model||'')}</span></span>
+      <button class="btn sm gray" onclick="moveChain(${i},-1)" ${i===0?'disabled':''}>↑</button>
+      <button class="btn sm gray" onclick="moveChain(${i},1)" ${i===st.chain.length-1?'disabled':''}>↓</button>
+      <button class="btn sm red" onclick="toggleProv('${esc(n)}',false)">убрать</button></div>`;}).join('')
+    ||'<div class="mut">цепочка пуста</div>';
+  const disabled=st.providers.filter(p=>!p.enabled);
+  if(disabled.length){ch.innerHTML+=disabled.map(p=>
+    `<div class="chain-item" style="opacity:.65"><span class="badge warn">выкл</span>
+     <span class="n">${esc(p.name)} <span class="mut">· ${esc(p.model)}</span></span>
+     <button class="btn sm" onclick="toggleProv('${esc(p.name)}',true)">включить</button></div>`).join('');}
+  // провайдеры
+  const effOpts=(cur)=>['','off','low','medium','high'].map(v=>
+    `<option value="${v}" ${v===cur?'selected':''}>${v||'(нет)'}</option>`).join('');
+  const busyOpts=(cur)=>['any','all'].map(v=>
+    `<option value="${v}" ${v===cur?'selected':''}>${v}</option>`).join('');
+  document.getElementById('provs').innerHTML=st.providers.map(p=>`
+    <div class="prov" data-name="${esc(p.name)}">
+      <div class="top"><span class="name">${esc(p.name)}</span>
+        ${p.builtin?'<span class="badge">встроенный</span>':'<span class="badge warn">добавленный</span>'}
+        <span class="badge ${p.enabled?'ok':''}">${p.enabled?'в очереди':'выключен'}</span>
+        <span class="badge ${p.has_api_key?'ok':'bad'}">${p.has_api_key?'ключ: '+esc(p.api_key_masked):'ключ не задан'}</span>
+        <span class="sp" style="flex:1"></span>
+        <span class="badge" id="st_${esc(p.name)}">—</span>
+      </div>
+      <div class="fields">
+        <div><label>Модель</label><input data-f="model" type="text" value="${esc(p.model)}"></div>
+        <div><label>Base URL</label><input data-f="base_url" type="text" value="${esc(p.base_url)}"></div>
+        <div><label>API-ключ (пусто — не менять)</label><input data-f="api_key" type="password" placeholder="${p.has_api_key?esc(p.api_key_masked):'не задан'}"></div>
+        <div><label>Effort</label><select data-f="effort">${effOpts(p.effort)}</select></div>
+        <div><label>Ожидание первого чанка, с</label><input data-f="queue_wait" type="number" step="0.5" value="${esc(p.queue_wait)}"></div>
+        <div><label>Занятость слота</label><select data-f="busy_when">${busyOpts(p.busy_when)}</select></div>
+        <div><label>Status URL</label><input data-f="status_url" type="text" value="${esc(p.status_url)}"></div>
+      </div>
+      <label>Slots URL (через запятую/перенос строки)</label>
+      <textarea data-f="slots_urls">${esc((p.slots_urls||[]).join('\n'))}</textarea>
+      <div class="row" style="margin-top:10px">
+        <button class="btn ok" onclick="saveProv('${esc(p.name)}')">Сохранить</button>
+        ${p.builtin?`<button class="btn gray" onclick="resetProv('${esc(p.name)}')">Сбросить к .env</button>`:
+          `<button class="btn red" onclick="delProv('${esc(p.name)}')">Удалить</button>`}
+      </div>
+    </div>`).join('');
+  renderScalars('queue');
+}
+function renderScalars(group){
+  const el=document.getElementById(group+'_scalars');if(!el)return;
+  const m=STATE.meta;
+  el.innerHTML='<div class="fields">'+Object.keys(m).filter(k=>m[k].group===group).map(k=>{
+    const x=m[k],v=STATE.scalars[k];
+    if(x.type==='bool')return `<div><label>${esc(x.label)}</label>
+      <select data-sk="${k}"><option value="1" ${v?'selected':''}>да</option>
+      <option value="0" ${!v?'selected':''}>нет</option></select></div>`;
+    return `<div><label>${esc(x.label)} ${x.min!=null?`<span class="mut">(${x.min}…${x.max})</span>`:''}</label>
+      <input data-sk="${k}" type="${x.type==='int'?'number':'text'}" value="${esc(v)}"></div>`;
+  }).join('')+'</div>';
+}
+function collectScalars(group){
+  const out={};
+  document.querySelectorAll('#'+group+'_scalars [data-sk]').forEach(el=>{
+    const k=el.dataset.sk;out[k]=el.value;});
+  return out;
+}
+function moveChain(i,dir){
+  const ch=STATE.chain.slice();const j=i+dir;if(j<0||j>=ch.length)return;
+  [ch[i],ch[j]]=[ch[j],ch[i]];STATE.chain=ch;renderState();
+}
+async function saveChain(){
+  try{await api('/api/queue','POST',{chain:STATE.chain});
+    await reload();show('Очередь сохранена',true);}catch(e){show('Ошибка: '+e.message);}
+}
+async function resetChain(){
+  try{await api('/api/queue/reset','POST',{});await reload();show('Порядок сброшен к .env',true);}
+  catch(e){show('Ошибка: '+e.message);}
+}
+async function toggleProv(name,on){
+  try{const ch=on?STATE.chain.concat([name]):STATE.chain.filter(n=>n!==name);
+    await api('/api/queue','POST',{chain:ch});await reload();show('Готово',true);}
+  catch(e){show('Ошибка: '+e.message);}
+}
+function provFields(card){
+  const out={};
+  card.querySelectorAll('[data-f]').forEach(el=>{out[el.dataset.f]=el.value;});
+  if(!out.api_key)delete out.api_key;
+  return out;
+}
+async function saveProv(name){
+  const card=document.querySelector(`.prov[data-name="${CSS.escape(name)}"]`);
+  try{await api('/api/providers/'+encodeURIComponent(name),'POST',provFields(card));
+    await reload();show('Провайдер '+name+' сохранён',true);}catch(e){show('Ошибка: '+e.message);}
+}
+async function resetProv(name){
+  if(!confirm('Сбросить настройки '+name+' к значениям из .env?'))return;
+  try{await api('/api/providers/'+encodeURIComponent(name)+'/reset','POST',{});
+    await reload();show('Сброшено',true);}catch(e){show('Ошибка: '+e.message);}
+}
+async function delProv(name){
+  if(!confirm('Удалить провайдера '+name+'?'))return;
+  try{await api('/api/providers/'+encodeURIComponent(name),'DELETE');
+    await reload();show('Удалён',true);}catch(e){show('Ошибка: '+e.message);}
+}
+async function addProvider(){
+  const body={name:document.getElementById('np_name').value.trim().toLowerCase(),
+    model:document.getElementById('np_model').value.trim(),
+    base_url:document.getElementById('np_base').value.trim(),
+    api_key:document.getElementById('np_key').value,
+    effort:document.getElementById('np_effort').value,
+    queue_wait:document.getElementById('np_qw').value,
+    busy_when:document.getElementById('np_busy').value,
+    status_url:document.getElementById('np_status').value.trim(),
+    slots_urls:document.getElementById('np_slots').value};
+  try{await api('/api/providers','POST',body);await reload();
+    ['np_name','np_model','np_base','np_key','np_status','np_slots'].forEach(id=>document.getElementById(id).value='');
+    show('Провайдер добавлен',true);}catch(e){show('Ошибка: '+e.message);}
+}
+async function saveScalars(group){
+  try{await api('/api/settings','POST',{scalars:collectScalars(group)});
+    await reload();show('Параметры сохранены',true);}catch(e){show('Ошибка: '+e.message);}
+}
+async function loadStatus(){
+  const el=document.getElementById('status');el.textContent='проверяю…';
+  try{const s=await api('/api/providers/status');
+    el.innerHTML='<div class="row">'+Object.entries(s.status).map(([n,x])=>{
+      const ok=x.ready&&!x.busy;
+      return `<span class="badge ${ok?'ok':'warn'}">${esc(n)}: ${x.has_key?(ok?'свободен':(x.busy?'занят':'недоступен')):'нет ключа'}</span>`;}).join('')+'</div>';
+  }catch(e){el.textContent='Ошибка: '+e.message;}
+}
+async function reload(){
+  STATE=await api('/api/providers');renderState();
+}
+reload().catch(e=>show('Ошибка: '+e.message));
+"""
+
+_SET_BODY = r"""
+<h1>Настройки</h1>
+<div id="err" class="msg err"></div><div id="ok" class="msg okc"></div>
+<div class="grid g2">
+  <div class="card"><h2>Семантический слой и история цен</h2>
+    <div id="semantic_scalars"></div>
+    <div class="row" style="margin-top:12px">
+      <button class="btn ok" onclick="saveScalars('semantic')">Сохранить</button>
+      <button class="btn gray" onclick="resetGroup('semantic')">Сбросить к .env</button>
+    </div>
+  </div>
+  <div class="card"><h2>Поведение бота</h2>
+    <div id="bot_scalars"></div>
+    <div class="row" style="margin-top:12px">
+      <button class="btn ok" onclick="saveScalars('bot')">Сохранить</button>
+      <button class="btn gray" onclick="resetGroup('bot')">Сбросить к .env</button>
+    </div>
+  </div>
+</div>
+<div class="card" style="margin-top:14px;max-width:520px">
+  <h2>Пароль веб-панели</h2>
+  <label>Текущий пароль</label><input id="pw_old" type="password" autocomplete="current-password">
+  <label>Новый пароль (минимум 8 символов)</label><input id="pw_new" type="password" autocomplete="new-password">
+  <label>Повторите новый пароль</label><input id="pw_new2" type="password" autocomplete="new-password">
+  <div style="margin-top:12px"><button class="btn ok" onclick="changePw()">Сменить пароль</button></div>
+</div>
+"""
+
+_SET_JS = r"""
+let STATE=null;
+function show(msg,ok){document.getElementById(ok?'ok':'err').textContent=msg||'';
+  document.getElementById(ok?'err':'ok').textContent='';}
+function renderScalars(group){
+  const el=document.getElementById(group+'_scalars');if(!el)return;
+  const m=STATE.meta;
+  el.innerHTML='<div class="fields">'+Object.keys(m).filter(k=>m[k].group===group).map(k=>{
+    const x=m[k],v=STATE.scalars[k];
+    if(x.type==='bool')return `<div><label>${esc(x.label)}</label>
+      <select data-sk="${k}"><option value="1" ${v?'selected':''}>да</option>
+      <option value="0" ${!v?'selected':''}>нет</option></select></div>`;
+    return `<div><label>${esc(x.label)} ${x.min!=null?`<span class="mut">(${x.min}…${x.max})</span>`:''}</label>
+      <input data-sk="${k}" type="${x.type==='int'?'number':'text'}" value="${esc(v)}"></div>`;
+  }).join('')+'</div>';
+}
+function collectScalars(group){
+  const out={};
+  document.querySelectorAll('#'+group+'_scalars [data-sk]').forEach(el=>{out[el.dataset.sk]=el.value;});
+  return out;
+}
+async function reload(){STATE=await api('/api/providers');renderScalars('semantic');renderScalars('bot');}
+async function saveScalars(group){
+  try{await api('/api/settings','POST',{scalars:collectScalars(group)});
+    await reload();show('Сохранено и применено',true);}catch(e){show('Ошибка: '+e.message);}
+}
+async function resetGroup(group){
+  if(!confirm('Сбросить группу к значениям из .env?'))return;
+  const keys=Object.keys(STATE.meta).filter(k=>STATE.meta[k].group===group);
+  try{await api('/api/settings','POST',{reset:keys});await reload();show('Сброшено к .env',true);}
+  catch(e){show('Ошибка: '+e.message);}
+}
+async function changePw(){
+  const o=document.getElementById('pw_old').value,n=document.getElementById('pw_new').value,
+        n2=document.getElementById('pw_new2').value;
+  if(n!==n2){show('Новые пароли не совпадают');return;}
+  try{await api('/api/password','POST',{old:o,new:n});
+    ['pw_old','pw_new','pw_new2'].forEach(id=>document.getElementById(id).value='');
+    show('Пароль изменён',true);}catch(e){show('Ошибка: '+e.message);}
+}
+reload().catch(e=>show('Ошибка: '+e.message));
+"""
+
+
+# ---------------- обработчики ----------------
+
+async def page_login(request: web.Request) -> web.Response:
+    if _authed(request):
+        raise web.HTTPFound("/")
+    err = ""
+    if request.method == "POST":
+        data = await request.post()
+        pw = str(data.get("password") or "")
+        if _check_password(pw):
+            resp = web.HTTPFound("/")
+            resp.set_cookie(COOKIE, _make_session(),
+                            max_age=int(config.WEBADMIN_SESSION_TTL),
+                            httponly=True, samesite="Lax")
+            return resp
+        await asyncio.sleep(0.4)
+        err = '<div class="msg err">Неверный пароль</div>'
+    return web.Response(text=_LOGIN_HTML.replace("%ERR%", err),
+                        content_type="text/html", status=401 if err else 200)
+
+
+async def page_logout(request: web.Request) -> web.Response:
+    resp = web.HTTPFound("/login")
+    resp.del_cookie(COOKIE)
+    return resp
+
+
+def _page_handler(body: str, script: str, active: str, title: str):
+    async def handler(request: web.Request) -> web.Response:
+        if not _authed(request):
+            raise web.HTTPFound("/login")
+        return web.Response(text=_layout(title, active, body, script),
+                            content_type="text/html")
+    return handler
+
+
+async def favicon_svg(request: web.Request) -> web.Response:
+    return web.Response(body=_FAVICON_SVG, content_type="image/svg+xml",
+                        headers={"Cache-Control": "public, max-age=86400"})
+
+
+async def favicon_ico(request: web.Request) -> web.Response:
+    return web.Response(body=_FAVICON_ICO, content_type="image/x-icon",
+                        headers={"Cache-Control": "public, max-age=86400"})
+
+
+async def favicon_png(request: web.Request) -> web.Response:
+    return web.Response(body=_FAVICON_PNG32, content_type="image/png",
+                        headers={"Cache-Control": "public, max-age=86400"})
+
+
+async def apple_icon(request: web.Request) -> web.Response:
+    return web.Response(body=_FAVICON_PNG180, content_type="image/png",
+                        headers={"Cache-Control": "public, max-age=86400"})
+
+
+async def health(request: web.Request) -> web.Response:
+    return _json({"ok": True, "service": "kupl-webadmin",
+                  "ts": int(time.time()),
+                  "version": "1.0"})
+
+
+async def _income_optional() -> dict:
+    try:
+        import takprodam  # noqa: PLC0415
+        if not takprodam.enabled():
+            return {"enabled": False}
+        s = await asyncio.wait_for(takprodam.income_summary(), timeout=4.0)
+        return {"enabled": True, "total_u": s.get("total_u"),
+                "approved_u": s.get("approved_u"),
+                "pending_u": s.get("pending_u"),
+                "payout_min_u": s.get("payout_min_u")}
+    except Exception as e:  # noqa: BLE001
+        return {"enabled": True, "error": type(e).__name__}
+
+
+async def api_overview(request: web.Request) -> web.Response:
+    if not _authed(request):
+        return _unauth(request)
+    try:
+        days = int(request.query.get("days", "30"))
+    except ValueError:
+        days = 30
+    try:
+        data = store.analytics_overview(days)
+    except Exception as e:  # noqa: BLE001
+        log.exception("webadmin: analytics error")
+        return _json({"ok": False, "error": "аналитика: %s" % type(e).__name__}, 500)
+    data["income"] = await _income_optional()
+    return _json(data)
+
+
+async def api_providers(request: web.Request) -> web.Response:
+    if not _authed(request):
+        return _unauth(request)
+    return _json(rtsettings.get_state())
+
+
+async def _provider_check(name: str, ep: dict) -> tuple[str, dict]:
+    import verdict  # noqa: PLC0415
+    ready, busy = True, False
+    try:
+        if ep.get("status_url"):
+            ready = await verdict._ep_ready(ep)
+    except Exception:  # noqa: BLE001
+        ready = False
+    try:
+        if ep.get("slots_urls"):
+            busy = await verdict._ep_busy(ep)
+    except Exception:  # noqa: BLE001
+        busy = False
+    return name, {"ready": bool(ready), "busy": bool(busy),
+                  "has_key": bool(ep.get("api_key"))}
+
+
+async def api_provider_status(request: web.Request) -> web.Response:
+    if not _authed(request):
+        return _unauth(request)
+    eps = getattr(config, "LLM_ENDPOINTS", {}) or {}
+    res = await asyncio.gather(*[_provider_check(n, ep)
+                                 for n, ep in eps.items()])
+    return _json({"ok": True, "status": dict(res)})
+
+
+async def api_provider_update(request: web.Request) -> web.Response:
+    if not _authed(request):
+        return _unauth(request)
+    name = request.match_info.get("name", "")
+    try:
+        body = await request.json()
+    except Exception:  # noqa: BLE001
+        return _json({"ok": False, "error": "ожидается JSON"}, 400)
+    ok, err = rtsettings.update_provider(name, body or {})
+    if not ok:
+        return _json({"ok": False, "error": err}, 400)
+    return _json({"ok": True, "state": rtsettings.get_state()})
+
+
+async def api_provider_add(request: web.Request) -> web.Response:
+    if not _authed(request):
+        return _unauth(request)
+    try:
+        body = await request.json()
+    except Exception:  # noqa: BLE001
+        return _json({"ok": False, "error": "ожидается JSON"}, 400)
+    ok, err = rtsettings.add_provider(body or {})
+    if not ok:
+        return _json({"ok": False, "error": err}, 400)
+    return _json({"ok": True, "state": rtsettings.get_state()})
+
+
+async def api_provider_delete(request: web.Request) -> web.Response:
+    if not _authed(request):
+        return _unauth(request)
+    name = request.match_info.get("name", "")
+    ok, err = rtsettings.delete_provider(name)
+    if not ok:
+        return _json({"ok": False, "error": err}, 400)
+    return _json({"ok": True, "state": rtsettings.get_state()})
+
+
+async def api_provider_reset(request: web.Request) -> web.Response:
+    if not _authed(request):
+        return _unauth(request)
+    name = request.match_info.get("name", "")
+    ok, err = rtsettings.reset_provider(name)
+    if not ok:
+        return _json({"ok": False, "error": err}, 400)
+    return _json({"ok": True, "state": rtsettings.get_state()})
+
+
+async def api_queue(request: web.Request) -> web.Response:
+    if not _authed(request):
+        return _unauth(request)
+    try:
+        body = await request.json()
+    except Exception:  # noqa: BLE001
+        return _json({"ok": False, "error": "ожидается JSON"}, 400)
+    body = body or {}
+    if "scalars" in body:
+        ok, err = rtsettings.update_scalars(body.get("scalars") or {})
+        if not ok:
+            return _json({"ok": False, "error": err}, 400)
+    if "chain" in body:
+        ok, err = rtsettings.set_chain(body.get("chain") or [])
+        if not ok:
+            return _json({"ok": False, "error": err}, 400)
+    return _json({"ok": True, "state": rtsettings.get_state()})
+
+
+async def api_queue_reset(request: web.Request) -> web.Response:
+    if not _authed(request):
+        return _unauth(request)
+    rtsettings.reset_chain()
+    return _json({"ok": True, "state": rtsettings.get_state()})
+
+
+async def api_settings(request: web.Request) -> web.Response:
+    if not _authed(request):
+        return _unauth(request)
+    try:
+        body = await request.json()
+    except Exception:  # noqa: BLE001
+        return _json({"ok": False, "error": "ожидается JSON"}, 400)
+    body = body or {}
+    if "reset" in body and body.get("reset"):
+        r = body["reset"]
+        names = [r] if isinstance(r, str) else list(r)
+        rtsettings.reset_scalars(names)
+    if "scalars" in body:
+        ok, err = rtsettings.update_scalars(body.get("scalars") or {})
+        if not ok:
+            return _json({"ok": False, "error": err}, 400)
+    return _json({"ok": True, "state": rtsettings.get_state()})
+
+
+async def api_password(request: web.Request) -> web.Response:
+    if not _authed(request):
+        return _unauth(request)
+    try:
+        body = await request.json()
+    except Exception:  # noqa: BLE001
+        return _json({"ok": False, "error": "ожидается JSON"}, 400)
+    body = body or {}
+    ok, err = change_password(body.get("old", ""), body.get("new", ""))
+    if not ok:
+        return _json({"ok": False, "error": err}, 400)
+    return _json({"ok": True})
+
+
+async def _on_startup(app: web.Application) -> None:
+    store.init_db()
+    ensure_password()
+    rtsettings.apply_overrides()
+
+
+def make_app() -> web.Application:
+    app = web.Application(client_max_size=256 * 1024)
+    app.on_startup.append(_on_startup)
+    app.router.add_get("/health", health)
+    app.router.add_get("/favicon.ico", favicon_ico)
+    app.router.add_get("/favicon.svg", favicon_svg)
+    app.router.add_get("/favicon-32.png", favicon_png)
+    app.router.add_get("/apple-touch-icon.png", apple_icon)
+    app.router.add_route("*", "/login", page_login)
+    app.router.add_get("/logout", page_logout)
+    app.router.add_get("/", _page_handler(_DASH_BODY, _DASH_JS,
+                                          "analytics", "Аналитика"))
+    app.router.add_get("/providers", _page_handler(_PROV_BODY, _PROV_JS,
+                                                   "providers",
+                                                   "Провайдеры и очередь"))
+    app.router.add_get("/settings", _page_handler(_SET_BODY, _SET_JS,
+                                                  "settings", "Настройки"))
+    app.router.add_get("/api/overview", api_overview)
+    app.router.add_get("/api/providers", api_providers)
+    app.router.add_get("/api/providers/status", api_provider_status)
+    app.router.add_post("/api/providers", api_provider_add)
+    app.router.add_post("/api/providers/{name}", api_provider_update)
+    app.router.add_delete("/api/providers/{name}", api_provider_delete)
+    app.router.add_post("/api/providers/{name}/reset", api_provider_reset)
+    app.router.add_post("/api/queue", api_queue)
+    app.router.add_post("/api/queue/reset", api_queue_reset)
+    app.router.add_post("/api/settings", api_settings)
+    app.router.add_post("/api/password", api_password)
+    return app
+
+
+async def start(host: str | None = None, port: int | None = None):
+    """Запустить сервер фоновой задачей. Возвращает AppRunner."""
+    host = host or config.WEBADMIN_HOST
+    port = int(port or config.WEBADMIN_PORT)
+    runner = web.AppRunner(make_app(), access_log=None)
+    await runner.setup()
+    site = web.TCPSite(runner, host, port)
+    try:
+        await site.start()
+    except Exception as e:  # noqa: BLE001
+        log.warning("webadmin: не удалось занять %s:%s (%s) — панель выключена",
+                    host, port, e)
+        await runner.cleanup()
+        return None
+    log.info("webadmin: панель на http://%s:%s", host, port)
+    return runner
+
+
+if __name__ == "__main__":
+    logging.basicConfig(level=logging.INFO)
+    web.run_app(make_app(), host=config.WEBADMIN_HOST,
+                port=config.WEBADMIN_PORT)

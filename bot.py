@@ -37,6 +37,7 @@ import yandex_api
 import cross
 import config
 import ozon_api
+import rtsettings
 import semantic
 import store
 import takprodam
@@ -3069,6 +3070,7 @@ def make_bot() -> Bot:
 async def main() -> None:
     setup_logging()
     store.init_db()
+    rtsettings.apply_overrides()  # настройки из веб-панели (БД) → config
     store.prune_events(config.EVENTS_KEEP_DAYS)
     store.bootstrap_token_from_secrets()
     store.signal_refresh()  # пусть демон сразу снимет свежие куки
@@ -3119,11 +3121,26 @@ async def main() -> None:
     # Имя, краткое описание и описание профиля с эмодзи (17.12.2026).
     await apply_bot_profile(bot)
     task = asyncio.create_task(watch_loop(bot))
+    # Веб-панель администратора (аналитика, настройки, провайдеры LLM):
+    # отдельная фоновая задача; сбой запуска не должен ронять бота.
+    web_runner = None
+    if getattr(config, "WEBADMIN_ENABLED", False):
+        try:
+            import webadmin  # noqa: PLC0415 — ленивый импорт (aiohttp.web)
+            web_runner = await webadmin.start()
+        except Exception as e:  # noqa: BLE001
+            log.warning("webadmin: запуск не удался (%s) — работаем без панели",
+                        type(e).__name__)
     try:
         await bot.delete_webhook(drop_pending_updates=True)
         await dp.start_polling(bot)
     finally:
         task.cancel()
+        if web_runner is not None:
+            try:
+                await web_runner.cleanup()
+            except Exception:  # noqa: BLE001
+                pass
 
 
 if __name__ == "__main__":

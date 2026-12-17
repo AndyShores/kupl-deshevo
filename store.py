@@ -249,6 +249,15 @@ CREATE TABLE IF NOT EXISTS events(
 );
 CREATE INDEX IF NOT EXISTS idx_events_event_ts ON events(event, ts);
 CREATE INDEX IF NOT EXISTS idx_events_user_ts ON events(user_id, ts);
+-- 17.12.2026: настройки времени выполнения (веб-панель webadmin.py):
+-- переопределения config без перезапуска бота (очередь моделей, провайдеры,
+-- семантика, поведение бота). Секреты хранятся только в этой БД/файле .env,
+-- в UI не возвращаются.
+CREATE TABLE IF NOT EXISTS app_settings(
+    key TEXT PRIMARY KEY,
+    value_json TEXT NOT NULL,
+    ts REAL NOT NULL
+);
 """
 
 
@@ -1393,3 +1402,219 @@ def prune_events(keep_days: int) -> None:
             con.close()
     except Exception:  # noqa: BLE001
         pass
+
+
+# ---------------- настройки времени выполнения (веб-панель) ----------------
+
+def setting_get(key: str, default=None):
+    """Значение настройки из app_settings (JSON) или default."""
+    try:
+        con = db()
+        try:
+            row = con.execute(
+                "SELECT value_json FROM app_settings WHERE key=?",
+                (str(key),)).fetchone()
+        finally:
+            con.close()
+    except Exception:  # noqa: BLE001
+        return default
+    if not row:
+        return default
+    try:
+        return json.loads(row[0])
+    except (TypeError, ValueError):
+        return default
+
+
+def setting_set(key: str, value) -> None:
+    """Сохранить настройку (JSON-сериализуемое значение)."""
+    con = db()
+    try:
+        con.execute(
+            "INSERT INTO app_settings(key, value_json, ts) VALUES(?,?,?) "
+            "ON CONFLICT(key) DO UPDATE SET value_json=excluded.value_json, "
+            "ts=excluded.ts",
+            (str(key), json.dumps(value, ensure_ascii=False), time.time()))
+        con.commit()
+    finally:
+        con.close()
+
+
+def setting_delete(key: str) -> None:
+    con = db()
+    try:
+        con.execute("DELETE FROM app_settings WHERE key=?", (str(key),))
+        con.commit()
+    finally:
+        con.close()
+
+
+def settings_prefix(prefix: str) -> dict:
+    """Все настройки с ключом, начинающимся с prefix: {key: value}."""
+    try:
+        con = db()
+        try:
+            rows = con.execute(
+                "SELECT key, value_json FROM app_settings "
+                "WHERE key LIKE ? ESCAPE '\\'",
+                (str(prefix).replace("\\", "\\\\").replace("%", "\\%")
+                 .replace("_", "\\_") + "%",)).fetchall()
+        finally:
+            con.close()
+    except Exception:  # noqa: BLE001
+        return {}
+    out = {}
+    for k, raw in rows:
+        try:
+            out[k] = json.loads(raw)
+        except (TypeError, ValueError):
+            pass
+    return out
+
+
+def _count(con, table: str) -> int:
+    try:
+        return int(con.execute("SELECT COUNT(*) FROM %s" % table).fetchone()[0] or 0)
+    except Exception:  # noqa: BLE001
+        return 0
+
+
+def analytics_overview(days: int = 30) -> dict:
+    """Сводка для веб-панели: события по дням/типам, площадки, воронка,
+    города, подписки, тарифы, платежи, семантический слой, кеши."""
+    from datetime import datetime, timedelta, timezone  # noqa: PLC0415
+    days = max(1, min(int(days or 30), 365))
+    now = time.time()
+    since = int(now) - days * 86400
+    msk = timezone(timedelta(hours=3))
+
+    def _day_label(d: int) -> str:
+        return datetime.fromtimestamp(d * 86400, msk).strftime("%d.%m")
+
+    series = []
+    by_event: dict = {}
+    plats: dict = {}
+    cities: list = []
+    funnel: dict = {}
+    recent: list = []
+    totals = {"events": 0, "users": 0, "events_all": 0, "users_all": 0}
+    watchers: dict = {}
+    tariffs: dict = {}
+    payments: dict = {}
+    sem = {}
+    caches = {}
+    con = db()
+    try:
+        totals["events_all"] = _count(con, "events")
+        try:
+            totals["users_all"] = int(con.execute(
+                "SELECT COUNT(DISTINCT user_id) FROM events "
+                "WHERE user_id IS NOT NULL").fetchone()[0] or 0)
+        except Exception:  # noqa: BLE001
+            totals["users_all"] = 0
+        totals["events"] = int(con.execute(
+            "SELECT COUNT(*) FROM events WHERE ts>=?", (since,)).fetchone()[0] or 0)
+        totals["users"] = int(con.execute(
+            "SELECT COUNT(DISTINCT user_id) FROM events "
+            "WHERE ts>=? AND user_id IS NOT NULL", (since,)).fetchone()[0] or 0)
+        per_day = {}
+        for d, cnt, usr in con.execute(
+                "SELECT (ts+10800)/86400 AS d, COUNT(*), "
+                "COUNT(DISTINCT user_id) FROM events WHERE ts>=? "
+                "GROUP BY d", (since + 10800,)).fetchall():
+            per_day[int(d)] = (int(cnt), int(usr or 0))
+        start_day = int((since + 10800) // 86400)
+        end_day = int((int(now) + 10800) // 86400)
+        for d in range(start_day, end_day + 1):
+            cnt, usr = per_day.get(d, (0, 0))
+            series.append({"day": _day_label(d), "events": cnt, "users": usr})
+        by_event = dict(con.execute(
+            "SELECT event, COUNT(*) FROM events WHERE ts>=? "
+            "GROUP BY event ORDER BY 2 DESC", (since,)).fetchall())
+        for p, ev, us in con.execute(
+                "SELECT platform, COUNT(*), COUNT(DISTINCT user_id) FROM events "
+                "WHERE ts>=? AND platform IS NOT NULL AND platform<>'' "
+                "GROUP BY platform ORDER BY 2 DESC", (since,)).fetchall():
+            plats[p] = {"events": int(ev), "users": int(us or 0)}
+        cities = [[c, int(u)] for c, u in con.execute(
+            "SELECT city, COUNT(DISTINCT user_id) AS u FROM events "
+            "WHERE ts>=? AND city IS NOT NULL AND TRIM(city)<>'' "
+            "GROUP BY city ORDER BY u DESC, city ASC LIMIT 10",
+            (since,)).fetchall()]
+        fe = dict(con.execute(
+            "SELECT event, COUNT(*) FROM events WHERE ts>=? AND event IN ("
+            + ",".join("?" * len(FUNNEL_EVENTS)) + ") GROUP BY event",
+            (since, *FUNNEL_EVENTS)).fetchall())
+        funnel = {e: int(fe.get(e, 0)) for e in FUNNEL_EVENTS}
+        recent = [[int(r[0]), r[1], r[2], r[3], r[4]] for r in con.execute(
+            "SELECT ts, user_id, event, platform, method FROM events "
+            "ORDER BY id DESC LIMIT 40").fetchall()]
+        for p, table in (("wb", "watches"), ("ozon", "ozon_watches"),
+                         ("avito", "avito_watches"), ("yandex", "yandex_watches")):
+            try:
+                n, u = con.execute(
+                    "SELECT COUNT(*), COUNT(DISTINCT user_id) FROM %s" % table
+                ).fetchone()
+            except Exception:  # noqa: BLE001
+                n, u = 0, 0
+            watchers[p] = {"count": int(n or 0), "users": int(u or 0)}
+        try:
+            act = con.execute(
+                "SELECT plan, COUNT(*), COALESCE(SUM(stars),0) FROM tariffs "
+                "WHERE expires_ts>? GROUP BY plan", (now,)).fetchall()
+        except Exception:  # noqa: BLE001
+            act = []
+        tariffs = {"active": int(sum(r[1] for r in act)),
+                   "by_plan": {r[0]: {"count": int(r[1]), "stars": int(r[2])}
+                               for r in act}}
+        try:
+            pays = con.execute(
+                "SELECT status, COUNT(*), COALESCE(SUM(amount_k),0) "
+                "FROM tbank_payments GROUP BY status").fetchall()
+        except Exception:  # noqa: BLE001
+            pays = []
+        payments = {r[0]: {"count": int(r[1]), "amount_u": int(r[2])}
+                    for r in pays}
+        try:
+            labels = dict(con.execute(
+                "SELECT src, COUNT(*) FROM sem_labels GROUP BY src").fetchall())
+        except Exception:  # noqa: BLE001
+            labels = {}
+        try:
+            concepts, obs = con.execute(
+                "SELECT COUNT(DISTINCT concept_key), COUNT(*) FROM price_obs"
+            ).fetchone()
+        except Exception:  # noqa: BLE001
+            concepts, obs = 0, 0
+        sem = {"cards": _count(con, "sem_cards"),
+               "labels": int(sum(labels.values())),
+               "labels_by_src": {k: int(v) for k, v in labels.items()},
+               "price_obs": int(obs or 0),
+               "price_concepts": int(concepts or 0)}
+        caches = {t: _count(con, t) for t in (
+            "card_cache", "search_cache", "dup_cache", "ozon_card_cache",
+            "ozon_search_cache", "avito_item_cache", "avito_search_cache",
+            "yandex_item_cache", "yandex_search_cache", "reviews_cache")}
+    finally:
+        con.close()
+    try:
+        db_size = config.DB_FILE.stat().st_size
+    except OSError:
+        db_size = 0
+    return {
+        "days": days,
+        "generated_ts": int(now),
+        "totals": totals,
+        "series": series,
+        "by_event": {k: int(v) for k, v in by_event.items()},
+        "platforms": plats,
+        "cities": cities,
+        "funnel": funnel,
+        "recent": recent,
+        "watches": watchers,
+        "tariffs": tariffs,
+        "payments": payments,
+        "semantic": sem,
+        "caches": caches,
+        "db_size": int(db_size),
+    }

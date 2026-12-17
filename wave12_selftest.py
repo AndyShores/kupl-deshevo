@@ -136,6 +136,13 @@ check("art: бренд из входа разрешён",
       verdict._has_artifacts("Vivo X300 — хороший смартфон.", "Vivo X300"), False)
 check("art: чистка иероглифов", verdict._FOREIGN_SCRIPT_RE.search(
     verdict._strip_foreign("Цена 100 ₽ 中文")), None)
+_sf = verdict._strip_foreign(
+    "Бренд — recognized производитель, хотя (Dead Pixel) опыт.", "Товар Vivo X300")
+check("art: чистка латиницы не из входа",
+      ("recognized" in _sf or "Dead" in _sf or "Pixel" in _sf), False)
+check("art: латиница из входа/единицы остаётся",
+      verdict._strip_foreign("Bluetooth 5.3 и Vivo X300 — Type-C", "Товар Vivo X300 Bluetooth"),
+      "Bluetooth 5.3 и Vivo X300 — Type-C")
 t = "Предложение первое. " * 16
 t2 = verdict._trim_clean(t + "Обрыв середины", limit=150)
 check("trim: не обрывает на середине слова", t2.endswith("…") and "Обрыв" not in t2, True)

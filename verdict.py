@@ -100,12 +100,27 @@ def _has_artifacts(text: str, allowed_text: str = "") -> bool:
     return False
 
 
-def _strip_foreign(text: str) -> str:
+def _strip_foreign(text: str, allowed_text: str = "") -> str:
     """Последний рубеж: убрать иероглифы/иностранные алфавиты и мусорные
-    пробелы, если и review, и повтор не помогли."""
+    пробелы, если и review, и повтор не помогли. Если передан allowed_text —
+    выкидываем и латинские слова не из входа (qwen4: recognised, Dead Pixel)."""
     t = _FOREIGN_SCRIPT_RE.sub("", text or "")
+    if allowed_text:
+        low_allowed = allowed_text.lower() + " " + SYS_PROMPT.lower()
+
+        def _repl(m: re.Match) -> str:
+            w = m.group(0)
+            wl = w.lower()
+            if wl in _ARTIFACT_ALLOW or wl in low_allowed:
+                return w
+            return ""
+
+        t = _LATIN_WORD_RE.sub(_repl, t)
     t = re.sub(r"[ \t]{2,}", " ", t)
     t = re.sub(r" +\n", "\n", t)
+    t = re.sub(r"\(\s*[,;:]?\s*\)", "", t)
+    t = re.sub(r"[ \t]+([.,;:!?])", r"\1", t)
+    t = re.sub(r"([,;:])\s*([.!?])", r"\2", t)
     return t.strip()
 
 
@@ -384,9 +399,9 @@ async def llm_chat(prompt: str, temperature: float = 0.4,
                             if fixed2:
                                 text2 = fixed2
                                 art2 = False
-                        text = _strip_foreign(text2) if art2 else text2
+                        text = _strip_foreign(text2, allowed) if art2 else text2
                     else:
-                        text = _strip_foreign(text)
+                        text = _strip_foreign(text, allowed)
                 return text
             if name == "fevm":
                 _mark_fevm_busy()

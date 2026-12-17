@@ -37,6 +37,7 @@ import yandex_api
 import cross
 import config
 import ozon_api
+import semantic
 import store
 import takprodam
 import tbank_api
@@ -1829,7 +1830,28 @@ async def _send_compare(message, name: str,
                         own_dup: dict | None = None,
                         src_flags: list[str] | None = None) -> None:
     src_key = CMP_PLATFORMS.get(source_platform or "", source_platform)
-    if cross.is_accessory(name):
+    # 17.12.2026: семантика (LLM-карточка товара, кэш в БД) уточняет, что это —
+    # самостоятельный товар, аксессуар/деталь или реплика. При недоступности
+    # LLM работают прежние детерминированные правила. Семантика снимает ложный
+    # отказ правил (kind=product), а добавляет отказ только при высокой
+    # уверенности (SEMANTIC_ACC_ADD_MIN).
+    sem = None
+    if getattr(config, "SEMANTIC_ENABLED", True):
+        try:
+            sem = await semantic.source_kind(name)
+        except Exception:  # noqa: BLE001
+            sem = None
+    sem_k = (sem or {}).get("kind")
+    sem_c = float((sem or {}).get("conf") or 0.0)
+    is_acc = cross.is_accessory(name)
+    if sem_k == "product" and sem_c >= float(
+            getattr(config, "SEMANTIC_ACC_REMOVE_MIN", 0.6)):
+        is_acc = False
+    elif sem_k == "accessory" and sem_c >= float(
+            getattr(config, "SEMANTIC_ACC_ADD_MIN", 0.85)):
+        is_acc = True
+    is_rep = cross.is_replica(name) or (sem_k == "replica" and sem_c >= 0.7)
+    if is_acc:
         # Статистика сравнения пишется и для отказов (чтобы /stats не терял
         # попытки), поэтому событие логируется ДО раннего возврата.
         store.event_log(getattr(message.from_user, "id", None), "compare",
@@ -1839,7 +1861,7 @@ async def _send_compare(message, name: str,
             "арт-объект или печатная продукция). Сравниваю только целые товары: "
             "на аксессуары, запчасти и карточки-картины аналоги не подбираю.")
         return
-    if cross.is_replica(name):
+    if is_rep:
         store.event_log(getattr(message.from_user, "id", None), "compare",
                         platform=src_key)
         await message.answer(
@@ -1877,6 +1899,23 @@ async def _send_compare(message, name: str,
     best: dict | None = None
     eff_best: dict | None = None  # для кнопок: дубликат из карточки тоже кандидат
     if offers:
+        # 17.12.2026: аномалии по своей накопленной истории цен (считаем до
+        # записи текущих наблюдений, чтобы не влиять на сами себя).
+        _hist: dict = {}
+        try:
+            _ck = semantic.concept_key(name)
+            for _pl in {o.get("platform") or "" for o in offers}:
+                _hist[_pl] = store.price_obs_stats(
+                    _ck, _pl, days=int(getattr(config, "PRICE_HIST_DAYS", 90)))
+        except Exception:  # noqa: BLE001
+            _hist = {}
+        for o in offers:
+            _h = _hist.get(o.get("platform") or "") or {}
+            _p = o.get("price_u")
+            if (not o.get("is_source") and _p and _h.get("n", 0) >= int(
+                    getattr(config, "PRICE_HIST_MIN_N", 5))
+                    and _h.get("median") and _p * 2 < _h["median"]):
+                o["suspicious"] = True
         # 17.12.2026: аномально дешёвые лоты (дешевле source_price * порог)
         # помечаем «подозрительно дешево» — защита от фейк-лотов и аксессуаров
         # (OnePlus 15 за 80 622 ₽ vs «тот же товар» за 7 261 ₽ на WB).
@@ -1910,7 +1949,11 @@ async def _send_compare(message, name: str,
                 cands.append(o)
         has_model = bool(cross.model_tokens(name))
         if cands:
-            checked = await verdict.match_check(name, cands, specs_text or "")
+            # 17.12.2026: семантический слой — память решений + оценка по
+            # извлечённым полям карточек; спорные пары уходят в прежний
+            # match_check, а его вердикты тоже запоминаются.
+            checked = await semantic.check_candidates(
+                name, cands, specs_text or "", fallback=verdict.match_check)
             for k, (i, j) in enumerate(to_check):
                 if checked[k] is True:
                     tgt = offers[i]["top"][j] if j >= 0 else offers[i]
@@ -2023,6 +2066,11 @@ async def _send_compare(message, name: str,
         head.extend(verdict.compare_summary(name, [], source_price_u,
                                             own_dup=own_dup,
                                             src_flags=src_flags))
+    try:
+        semantic.record_offers_history(name, offers or [], source_price_u,
+                                       src_key or "")
+    except Exception:  # noqa: BLE001
+        pass
     # Без превью ссылок: Telegram иначе рисует под сообщением огромную
     # карточку-превью первой ссылки («открыть»), и текст «съезжает»
     # (жалоба владельца 12.12.2026).

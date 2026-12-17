@@ -1,0 +1,2852 @@
+{
+ "items": [
+  {
+   "key": "item|ozon|backpack|1",
+   "platform": "ozon",
+   "cat": "backpack",
+   "title": "Рюкзак мужской городской спортивный",
+   "input": "https://www.ozon.ru/product/3537410241/",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ozon|bag|1",
+   "platform": "ozon",
+   "cat": "bag",
+   "title": "Сумка шопер, тоут из фетра 40см*30см*15см коричневая",
+   "input": "https://www.ozon.ru/product/3082571058/",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ozon|bedding|1",
+   "platform": "ozon",
+   "cat": "bedding",
+   "title": "Комплект постельного белья евро без простыни Pragma 27 Новогодняя коллекция, снежный зелёный, Яндекс Фабрика",
+   "input": "https://www.ozon.ru/product/4357214643/",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ozon|belt|1",
+   "platform": "ozon",
+   "cat": "belt",
+   "title": "Ремень Ремень мужской натуральная кожа",
+   "input": "https://www.ozon.ru/product/1208504164/",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ozon|bicycle|1",
+   "platform": "ozon",
+   "cat": "bicycle",
+   "title": "29\" Велосипед Fizard, 21\" алюминий, дисковые тормоза, 21 скорость, белый",
+   "input": "https://www.ozon.ru/product/1900026913/",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ozon|blender|1",
+   "platform": "ozon",
+   "cat": "blender",
+   "title": "Блендер погружной мощный и качественный 6в1, TURBO режим",
+   "input": "https://www.ozon.ru/product/6602655335/",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ozon|blouse|1",
+   "platform": "ozon",
+   "cat": "blouse",
+   "title": "Блузка theniti Кэжуал",
+   "input": "https://www.ozon.ru/product/3515830788/",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ozon|boardgame|1",
+   "platform": "ozon",
+   "cat": "boardgame",
+   "title": "Подарок на новый год, Настольная игра ходилка \"Эпичная бродилка\". Настольные игры для детей и всей семьи, подарок на новый год",
+   "input": "https://www.ozon.ru/product/2383849213/",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ozon|book|1",
+   "platform": "ozon",
+   "cat": "book",
+   "title": "Мой темный Ромео. Специальное издание | Хантингтон Паркер С., Шэн Л. Дж.",
+   "input": "https://www.ozon.ru/product/1587191332/",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ozon|boots|1",
+   "platform": "ozon",
+   "cat": "boots",
+   "title": "Ботинки T.TACCARDI мужские демисезонные утепленные",
+   "input": "https://www.ozon.ru/product/2438235242/",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ozon|carholder|1",
+   "platform": "ozon",
+   "cat": "carholder",
+   "title": "Держатель для телефона автомобильный магнитный усиленный на панель",
+   "input": "https://www.ozon.ru/product/1856600907/",
+   "kind_expected": "accessory"
+  },
+  {
+   "key": "item|ozon|carpet|1",
+   "platform": "ozon",
+   "cat": "carpet",
+   "title": "Ковер 80х150 комнатный с ворсом на пол",
+   "input": "https://www.ozon.ru/product/2952687129/",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ozon|carseat|1",
+   "platform": "ozon",
+   "cat": "carseat",
+   "title": "Автокресло JUNION Dino группа 1/2/3 (9-36 кг), чёрный, Яндекс Фабрика",
+   "input": "https://www.ozon.ru/product/1347168903/",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ozon|catfood|1",
+   "platform": "ozon",
+   "cat": "catfood",
+   "title": "Комбо-набор Jarvi лакомства для кошек: крем-суп четыре вкуса, 15 г х 12 шт.",
+   "input": "https://www.ozon.ru/product/3103444402/",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ozon|catlitter|1",
+   "platform": "ozon",
+   "cat": "catlitter",
+   "title": "Наполнитель для кошачьего туалета CAT STEP White Lavender, комкующийся, минеральный, 10 л",
+   "input": "https://www.ozon.ru/product/577039724/",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ozon|chandelier|1",
+   "platform": "ozon",
+   "cat": "chandelier",
+   "title": "Люстра потолочная, светильник в зал, на кухню в спальню или детскую, металлический корпус в стиле лофт. 8 ламп цоколь GX53",
+   "input": "https://www.ozon.ru/product/2899667743/",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ozon|charger|1",
+   "platform": "ozon",
+   "cat": "charger",
+   "title": "Быстрое зарядное устройство COMMO Core Plus 45W с выдвижным кабелем USB-C и портом USB-C, серо-зелёный, Яндекс Фабрика",
+   "input": "https://www.ozon.ru/product/3780532307/",
+   "kind_expected": "accessory"
+  },
+  {
+   "key": "item|ozon|coat|1",
+   "platform": "ozon",
+   "cat": "coat",
+   "title": "Пальто зимнее женское",
+   "input": "https://www.ozon.ru/product/6345633801/",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ozon|coffee|1",
+   "platform": "ozon",
+   "cat": "coffee",
+   "title": "Кофеварка рожковая Tuvio TCM08EM, мощность 1450 Вт, ручной капучинатор, подогрев чашек, сенсорное управление, давление 15 бар, черный, Яндекс Фабрика",
+   "input": "https://www.ozon.ru/product/1960243161/",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ozon|constructor|1",
+   "platform": "ozon",
+   "cat": "constructor",
+   "title": "Конструктор 3д сборные фигурки, Винни-Пух и Пятачок, 544 деталей, Город мастеров",
+   "input": "https://www.ozon.ru/product/5888386781/",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ozon|cookware|1",
+   "platform": "ozon",
+   "cat": "cookware",
+   "title": "Кастрюля Pragma Loten из эмалированной стали 6.5 л крышка в комплекте, Яндекс Фабрика",
+   "input": "https://www.ozon.ru/product/1933285657/",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ozon|curtains|1",
+   "platform": "ozon",
+   "cat": "curtains",
+   "title": "МИР ШТОР, Комплект штор блэкаут 270х300см, темно-серый",
+   "input": "https://www.ozon.ru/product/482259998/",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ozon|dashcam|1",
+   "platform": "ozon",
+   "cat": "dashcam",
+   "title": "Видеорегистратор автомобильный iBOX F5 PRO 4K Видеорегистратор",
+   "input": "https://www.ozon.ru/product/6302329238/",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ozon|diapers|1",
+   "platform": "ozon",
+   "cat": "diapers",
+   "title": "Подгузники для новорожденных Pampers Premium Care 0 размер, 1,5-2,5 кг, 22 шт, ультрамягкие",
+   "input": "https://www.ozon.ru/product/538707394/",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ozon|dogfood|1",
+   "platform": "ozon",
+   "cat": "dogfood",
+   "title": "Корм сухой 14 кг для собак мелких пород, класс холистик",
+   "input": "https://www.ozon.ru/product/4439931047/",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ozon|doll|1",
+   "platform": "ozon",
+   "cat": "doll",
+   "title": "Коляска для кукол 2 в 1 JUNION Lalibon трансформер, люлька и прогулочный блок, цвет лавандовый, Яндекс Фабрика",
+   "input": "https://www.ozon.ru/product/1393191713/",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ozon|dress|1",
+   "platform": "ozon",
+   "cat": "dress",
+   "title": "Платье Imar Clo",
+   "input": "https://www.ozon.ru/product/6423682816/",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ozon|drill|1",
+   "platform": "ozon",
+   "cat": "drill",
+   "title": "Шуруповерт аккумуляторный, Дрель шуруповерт ударный 24 насадки и кейс в наборе",
+   "input": "https://www.ozon.ru/product/6215698634/",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ozon|dumbbells|1",
+   "platform": "ozon",
+   "cat": "dumbbells",
+   "title": "Гантели разборные 30 кг, 2 шт по 15 кг + Штанга",
+   "input": "https://www.ozon.ru/product/3168776657/",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ozon|earrings|1",
+   "platform": "ozon",
+   "cat": "earrings",
+   "title": "Серьги длинные женские серебро 925 пробы SOKOLOV, ювелирные украшения серебряные с камнями фианитами",
+   "input": "https://www.ozon.ru/product/655505251/",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ozon|facecream|1",
+   "platform": "ozon",
+   "cat": "facecream",
+   "title": "MIXIT Крем для лица увлажняющий с витамином С 50 мл миксит",
+   "input": "https://www.ozon.ru/product/1871534521/",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ozon|fan|1",
+   "platform": "ozon",
+   "cat": "fan",
+   "title": "Вентилятор напольный Ballu BIF-4BB",
+   "input": "https://www.ozon.ru/product/1566997112/",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ozon|fishing|1",
+   "platform": "ozon",
+   "cat": "fishing",
+   "title": "Набор для рыбалки, удочка в сборе с катушкой 2 шт 4,2 м и 2,1 м. Рыбак Всемогущий, донное удилище тест 100-300 г, набор рыбака подарочный",
+   "input": "https://www.ozon.ru/product/2666228586/",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ozon|flash|1",
+   "platform": "ozon",
+   "cat": "flash",
+   "title": "1 ТБ USB-флеш-накопитель REMAX, USB 2.0, USB 3.0, до 90 мб/сек",
+   "input": "https://www.ozon.ru/product/6654488538/",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ozon|fridge|1",
+   "platform": "ozon",
+   "cat": "fridge",
+   "title": "Холодильник двухкамерный Hansa FK0273.2W DF, полезный объем 254 л, класс энергоэффективности А+, белый",
+   "input": "https://www.ozon.ru/product/4891383526/",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ozon|glass|1",
+   "platform": "ozon",
+   "cat": "glass",
+   "title": "Стекло на Айфон 16 REMAX , Премиальное , защитное стекло для iPhone 16",
+   "input": "https://www.ozon.ru/product/1772263277/",
+   "kind_expected": "accessory"
+  },
+  {
+   "key": "item|ozon|gloves|1",
+   "platform": "ozon",
+   "cat": "gloves",
+   "title": "Перчатки De Mount",
+   "input": "https://www.ozon.ru/product/2271221566/",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ozon|hairdryer|1",
+   "platform": "ozon",
+   "cat": "hairdryer",
+   "title": "Фен для волос профессиональный, мощный, 1600 Вт, 5 насадок",
+   "input": "https://www.ozon.ru/product/6536809311/",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ozon|hat|1",
+   "platform": "ozon",
+   "cat": "hat",
+   "title": "Шапка черная зимняя мужская, 1 шт",
+   "input": "https://www.ozon.ru/product/5515695489/",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ozon|hdd|1",
+   "platform": "ozon",
+   "cat": "hdd",
+   "title": "Toshiba 500 ГБ Внешний жесткий диск Внешний HDD 2.5\" USB 3.0 для MAC, TV, XBOX,ps4/PS5 Android ios телефона (HDTB505EK3AA), Пластик, черный",
+   "input": "https://www.ozon.ru/product/3996375629/",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ozon|headphones|1",
+   "platform": "ozon",
+   "cat": "headphones",
+   "title": "Наушники беспроводные большие Hoco W35 MAX",
+   "input": "https://www.ozon.ru/product/3493453026/",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ozon|heater|1",
+   "platform": "ozon",
+   "cat": "heater",
+   "title": "Автономный дизельный отопитель HIMERS ADO12000B, 12/24/220 В, бак 5 л, с пультом и климат-контролем",
+   "input": "https://www.ozon.ru/product/5921460010/",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ozon|iron|1",
+   "platform": "ozon",
+   "cat": "iron",
+   "title": "Утюг Centek CT-2363 BLUE / 2400Вт /Керамическая подошва, мощный паровой удар, самоочистка, гарантия 1 год.",
+   "input": "https://www.ozon.ru/product/322826413/",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ozon|jacket|1",
+   "platform": "ozon",
+   "cat": "jacket",
+   "title": "Куртка ТВОЕ",
+   "input": "https://www.ozon.ru/product/2801460241/",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ozon|jeans|1",
+   "platform": "ozon",
+   "cat": "jeans",
+   "title": "Джинсы T.ONE SYMBOL прямые Осень 2026 (без флиса)",
+   "input": "https://www.ozon.ru/product/4579875379/",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ozon|kettle|1",
+   "platform": "ozon",
+   "cat": "kettle",
+   "title": "Weissgauff Электрический чайник WK 1760 EcoGlass, Объём 1,7 литра, Мощность 2200 Вт, Корпус из термостойкого стекла, Подсветка корпуса, Вращение чайника на подс",
+   "input": "https://www.ozon.ru/product/6527579015/",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ozon|keyboard|1",
+   "platform": "ozon",
+   "cat": "keyboard",
+   "title": "Wooting 60HE V2 Magnetic Axis Проводная игровая клавиатура, английская раскладка, черная",
+   "input": "https://www.ozon.ru/product/5864977436/",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ozon|krossovki|1",
+   "platform": "ozon",
+   "cat": "krossovki",
+   "title": "Кроссовки FN спортивные",
+   "input": "https://www.ozon.ru/product/1578090259/",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ozon|krossovki|2",
+   "platform": "ozon",
+   "cat": "krossovki",
+   "title": "Кроссовки QUESTAR 4 M",
+   "input": "https://www.ozon.ru/product/4736901448/",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ozon|krossovki|3",
+   "platform": "ozon",
+   "cat": "krossovki",
+   "title": "Кроссовки Arishi",
+   "input": "https://www.ozon.ru/product/6462357829/",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ozon|krossovki|4",
+   "platform": "ozon",
+   "cat": "krossovki",
+   "title": "Кроссовки Kari",
+   "input": "https://www.ozon.ru/product/1856583441/",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ozon|krossovki|5",
+   "platform": "ozon",
+   "cat": "krossovki",
+   "title": "Кроссовки Wildhorse 10",
+   "input": "https://www.ozon.ru/product/4999626693/",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ozon|kurtki|1",
+   "platform": "ozon",
+   "cat": "kurtki",
+   "title": "Куртка ZASLON Premium",
+   "input": "https://www.ozon.ru/product/1740049977/",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ozon|kurtki|2",
+   "platform": "ozon",
+   "cat": "kurtki",
+   "title": "Куртка Iron Mark мужская зимняя утепленная",
+   "input": "https://www.ozon.ru/product/6148907991/",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ozon|kurtki|3",
+   "platform": "ozon",
+   "cat": "kurtki",
+   "title": "Куртка N-SHOP",
+   "input": "https://www.ozon.ru/product/5847019430/",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ozon|kurtki|4",
+   "platform": "ozon",
+   "cat": "kurtki",
+   "title": "Куртка Demix",
+   "input": "https://www.ozon.ru/product/1696387639/",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ozon|kurtki|5",
+   "platform": "ozon",
+   "cat": "kurtki",
+   "title": "Куртка",
+   "input": "https://www.ozon.ru/product/5746487234/",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ozon|laptop|1",
+   "platform": "ozon",
+   "cat": "laptop",
+   "title": "MSI Raider 18 Max HX A2WJ-1050RU Игровой ноутбук 18\", Intel Core Ultra 9 290HX Plus, RAM 64 ГБ, SSD 2048 ГБ, NVIDIA GeForce RTX 5090 для ноутбуков (24 Гб), Wind",
+   "input": "https://www.ozon.ru/product/6412569196/",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ozon|lipstick|1",
+   "platform": "ozon",
+   "cat": "lipstick",
+   "title": "B.COLOUR PROFESSIONAL Помада для губ матовая, CAPSULE 03 Love me",
+   "input": "https://www.ozon.ru/product/1208351718/",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ozon|mascara|1",
+   "platform": "ozon",
+   "cat": "mascara",
+   "title": "B.COLOUR PROFESSIONAL Тушь для ресниц, черная термотушь CAPSULE 04 Extreme volume",
+   "input": "https://www.ozon.ru/product/1176402830/",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ozon|microwave|1",
+   "platform": "ozon",
+   "cat": "microwave",
+   "title": "Микроволновая печь, Centek CT-1550 Black, механическое управление, 700Вт, 20л, черная",
+   "input": "https://www.ozon.ru/product/1336974899/",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ozon|mixer_tap|1",
+   "platform": "ozon",
+   "cat": "mixer_tap",
+   "title": "Смеситель для кухни, гибкий кран на кухню / для раковины и мойки, черный",
+   "input": "https://www.ozon.ru/product/5000376236/",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ozon|monitor|1",
+   "platform": "ozon",
+   "cat": "monitor",
+   "title": "Hisense 24\" Монитор 24G3SE (2026) 144 Гц/Overclock 180 Гц, Adaptive sync, Low Blue Light   6227996931, IPS, 1920x1080 Full HD, 180 Гц, Нет, черный",
+   "input": "https://www.ozon.ru/product/6227996930/",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ozon|mouse|1",
+   "platform": "ozon",
+   "cat": "mouse",
+   "title": "Мышь беспроводная Bluetooth, мышка беспроводная для ноутбука и компьютера, бесшумная, аккумуляторная, черная",
+   "input": "https://www.ozon.ru/product/3462963233/",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ozon|multicooker|1",
+   "platform": "ozon",
+   "cat": "multicooker",
+   "title": "Мультиварка 5л, 20 автоматическими программами и 3D-нагревом Tuvio TMC04D5S, 930 Вт, двухслойное антипригарное покрытие, программы фритюр и су-вид, серая, Яндек",
+   "input": "https://www.ozon.ru/product/1717196553/",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ozon|naushniki|1",
+   "platform": "ozon",
+   "cat": "naushniki",
+   "title": "JBL Live Beam 4 Беспроводные наушники, серебристые",
+   "input": "https://www.ozon.ru/product/6259618987/",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ozon|naushniki|2",
+   "platform": "ozon",
+   "cat": "naushniki",
+   "title": "JBL Live Beam 4 Беспроводные наушники, синие",
+   "input": "https://www.ozon.ru/product/6259620241/",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ozon|naushniki|3",
+   "platform": "ozon",
+   "cat": "naushniki",
+   "title": "HUAWEI Freebuds SE 5 Max Беспроводные внутриканальные наушники, белые",
+   "input": "https://www.ozon.ru/product/6301293648/",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ozon|naushniki|4",
+   "platform": "ozon",
+   "cat": "naushniki",
+   "title": "JBL Live Buds 4 Беспроводные наушники, черные",
+   "input": "https://www.ozon.ru/product/6259618989/",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ozon|naushniki|5",
+   "platform": "ozon",
+   "cat": "naushniki",
+   "title": "JBL Live Buds 4 Беспроводные наушники, синие",
+   "input": "https://www.ozon.ru/product/6259620292/",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ozon|notebookpaper|1",
+   "platform": "ozon",
+   "cat": "notebookpaper",
+   "title": "Тетрадь в клетку 18 листов набор 10 штук ПЗБМ",
+   "input": "https://www.ozon.ru/product/1966345755/",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ozon|noutbuki|1",
+   "platform": "ozon",
+   "cat": "noutbuki",
+   "title": "ASUS Vivobook 16 Ноутбук 16\", AMD Ryzen 5 3501U, RAM 8 ГБ, SSD 256 ГБ, AMD Radeon, Без системы, (90NB1A01-M001J0), серебристый, Русская раскладка",
+   "input": "https://www.ozon.ru/product/6461991218/",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ozon|noutbuki|2",
+   "platform": "ozon",
+   "cat": "noutbuki",
+   "title": "Infinix Ноутбук 16\", AMD Ryzen 7 7735U, RAM 16 ГБ, SSD 1024 ГБ, Windows Home, (71005000796), серебристый, Русская раскладка",
+   "input": "https://www.ozon.ru/product/6559815268/",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ozon|noutbuki|3",
+   "platform": "ozon",
+   "cat": "noutbuki",
+   "title": "Honor MagicBook X16 2026 Ноутбук 16\", AMD Ryzen 5 6600U, RAM 16 ГБ, SSD 512 ГБ, AMD Radeon 660M, Без системы, (5301AUCR), серый, Русская раскладка",
+   "input": "https://www.ozon.ru/product/6448057753/",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ozon|noutbuki|4",
+   "platform": "ozon",
+   "cat": "noutbuki",
+   "title": "CHUWI Ноутбук 15.6\", Intel Pentium 7505, RAM 8 ГБ, SSD 256 ГБ, Intel HD Graphics, Windows Pro, (6935768765615), серый, Русская раскладка",
+   "input": "https://www.ozon.ru/product/6615587554/",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ozon|noutbuki|5",
+   "platform": "ozon",
+   "cat": "noutbuki",
+   "title": "VELTRON Ноутбук 15.6\", Intel Pentium 6500Y, RAM 16 ГБ, SSD 512 ГБ, Intel UHD Graphics 615, Windows Pro, серебристый, Русская раскладка",
+   "input": "https://www.ozon.ru/product/5919168396/",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ozon|paint|1",
+   "platform": "ozon",
+   "cat": "paint",
+   "title": "Краска для стен, обоев и потолков, моющаяся, матовая, интерьерная, быстросохнущая, без запаха Aturi Design Velvet, Деликатный кашемир, серо-бежевый 3,5 кг",
+   "input": "https://www.ozon.ru/product/1392304628/",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ozon|pajamas|1",
+   "platform": "ozon",
+   "cat": "pajamas",
+   "title": "Пижама",
+   "input": "https://www.ozon.ru/product/5880737163/",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ozon|pan|1",
+   "platform": "ozon",
+   "cat": "pan",
+   "title": "Сковорода 22 см титановая с антипригарным покрытием для индукционной плиты с крышкой",
+   "input": "https://www.ozon.ru/product/3764115329/",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ozon|pen|1",
+   "platform": "ozon",
+   "cat": "pen",
+   "title": "Набор ручек подарочный Parker Jotter Core Stainless Steel GT, перьевая и шариковая ручка",
+   "input": "https://www.ozon.ru/product/6345763884/",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ozon|perfume|1",
+   "platform": "ozon",
+   "cat": "perfume",
+   "title": "Духи женские стойкие набор пробников 42 мл 7 шт, подарок на Новый год",
+   "input": "https://www.ozon.ru/product/1742004211/",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ozon|phonecase|1",
+   "platform": "ozon",
+   "cat": "phonecase",
+   "title": "Защитный чехол COMMO Shield Case для Apple iPhone (Айфон) 16 с поддержкой беспроводной зарядки MagSafe, Clear (прозрачный), Яндекс Фабрика",
+   "input": "https://www.ozon.ru/product/1664360182/",
+   "kind_expected": "accessory"
+  },
+  {
+   "key": "item|ozon|pillow|1",
+   "platform": "ozon",
+   "cat": "pillow",
+   "title": "Подушка 50х70 2шт GALTEX \"Лебяжий пух\", чехол из микрофибры",
+   "input": "https://www.ozon.ru/product/843545816/",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ozon|powerbank|1",
+   "platform": "ozon",
+   "cat": "powerbank",
+   "title": "Повербанк 20000 mAh, внешний аккумулятор для телефона, быстрая зарядка PD 22.5W, Power Bank",
+   "input": "https://www.ozon.ru/product/5297064318/",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ozon|pylesosy|1",
+   "platform": "ozon",
+   "cat": "pylesosy",
+   "title": "Пылесос вертикальный беспроводной IDELTEK мощный для дома",
+   "input": "https://www.ozon.ru/product/6440662568/",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ozon|pylesosy|2",
+   "platform": "ozon",
+   "cat": "pylesosy",
+   "title": "Вертикальный пылесос Weissgauff V21 BLDC 280 Turbo Grey, Инверторный двигатель, Мощность 280 Вт, Турбощётка, Лазерная подсветка, Циклонная система фильтрации, Н",
+   "input": "https://www.ozon.ru/product/4438228805/",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ozon|pylesosy|3",
+   "platform": "ozon",
+   "cat": "pylesosy",
+   "title": "Пылесос вертикальный беспроводной моющий 2в1 для сухой и влажной уборки",
+   "input": "https://www.ozon.ru/product/5953930232/",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ozon|pylesosy|4",
+   "platform": "ozon",
+   "cat": "pylesosy",
+   "title": "Пылесос вертикальный беспроводной VOXLEN, пылесос беспроводной мощный для дома, 45 000 Па, для сухой уборки",
+   "input": "https://www.ozon.ru/product/6497519140/",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ozon|pylesosy|5",
+   "platform": "ozon",
+   "cat": "pylesosy",
+   "title": "Пылесос вертикальный беспроводной VOXLEN, пылесос беспроводной мощный для дома, 35 000 Па, для сухой уборки, черный",
+   "input": "https://www.ozon.ru/product/6497493668/",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ozon|robot_vacuum|1",
+   "platform": "ozon",
+   "cat": "robot_vacuum",
+   "title": "Робот-пылесос с Wi-Fi и лидаром, влажной уборкой и базой автоочистки, Tuvio TR05MLCB, HEPA-фильтр, 3 режима влажной уборки, работает с Алисой, 5200 мА*ч, черный",
+   "input": "https://www.ozon.ru/product/1779338676/",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ozon|router|1",
+   "platform": "ozon",
+   "cat": "router",
+   "title": "TP-Link Archer C54 Wi-Fi Роутер, AC1200, 2,4/5ГГц",
+   "input": "https://www.ozon.ru/product/195410315/",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ozon|scales|1",
+   "platform": "ozon",
+   "cat": "scales",
+   "title": "Весы напольные электронные Futula Scale 1, белые",
+   "input": "https://www.ozon.ru/product/1185817746/",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ozon|scarf|1",
+   "platform": "ozon",
+   "cat": "scarf",
+   "title": "Шарф ТВОЕ",
+   "input": "https://www.ozon.ru/product/1702103125/",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ozon|scooter|1",
+   "platform": "ozon",
+   "cat": "scooter",
+   "title": "Самокат городской двухколесный для детей подростков 200 мм с надувными колесами Saimaa",
+   "input": "https://www.ozon.ru/product/4823804524/",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ozon|screwdrivers|1",
+   "platform": "ozon",
+   "cat": "screwdrivers",
+   "title": "Набор отверток для точных работ 117 в 1, прецизионные биты для ремонта телефонов, ноутбуков и электроники, инструменты для разборки в кейсе, ISA",
+   "input": "https://www.ozon.ru/product/1336780709/",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ozon|shampoo|1",
+   "platform": "ozon",
+   "cat": "shampoo",
+   "title": "OLD SPICE мужской гель для душа + шампунь 3в1 Captain, 1 л",
+   "input": "https://www.ozon.ru/product/1191134725/",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ozon|shaver|1",
+   "platform": "ozon",
+   "cat": "shaver",
+   "title": "Бритва для мужчин электрическая 3 в1, электробритва мужская",
+   "input": "https://www.ozon.ru/product/5943296870/",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ozon|skirt|1",
+   "platform": "ozon",
+   "cat": "skirt",
+   "title": "Юбка WAIB юбка мини короткая",
+   "input": "https://www.ozon.ru/product/6188423157/",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ozon|smartfony|1",
+   "platform": "ozon",
+   "cat": "smartfony",
+   "title": "iQOO Смартфон iQOO 16s Ростест (EAC) 8/256 ГБ, eSIM, Nano-SIM, черный",
+   "input": "https://www.ozon.ru/product/6481156149/",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ozon|smartfony|2",
+   "platform": "ozon",
+   "cat": "smartfony",
+   "title": "iQOO Смартфон iQOO 16s Ростест (EAC) 8/256 ГБ, eSIM, Nano-SIM, серый",
+   "input": "https://www.ozon.ru/product/6481156150/",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ozon|smartfony|3",
+   "platform": "ozon",
+   "cat": "smartfony",
+   "title": "Xiaomi Смартфон 18 Pro Ростест (EAC) 12/512 ГБ, Nano-SIM, eSIM, синий",
+   "input": "https://www.ozon.ru/product/6216642010/",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ozon|smartfony|4",
+   "platform": "ozon",
+   "cat": "smartfony",
+   "title": "Poco Смартфон C71 Ростест (EAC) 4/64 ГБ, Nano-SIM, голубой",
+   "input": "https://www.ozon.ru/product/2017470668/",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ozon|smartfony|5",
+   "platform": "ozon",
+   "cat": "smartfony",
+   "title": "Xiaomi Смартфон 18 Pro Max Ростест (EAC) 12/512 ГБ, Nano-SIM, eSIM, черный",
+   "input": "https://www.ozon.ru/product/6216642012/",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ozon|smartphone|1",
+   "platform": "ozon",
+   "cat": "smartphone",
+   "title": "vivo Смартфон x300 FE Ростест (EAC) 12/256 ГБ, Nano-SIM, черный",
+   "input": "https://www.ozon.ru/product/3538980284/",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ozon|smartwatch|1",
+   "platform": "ozon",
+   "cat": "smartwatch",
+   "title": "Смарт часы женские GT8 2027 с подвеской в подарочной коробке, розовое золото",
+   "input": "https://www.ozon.ru/product/6388386738/",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ozon|sneakers|1",
+   "platform": "ozon",
+   "cat": "sneakers",
+   "title": "Кроссовки SmartCity134",
+   "input": "https://www.ozon.ru/product/4204581236/",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ozon|socks|1",
+   "platform": "ozon",
+   "cat": "socks",
+   "title": "Носки ELUN мужские высокие, набор, унисекс, 10 пар",
+   "input": "https://www.ozon.ru/product/6102344283/",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ozon|speaker|1",
+   "platform": "ozon",
+   "cat": "speaker",
+   "title": "Беспроводная колонка портативная JB L flip 6",
+   "input": "https://www.ozon.ru/product/6217548459/",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ozon|stroller|1",
+   "platform": "ozon",
+   "cat": "stroller",
+   "title": "Коляска для новорожденных 3 в 1 Jovola Swift H32 универсальная, всесезонная, темно-коричневый",
+   "input": "https://www.ozon.ru/product/6189080474/",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ozon|suitcase|1",
+   "platform": "ozon",
+   "cat": "suitcase",
+   "title": "Чемодан на колесах ручная кладь, алюминиевый, серебристый",
+   "input": "https://www.ozon.ru/product/3611499541/",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ozon|sunglasses|1",
+   "platform": "ozon",
+   "cat": "sunglasses",
+   "title": "MOCT Очки солнцезащитные",
+   "input": "https://www.ozon.ru/product/5773269286/",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ozon|sweater|1",
+   "platform": "ozon",
+   "cat": "sweater",
+   "title": "Свитер",
+   "input": "https://www.ozon.ru/product/2884484694/",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ozon|swimsuit|1",
+   "platform": "ozon",
+   "cat": "swimsuit",
+   "title": "Лиф купальный",
+   "input": "https://www.ozon.ru/product/4948955254/",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ozon|tablet|1",
+   "platform": "ozon",
+   "cat": "tablet",
+   "title": "Honor Планшет Pad X7b, 9.7\" 4 ГБ/128 ГБ, светло-серый",
+   "input": "https://www.ozon.ru/product/5921024533/",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ozon|tent|1",
+   "platform": "ozon",
+   "cat": "tent",
+   "title": "Палатка туристическая 3-местная с тамбуром, кемпинговая палатка для походов, рыбалки, охоты и отдыха на природе, водонепроницаемая с москитной сеткой 1709-01",
+   "input": "https://www.ozon.ru/product/1458076626/",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ozon|tires|1",
+   "platform": "ozon",
+   "cat": "tires",
+   "title": "Sailun Ice Blazer WST3 Шины зимние 175/70 R13 82T Шипованные",
+   "input": "https://www.ozon.ru/product/3626872468/",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ozon|tonometer|1",
+   "platform": "ozon",
+   "cat": "tonometer",
+   "title": "Тонометр автоматический AND UA-888, манжета 22-32 см, с адаптером",
+   "input": "https://www.ozon.ru/product/2372014415/",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ozon|toothbrush|1",
+   "platform": "ozon",
+   "cat": "toothbrush",
+   "title": "Звуковая зубная щётка с дорожным кейсом Tuvio TBUST-505, 5 режимов, отбеливание, для чувствительных зубов, встроенный таймер, функция запоминания режима, синий,",
+   "input": "https://www.ozon.ru/product/1843869895/",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ozon|toothpaste|1",
+   "platform": "ozon",
+   "cat": "toothpaste",
+   "title": "MIXIT Отбеливающая зубная паста - корректор с кофейной эссенцией",
+   "input": "https://www.ozon.ru/product/3280070190/",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ozon|trimmer|1",
+   "platform": "ozon",
+   "cat": "trimmer",
+   "title": "Триммер для интимной зоны мужской, тример-бритва",
+   "input": "https://www.ozon.ru/product/6376712398/",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ozon|tshirt|1",
+   "platform": "ozon",
+   "cat": "tshirt",
+   "title": "Футболка",
+   "input": "https://www.ozon.ru/product/4790899513/",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ozon|tv|1",
+   "platform": "ozon",
+   "cat": "tv",
+   "title": "Tuvio Телевизор 24 дюйма, Smart TV на платформе YaOS, DLED, Яндекс Фабрика, TD24HBCH11 24″ HD, черный",
+   "input": "https://www.ozon.ru/product/3844050762/",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ozon|typecable|1",
+   "platform": "ozon",
+   "cat": "typecable",
+   "title": "Кабель USB type C, 1 м",
+   "input": "https://www.ozon.ru/product/5424187204/",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ozon|vacuum|1",
+   "platform": "ozon",
+   "cat": "vacuum",
+   "title": "Пылесос вертикальный беспроводной IDELTEK мощный для дома",
+   "input": "https://www.ozon.ru/product/6440662980/",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ozon|vitamins|1",
+   "platform": "ozon",
+   "cat": "vitamins",
+   "title": "Мультивитаминный комплекс SNT Two Daily, две в день 180 капсул БАД",
+   "input": "https://www.ozon.ru/product/6288724848/",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ozon|wallet|1",
+   "platform": "ozon",
+   "cat": "wallet",
+   "title": "Кошелек детский для девочки \"Кошечка Мари\", размер 11 х 5 х 8 см",
+   "input": "https://www.ozon.ru/product/3434432361/",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ozon|wallpaper|1",
+   "platform": "ozon",
+   "cat": "wallpaper",
+   "title": "Обои флизелиновые 1.06, оранжевые, БЕЗ ПОДГОНА, от производителя Палитра Ритм Бетона, 1,06*10.05 м",
+   "input": "https://www.ozon.ru/product/3763039925/",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ozon|washer|1",
+   "platform": "ozon",
+   "cat": "washer",
+   "title": "Узкая Стиральная машина Hansa WHY730DW Inverter Steam 7кг, ИНВЕРТОР, ПАР, 1400 об/мин,15 прогр, Экспресс 15, Антиаллергия, Дозагрузка белья, Очистка барабана, О",
+   "input": "https://www.ozon.ru/product/5588739517/",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ozon|wristwatch|1",
+   "platform": "ozon",
+   "cat": "wristwatch",
+   "title": "Часы наручные Кварцевые с белым циферблатом, серебристый браслет",
+   "input": "https://www.ozon.ru/product/4131114401/",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ozon|yogamat|1",
+   "platform": "ozon",
+   "cat": "yogamat",
+   "title": "Коврик для йоги и фитнеса Shappa Fit (TPE 183х61х0.6см ) , цвет бирюзово-черный, с лямками для переноса , коврик для фитнеса",
+   "input": "https://www.ozon.ru/product/3552538633/",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|wb|backpack|1",
+   "platform": "wb",
+   "cat": "backpack",
+   "title": "Рюкзак женский черный школьный спортивный для подростков",
+   "input": "https://www.wildberries.ru/catalog/2450622376/detail.aspx",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|wb|bag|1",
+   "platform": "wb",
+   "cat": "bag",
+   "title": "сумка коач реплика",
+   "input": "https://www.wildberries.ru/catalog/2254228304/detail.aspx",
+   "kind_expected": "replica"
+  },
+  {
+   "key": "item|wb|bedding|1",
+   "platform": "wb",
+   "cat": "bedding",
+   "title": "Постельное белье 2 спальное поплин хлопок 50х70",
+   "input": "https://www.wildberries.ru/catalog/2371206865/detail.aspx",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|wb|belt|1",
+   "platform": "wb",
+   "cat": "belt",
+   "title": "Ремень из натуральной кожи для брюк в подарочной упаковке",
+   "input": "https://www.wildberries.ru/catalog/266135019/detail.aspx",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|wb|bicycle|1",
+   "platform": "wb",
+   "cat": "bicycle",
+   "title": "Велосипед горный взрослый 27,5\"",
+   "input": "https://www.wildberries.ru/catalog/851812755/detail.aspx",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|wb|blender|1",
+   "platform": "wb",
+   "cat": "blender",
+   "title": "Блендер погружной мощный измельчитель для кухни 4в1",
+   "input": "https://www.wildberries.ru/catalog/2592749048/detail.aspx",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|wb|blouse|1",
+   "platform": "wb",
+   "cat": "blouse",
+   "title": "Блузка летняя больших размеров",
+   "input": "https://www.wildberries.ru/catalog/2252960842/detail.aspx",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|wb|boardgame|1",
+   "platform": "wb",
+   "cat": "boardgame",
+   "title": "Настольные игры для компании детей, подростков, для семьи 6+",
+   "input": "https://www.wildberries.ru/catalog/386275655/detail.aspx",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|wb|book|1",
+   "platform": "wb",
+   "cat": "book",
+   "title": "Книги романы. Алена Черничная. Его Мальвина",
+   "input": "https://www.wildberries.ru/catalog/349433879/detail.aspx",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|wb|carholder|1",
+   "platform": "wb",
+   "cat": "carholder",
+   "title": "Держатель для телефона в машину",
+   "input": "https://www.wildberries.ru/catalog/189246305/detail.aspx",
+   "kind_expected": "accessory"
+  },
+  {
+   "key": "item|wb|caroil|1",
+   "platform": "wb",
+   "cat": "caroil",
+   "title": "Акция 4+1 Масло моторное ULTRA 5W-40, SP, A3 B4 5 л",
+   "input": "https://www.wildberries.ru/catalog/242250982/detail.aspx",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|wb|carpet|1",
+   "platform": "wb",
+   "cat": "carpet",
+   "title": "Коврик придверный противоскользящий влаговпитывающий 57х37",
+   "input": "https://www.wildberries.ru/catalog/1593038233/detail.aspx",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|wb|carseat|1",
+   "platform": "wb",
+   "cat": "carseat",
+   "title": "Автокресло Odri 0+ 1 2 3 (0-36 кг), 360°, серый",
+   "input": "https://www.wildberries.ru/catalog/196851890/detail.aspx",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|wb|catlitter|1",
+   "platform": "wb",
+   "cat": "catlitter",
+   "title": "Наполнитель для кошачьего туалета Тофу, Зеленый чай,6л",
+   "input": "https://www.wildberries.ru/catalog/777132247/detail.aspx",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|wb|charger|1",
+   "platform": "wb",
+   "cat": "charger",
+   "title": "Зарядка type-c быстрая для андроид IPhone 15 16 и 17 Pro",
+   "input": "https://www.wildberries.ru/catalog/807078372/detail.aspx",
+   "kind_expected": "accessory"
+  },
+  {
+   "key": "item|wb|chocolate|1",
+   "platform": "wb",
+   "cat": "chocolate",
+   "title": "Подарочный набор шоколада без сахара",
+   "input": "https://www.wildberries.ru/catalog/59697582/detail.aspx",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|wb|coat|1",
+   "platform": "wb",
+   "cat": "coat",
+   "title": "Пальто зимнее утеплённое с капюшоном, модель \"Селена\"",
+   "input": "https://www.wildberries.ru/catalog/2209449543/detail.aspx",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|wb|coffeebeans|1",
+   "platform": "wb",
+   "cat": "coffeebeans",
+   "title": "Кофе в зернах Pro Cappuccino 800 грамм",
+   "input": "https://www.wildberries.ru/catalog/95653963/detail.aspx",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|wb|coffee|1",
+   "platform": "wb",
+   "cat": "coffee",
+   "title": "Кофемашина рожковая с капучинатором и адаптером для капсул",
+   "input": "https://www.wildberries.ru/catalog/954841153/detail.aspx",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|wb|compressor|1",
+   "platform": "wb",
+   "cat": "compressor",
+   "title": "Насос автомобильный компрессор от прикуривателя мощный",
+   "input": "https://www.wildberries.ru/catalog/58120161/detail.aspx",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|wb|constructor|1",
+   "platform": "wb",
+   "cat": "constructor",
+   "title": "Конструктор 3д из миниблоков набор котиков",
+   "input": "https://www.wildberries.ru/catalog/427151994/detail.aspx",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|wb|cookware|1",
+   "platform": "wb",
+   "cat": "cookware",
+   "title": "Чугунная кастрюля-казан кокот с крышкой-сковородой 3,5л",
+   "input": "https://www.wildberries.ru/catalog/863462288/detail.aspx",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|wb|curtains|1",
+   "platform": "wb",
+   "cat": "curtains",
+   "title": "Шторы с тюлью в детскую 145х240 см",
+   "input": "https://www.wildberries.ru/catalog/2381683303/detail.aspx",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|wb|dashcam|1",
+   "platform": "wb",
+   "cat": "dashcam",
+   "title": "Видеорегистратор для автомобиля",
+   "input": "https://www.wildberries.ru/catalog/1863314363/detail.aspx",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|wb|diapers|1",
+   "platform": "wb",
+   "cat": "diapers",
+   "title": "Подгузники трусики MONKEY 5 размер XL 12-20 кг GIGA 62шт",
+   "input": "https://www.wildberries.ru/catalog/163351622/detail.aspx",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|wb|dogfood|1",
+   "platform": "wb",
+   "cat": "dogfood",
+   "title": "Корм сухой для собак с говядиной и индейкой 15кг",
+   "input": "https://www.wildberries.ru/catalog/279167715/detail.aspx",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|wb|doll|1",
+   "platform": "wb",
+   "cat": "doll",
+   "title": "Большой кукольный дом с мебелью и светом",
+   "input": "https://www.wildberries.ru/catalog/97289622/detail.aspx",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|wb|dress|1",
+   "platform": "wb",
+   "cat": "dress",
+   "title": "Платье нарядное вечернее миди",
+   "input": "https://www.wildberries.ru/catalog/2495655305/detail.aspx",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|wb|drill|1",
+   "platform": "wb",
+   "cat": "drill",
+   "title": "Дрель шуруповерт аккумуляторный для дома",
+   "input": "https://www.wildberries.ru/catalog/332766352/detail.aspx",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|wb|dumbbells|1",
+   "platform": "wb",
+   "cat": "dumbbells",
+   "title": "Гантели разборные 20 кг (2х10 кг) со штангой, трансформер",
+   "input": "https://www.wildberries.ru/catalog/13039722/detail.aspx",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|wb|earrings|1",
+   "platform": "wb",
+   "cat": "earrings",
+   "title": "Серьги бижутерия крылья ангела длинные серебристый",
+   "input": "https://www.wildberries.ru/catalog/418348788/detail.aspx",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|wb|facecream|1",
+   "platform": "wb",
+   "cat": "facecream",
+   "title": "Крем для лица увлажняющий, с церамидами и мочевиной, 50 мл",
+   "input": "https://www.wildberries.ru/catalog/1485424575/detail.aspx",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|wb|fan|1",
+   "platform": "wb",
+   "cat": "fan",
+   "title": "Решетка вентиляционная магнитная с вентилятором 100 125 150",
+   "input": "https://www.wildberries.ru/catalog/1247447622/detail.aspx",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|wb|fishing|1",
+   "platform": "wb",
+   "cat": "fishing",
+   "title": "Спиннинг 180 комплект с катушкой набор",
+   "input": "https://www.wildberries.ru/catalog/35507167/detail.aspx",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|wb|flash|1",
+   "platform": "wb",
+   "cat": "flash",
+   "title": "Флешка 128 ГБ Samsung USB 3.1 flash накопитель",
+   "input": "https://www.wildberries.ru/catalog/2303634751/detail.aspx",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|wb|fridge|1",
+   "platform": "wb",
+   "cat": "fridge",
+   "title": "Холодильник двухкамерный DS 3200 G",
+   "input": "https://www.wildberries.ru/catalog/773548636/detail.aspx",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|wb|glass|1",
+   "platform": "wb",
+   "cat": "glass",
+   "title": "Защитное стекло на Honor X9e Pro",
+   "input": "https://www.wildberries.ru/catalog/2519519755/detail.aspx",
+   "kind_expected": "accessory"
+  },
+  {
+   "key": "item|wb|gloves|1",
+   "platform": "wb",
+   "cat": "gloves",
+   "title": "Перчатки с разрезам митенки",
+   "input": "https://www.wildberries.ru/catalog/520894581/detail.aspx",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|wb|hairdryer|1",
+   "platform": "wb",
+   "cat": "hairdryer",
+   "title": "Фен для волос профессиональный с насадками 5 в 1",
+   "input": "https://www.wildberries.ru/catalog/251898297/detail.aspx",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|wb|hat|1",
+   "platform": "wb",
+   "cat": "hat",
+   "title": "Вязаная осенняя шапка",
+   "input": "https://www.wildberries.ru/catalog/497587250/detail.aspx",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|wb|hdd|1",
+   "platform": "wb",
+   "cat": "hdd",
+   "title": "Внешний жесткий диск 1 тб SSD",
+   "input": "https://www.wildberries.ru/catalog/2490855121/detail.aspx",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|wb|headphones|1",
+   "platform": "wb",
+   "cat": "headphones",
+   "title": "Наушники беспроводные TWS Pro 2",
+   "input": "https://www.wildberries.ru/catalog/839226871/detail.aspx",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|wb|heater|1",
+   "platform": "wb",
+   "cat": "heater",
+   "title": "Тепловая пушка электрическая 2200Вт",
+   "input": "https://www.wildberries.ru/catalog/467105324/detail.aspx",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|wb|jacket|1",
+   "platform": "wb",
+   "cat": "jacket",
+   "title": "Куртка мужская зимняя",
+   "input": "https://www.wildberries.ru/catalog/500184697/detail.aspx",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|wb|jeans|1",
+   "platform": "wb",
+   "cat": "jeans",
+   "title": "Джинсы классические прямые",
+   "input": "https://www.wildberries.ru/catalog/1177896522/detail.aspx",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|wb|kettle|1",
+   "platform": "wb",
+   "cat": "kettle",
+   "title": "Чайник электрический стеклянный PWK 1753CGL 1,5 л",
+   "input": "https://www.wildberries.ru/catalog/848041820/detail.aspx",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|wb|keyboard|1",
+   "platform": "wb",
+   "cat": "keyboard",
+   "title": "Клавиатура механическая игровая 80% с подсветкой",
+   "input": "https://www.wildberries.ru/catalog/494815073/detail.aspx",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|wb|krossovki|1",
+   "platform": "wb",
+   "cat": "krossovki",
+   "title": "Спортивные кроссовки для бега",
+   "input": "https://www.wildberries.ru/catalog/367560911/detail.aspx",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|wb|krossovki|2",
+   "platform": "wb",
+   "cat": "krossovki",
+   "title": "Кроссовки зимние низкие нескользящие с термобайкой",
+   "input": "https://www.wildberries.ru/catalog/1402626022/detail.aspx",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|wb|krossovki|3",
+   "platform": "wb",
+   "cat": "krossovki",
+   "title": "Кроссовки мужские 530",
+   "input": "https://www.wildberries.ru/catalog/2470449026/detail.aspx",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|wb|krossovki|4",
+   "platform": "wb",
+   "cat": "krossovki",
+   "title": "Кроссовки зимние низкие нескользящие с термобайкой",
+   "input": "https://www.wildberries.ru/catalog/1402625936/detail.aspx",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|wb|krossovki|5",
+   "platform": "wb",
+   "cat": "krossovki",
+   "title": "Кроссовки зимние низкие нескользящие с термобайкой",
+   "input": "https://www.wildberries.ru/catalog/1402625948/detail.aspx",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|wb|kurtki|1",
+   "platform": "wb",
+   "cat": "kurtki",
+   "title": "Высокие кроссовки для девочки",
+   "input": "https://www.wildberries.ru/catalog/390647600/detail.aspx",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|wb|laptop|1",
+   "platform": "wb",
+   "cat": "laptop",
+   "title": "Мощный ноутбук для игр и работы 17\" OLED 5090",
+   "input": "https://www.wildberries.ru/catalog/2342651867/detail.aspx",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|wb|lipstick|1",
+   "platform": "wb",
+   "cat": "lipstick",
+   "title": "Помада для губ увлажняющая с блестками 01 Ice Quartz CAPSULE",
+   "input": "https://www.wildberries.ru/catalog/1388736652/detail.aspx",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|wb|mascara|1",
+   "platform": "wb",
+   "cat": "mascara",
+   "title": "Тушь для ресниц Manifest, объем и удлинение, черная",
+   "input": "https://www.wildberries.ru/catalog/110572701/detail.aspx",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|wb|microwave|1",
+   "platform": "wb",
+   "cat": "microwave",
+   "title": "Микроволновая печь MO20CE1W5, 700Вт, 20 л",
+   "input": "https://www.wildberries.ru/catalog/732793570/detail.aspx",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|wb|mixer_tap|1",
+   "platform": "wb",
+   "cat": "mixer_tap",
+   "title": "Смеситель для кухни гибкий с душем",
+   "input": "https://www.wildberries.ru/catalog/2213308324/detail.aspx",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|wb|monitor|1",
+   "platform": "wb",
+   "cat": "monitor",
+   "title": "Монитор 27 FHD 1080P 260Hz Fast IPS 1ms HDR400 черный",
+   "input": "https://www.wildberries.ru/catalog/2415642735/detail.aspx",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|wb|mouse|1",
+   "platform": "wb",
+   "cat": "mouse",
+   "title": "Мышь беспроводная бесшумная с аккумулятором и подсветкой",
+   "input": "https://www.wildberries.ru/catalog/155604983/detail.aspx",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|wb|multicooker|1",
+   "platform": "wb",
+   "cat": "multicooker",
+   "title": "Мультиварка PMC 0593AD, чаша 5 л",
+   "input": "https://www.wildberries.ru/catalog/29271449/detail.aspx",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|wb|naushniki|1",
+   "platform": "wb",
+   "cat": "naushniki",
+   "title": "Беспроводные Наушники Buds Pro 4 Белый",
+   "input": "https://www.wildberries.ru/catalog/2092887558/detail.aspx",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|wb|naushniki|2",
+   "platform": "wb",
+   "cat": "naushniki",
+   "title": "Беспроводные Наушники Buds Pro 4 Титан",
+   "input": "https://www.wildberries.ru/catalog/2092645925/detail.aspx",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|wb|naushniki|3",
+   "platform": "wb",
+   "cat": "naushniki",
+   "title": "Наушники беспроводные A.Pods Pro 2 с шумоподавлением",
+   "input": "https://www.wildberries.ru/catalog/1024464467/detail.aspx",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|wb|naushniki|4",
+   "platform": "wb",
+   "cat": "naushniki",
+   "title": "Наушники беспроводные для телефона",
+   "input": "https://www.wildberries.ru/catalog/2317621563/detail.aspx",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|wb|naushniki|5",
+   "platform": "wb",
+   "cat": "naushniki",
+   "title": "Наушники Solo Buds Arctic Purple",
+   "input": "https://www.wildberries.ru/catalog/1426134823/detail.aspx",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|wb|notebookpaper|1",
+   "platform": "wb",
+   "cat": "notebookpaper",
+   "title": "Предметные тетради 48 листов в клетку и линейку 12 шт набор",
+   "input": "https://www.wildberries.ru/catalog/377600950/detail.aspx",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|wb|noutbuki|1",
+   "platform": "wb",
+   "cat": "noutbuki",
+   "title": "Ноутбук для работы и учебы с windows",
+   "input": "https://www.wildberries.ru/catalog/2093266932/detail.aspx",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|wb|noutbuki|2",
+   "platform": "wb",
+   "cat": "noutbuki",
+   "title": "Ноутбук для работы и учебы с windows мощный оригинал",
+   "input": "https://www.wildberries.ru/catalog/1389201691/detail.aspx",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|wb|noutbuki|3",
+   "platform": "wb",
+   "cat": "noutbuki",
+   "title": "Ноутбук игровой 64ГБ+2TБ 16.7\" 360 Гц для работы и учебы",
+   "input": "https://www.wildberries.ru/catalog/2030763765/detail.aspx",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|wb|noutbuki|4",
+   "platform": "wb",
+   "cat": "noutbuki",
+   "title": "ноутбук для работы и учебы 64ГБ+2048ГБ",
+   "input": "https://www.wildberries.ru/catalog/1513747982/detail.aspx",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|wb|noutbuki|5",
+   "platform": "wb",
+   "cat": "noutbuki",
+   "title": "Ноутбук 16.4\" 64ГБ+2TБ OLED 144 Гц win11por для работы и игр",
+   "input": "https://www.wildberries.ru/catalog/1917266332/detail.aspx",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|wb|paint|1",
+   "platform": "wb",
+   "cat": "paint",
+   "title": "Краска моющаяся для стен нежный серый 4кг",
+   "input": "https://www.wildberries.ru/catalog/584866385/detail.aspx",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|wb|pajamas|1",
+   "platform": "wb",
+   "cat": "pajamas",
+   "title": "Пижама со штанами",
+   "input": "https://www.wildberries.ru/catalog/1982534175/detail.aspx",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|wb|pan|1",
+   "platform": "wb",
+   "cat": "pan",
+   "title": "Сковорода антипригарная с крышкой 22 см глубокая",
+   "input": "https://www.wildberries.ru/catalog/2505459972/detail.aspx",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|wb|pen|1",
+   "platform": "wb",
+   "cat": "pen",
+   "title": "Ручки шариковые синие тонкие 0,7 мм для школы и офиса",
+   "input": "https://www.wildberries.ru/catalog/10821441/detail.aspx",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|wb|perfume|1",
+   "platform": "wb",
+   "cat": "perfume",
+   "title": "Духи Флер Наркотик и Молекула 02 (2 шт по 30 мл) Fleur Narco…",
+   "input": "https://www.wildberries.ru/catalog/794873529/detail.aspx",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|wb|phonecase|1",
+   "platform": "wb",
+   "cat": "phonecase",
+   "title": "Чехол книжка на Samsung A52",
+   "input": "https://www.wildberries.ru/catalog/29142725/detail.aspx",
+   "kind_expected": "accessory"
+  },
+  {
+   "key": "item|wb|pillow|1",
+   "platform": "wb",
+   "cat": "pillow",
+   "title": "Подушка 50х70 для сна 2 шт",
+   "input": "https://www.wildberries.ru/catalog/1544997415/detail.aspx",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|wb|powerbank|1",
+   "platform": "wb",
+   "cat": "powerbank",
+   "title": "Повербанк 30000mah внешний аккумулятор с быстрой зарядкой",
+   "input": "https://www.wildberries.ru/catalog/1508749527/detail.aspx",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|wb|pylesosy|1",
+   "platform": "wb",
+   "cat": "pylesosy",
+   "title": "Беспроводной моющий вертикальный пылесос для дома мощный",
+   "input": "https://www.wildberries.ru/catalog/2409316528/detail.aspx",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|wb|pylesosy|2",
+   "platform": "wb",
+   "cat": "pylesosy",
+   "title": "Пылесос вертикальный беспроводной мощный для дома",
+   "input": "https://www.wildberries.ru/catalog/1280396347/detail.aspx",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|wb|pylesosy|3",
+   "platform": "wb",
+   "cat": "pylesosy",
+   "title": "Пылесос моющий вертикальный беспроводной с сушкой",
+   "input": "https://www.wildberries.ru/catalog/1127021568/detail.aspx",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|wb|pylesosy|4",
+   "platform": "wb",
+   "cat": "pylesosy",
+   "title": "Черный вертикальный беспроводной пылесос для дома мощный",
+   "input": "https://www.wildberries.ru/catalog/2382908820/detail.aspx",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|wb|pylesosy|5",
+   "platform": "wb",
+   "cat": "pylesosy",
+   "title": "Пылесос вертикальный беспроводной для дома",
+   "input": "https://www.wildberries.ru/catalog/2373089196/detail.aspx",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|wb|robot_vacuum|1",
+   "platform": "wb",
+   "cat": "robot_vacuum",
+   "title": "Робот-пылесос с влажной уборкой S30",
+   "input": "https://www.wildberries.ru/catalog/448854252/detail.aspx",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|wb|router|1",
+   "platform": "wb",
+   "cat": "router",
+   "title": "Роутер с сим картой 4G карманный Wi-Fi",
+   "input": "https://www.wildberries.ru/catalog/2312844439/detail.aspx",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|wb|scales|1",
+   "platform": "wb",
+   "cat": "scales",
+   "title": "Весы напольные",
+   "input": "https://www.wildberries.ru/catalog/122656199/detail.aspx",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|wb|scarf|1",
+   "platform": "wb",
+   "cat": "scarf",
+   "title": "Шарф палантин демисезонный с бахромой",
+   "input": "https://www.wildberries.ru/catalog/262437104/detail.aspx",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|wb|scooter|1",
+   "platform": "wb",
+   "cat": "scooter",
+   "title": "Самокат двухколесный",
+   "input": "https://www.wildberries.ru/catalog/411725214/detail.aspx",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|wb|screwdrivers|1",
+   "platform": "wb",
+   "cat": "screwdrivers",
+   "title": "Набор инструментов отверток для точных работ 117 в 1",
+   "input": "https://www.wildberries.ru/catalog/219602969/detail.aspx",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|wb|shampoo|1",
+   "platform": "wb",
+   "cat": "shampoo",
+   "title": "Шампунь ламинирующий с коллагеном и кератином, 1000 мл",
+   "input": "https://www.wildberries.ru/catalog/482863038/detail.aspx",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|wb|shaver|1",
+   "platform": "wb",
+   "cat": "shaver",
+   "title": "Бритва мужская электрическая аккумуляторная B7000cc",
+   "input": "https://www.wildberries.ru/catalog/1218440667/detail.aspx",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|wb|skirt|1",
+   "platform": "wb",
+   "cat": "skirt",
+   "title": "Юбка лапша вязаная теплая миди",
+   "input": "https://www.wildberries.ru/catalog/575561863/detail.aspx",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|wb|smartfony|1",
+   "platform": "wb",
+   "cat": "smartfony",
+   "title": "Смартфон X8s 12ГБ+512ГБ Глобальная Версия Чёрный",
+   "input": "https://www.wildberries.ru/catalog/1980279161/detail.aspx",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|wb|smartfony|2",
+   "platform": "wb",
+   "cat": "smartfony",
+   "title": "Смартфон 15 5G 16ГБ+512ГБ US CPH2749 Черный eSIM",
+   "input": "https://www.wildberries.ru/catalog/917639473/detail.aspx",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|wb|smartfony|3",
+   "platform": "wb",
+   "cat": "smartfony",
+   "title": "Смартфон 15 5G 12ГБ+256ГБ US CPH2749 Черный eSIM",
+   "input": "https://www.wildberries.ru/catalog/992924240/detail.aspx",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|wb|smartfony|4",
+   "platform": "wb",
+   "cat": "smartfony",
+   "title": "Смартфон X8s 8ГБ+256ГБ Глобальная Версия Синий",
+   "input": "https://www.wildberries.ru/catalog/1980279163/detail.aspx",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|wb|smartfony|5",
+   "platform": "wb",
+   "cat": "smartfony",
+   "title": "Смартфон 15 5G 12ГБ+256ГБ US CPH2749 Черный eSIM",
+   "input": "https://www.wildberries.ru/catalog/1110605788/detail.aspx",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|wb|smartphone|1",
+   "platform": "wb",
+   "cat": "smartphone",
+   "title": "Смартфон P4 6 128 ГБ, фиолетовый",
+   "input": "https://www.wildberries.ru/catalog/2417972234/detail.aspx",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|wb|smartwatch|1",
+   "platform": "wb",
+   "cat": "smartwatch",
+   "title": "Умные смарт часы Smаrt Watch 12",
+   "input": "https://www.wildberries.ru/catalog/2524976852/detail.aspx",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|wb|sneakers|1",
+   "platform": "wb",
+   "cat": "sneakers",
+   "title": "Кроссовки спортивные легкие на платформе",
+   "input": "https://www.wildberries.ru/catalog/171863192/detail.aspx",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|wb|socks|1",
+   "platform": "wb",
+   "cat": "socks",
+   "title": "Высокие носки набор 10 пар",
+   "input": "https://www.wildberries.ru/catalog/203231267/detail.aspx",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|wb|speaker|1",
+   "platform": "wb",
+   "cat": "speaker",
+   "title": "Колонка музыкальная беспроводная с микрофоном bluetooth",
+   "input": "https://www.wildberries.ru/catalog/1860674200/detail.aspx",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|wb|stroller|1",
+   "platform": "wb",
+   "cat": "stroller",
+   "title": "Коляска прогулочная легкая Q'bit",
+   "input": "https://www.wildberries.ru/catalog/27126627/detail.aspx",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|wb|suitcase|1",
+   "platform": "wb",
+   "cat": "suitcase",
+   "title": "Чемодан на колесах S",
+   "input": "https://www.wildberries.ru/catalog/115091615/detail.aspx",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|wb|sunglasses|1",
+   "platform": "wb",
+   "cat": "sunglasses",
+   "title": "Очки солнцезащитные поляризационные антиблик 2027",
+   "input": "https://www.wildberries.ru/catalog/315297324/detail.aspx",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|wb|sweater|1",
+   "platform": "wb",
+   "cat": "sweater",
+   "title": "Свитер вязаный оверсайз",
+   "input": "https://www.wildberries.ru/catalog/536810546/detail.aspx",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|wb|swimsuit|1",
+   "platform": "wb",
+   "cat": "swimsuit",
+   "title": "Купальник раздельный",
+   "input": "https://www.wildberries.ru/catalog/317963465/detail.aspx",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|wb|tablet|1",
+   "platform": "wb",
+   "cat": "tablet",
+   "title": "MacBook Pro 16 M3 Max 36 1024 MRW73",
+   "input": "https://www.wildberries.ru/catalog/301392582/detail.aspx",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|wb|tea|1",
+   "platform": "wb",
+   "cat": "tea",
+   "title": "Чай с лимоном и имбирем зеленый 500 г",
+   "input": "https://www.wildberries.ru/catalog/27307569/detail.aspx",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|wb|tent|1",
+   "platform": "wb",
+   "cat": "tent",
+   "title": "Палатка туристическая 4 местная водонепроницаемая с тамбуром",
+   "input": "https://www.wildberries.ru/catalog/525844384/detail.aspx",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|wb|tires|1",
+   "platform": "wb",
+   "cat": "tires",
+   "title": "Шины зимние R16 205 55 94 R Character Snow 2",
+   "input": "https://www.wildberries.ru/catalog/412187796/detail.aspx",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|wb|tonometer|1",
+   "platform": "wb",
+   "cat": "tonometer",
+   "title": "Тонометр для давления автоматический",
+   "input": "https://www.wildberries.ru/catalog/462057657/detail.aspx",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|wb|toothpaste|1",
+   "platform": "wb",
+   "cat": "toothpaste",
+   "title": "Набор зубных паст для отбеливания и защиты от кариеса",
+   "input": "https://www.wildberries.ru/catalog/276893317/detail.aspx",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|wb|trimmer|1",
+   "platform": "wb",
+   "cat": "trimmer",
+   "title": "Триммер электрический для бороды, волос и тела 13в1 AIO7560",
+   "input": "https://www.wildberries.ru/catalog/453403935/detail.aspx",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|wb|tshirt|1",
+   "platform": "wb",
+   "cat": "tshirt",
+   "title": "Футболка белая легкая однотонная хлопок",
+   "input": "https://www.wildberries.ru/catalog/16001942/detail.aspx",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|wb|tv|1",
+   "platform": "wb",
+   "cat": "tv",
+   "title": "Умный телевизор SDX-50U8131",
+   "input": "https://www.wildberries.ru/catalog/1887808825/detail.aspx",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|wb|typecable|1",
+   "platform": "wb",
+   "cat": "typecable",
+   "title": "Быстрый кабель Type-C",
+   "input": "https://www.wildberries.ru/catalog/17519484/detail.aspx",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|wb|vacuum|1",
+   "platform": "wb",
+   "cat": "vacuum",
+   "title": "Пылесос вертикальный беспроводной мощный для дома",
+   "input": "https://www.wildberries.ru/catalog/1280404894/detail.aspx",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|wb|vitamins|1",
+   "platform": "wb",
+   "cat": "vitamins",
+   "title": "Витамин С Эвалар таблетки шипучие 1000 мг по 3,5 г 20 шт",
+   "input": "https://www.wildberries.ru/catalog/822680580/detail.aspx",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|wb|wallet|1",
+   "platform": "wb",
+   "cat": "wallet",
+   "title": "Кошелек портмоне",
+   "input": "https://www.wildberries.ru/catalog/262865433/detail.aspx",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|wb|wallpaper|1",
+   "platform": "wb",
+   "cat": "wallpaper",
+   "title": "Обои самоклеящиеся для стен 50см*10м однотонные 1шт",
+   "input": "https://www.wildberries.ru/catalog/993863185/detail.aspx",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|wb|washer|1",
+   "platform": "wb",
+   "cat": "washer",
+   "title": "Платье вечернее нарядное",
+   "input": "https://www.wildberries.ru/catalog/344439646/detail.aspx",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|wb|wipers|1",
+   "platform": "wb",
+   "cat": "wipers",
+   "title": "Щетки стеклоочистителя дворники бескаркасные 500 500 мм",
+   "input": "https://www.wildberries.ru/catalog/2148842494/detail.aspx",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|wb|yogamat|1",
+   "platform": "wb",
+   "cat": "yogamat",
+   "title": "Спортивный коврик для йоги и фитнеса",
+   "input": "https://www.wildberries.ru/catalog/55193392/detail.aspx",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ym|backpack|1",
+   "platform": "yandex",
+   "cat": "backpack",
+   "title": "MOZIONEРюкзак черный городской, спортивный, школьный, мужской, базовый, 15 л",
+   "input": "https://market.yandex.ru/card/ryukzak-chernyy-gorodskoy-sportivnyy-shkolnyy-muzhskoy-bazovyy-15-l/236202412406042624",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ym|bag|1",
+   "platform": "yandex",
+   "cat": "bag",
+   "title": "Сумка кросс-боди",
+   "input": "https://market.yandex.ru/card/sumka-cherez-na-plecho-kross-bodi-korichnevaya/5738489879",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ym|bedding|1",
+   "platform": "yandex",
+   "cat": "bedding",
+   "title": "Floox Постельное белье 2-спальное, полисатин, наволочки 70х70, «Золотые листья»",
+   "input": "https://market.yandex.ru/card/floox-postelnoye-belye-2-spalnoye-polisatin-nav-70kh70-zolotyye-listya/6114942523",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ym|belt|1",
+   "platform": "yandex",
+   "cat": "belt",
+   "title": "LIMALAMAРемень для мужчин",
+   "input": "https://market.yandex.ru/card/remen-dlya-muzhchin/6177407914",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ym|bicycle|1",
+   "platform": "yandex",
+   "cat": "bicycle",
+   "title": "29\" Велосипед Fizard, 19\" алюминий, дисковые тормоза, 21 скорость, серый",
+   "input": "https://market.yandex.ru/card/29-velosiped-fizard-alyuminiy-19-diskovyye-tormoza-166-kg/103566349382",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ym|blender|1",
+   "platform": "yandex",
+   "cat": "blender",
+   "title": "Блендер погружной Tuvio THB02MBS, бежевый",
+   "input": "https://market.yandex.ru/card/blender-pogruzhnoy-tuvio-thb02mbs-bezhevyy/103566349697",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ym|blouse|1",
+   "platform": "yandex",
+   "cat": "blouse",
+   "title": "BEFREEБлуза Капсула CASABLANCA",
+   "input": "https://market.yandex.ru/card/befree-bf2531418008-98-s/4332424916",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ym|boardgame|1",
+   "platform": "yandex",
+   "cat": "boardgame",
+   "title": "Настольная игра МХ \"Взрывные котята\" Блудные Черная коробка 18+, арт. 915187",
+   "input": "https://market.yandex.ru/card/nastolnaya-igra-mkh-vzryvnyye-kotyata-bludnyye-chernaya-korobka-18-art-915187/231065514615771136",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ym|book|1",
+   "platform": "yandex",
+   "cat": "book",
+   "title": "Книга дарк фэнтези, \"Тринадцать месяцев\", твёрдый переплёт, 16+, 480 стр.",
+   "input": "https://market.yandex.ru/card/kniga-dark-fentezi-trinadtsat-mesyatsev-16-480-str/6058067891",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ym|boots|1",
+   "platform": "yandex",
+   "cat": "boots",
+   "title": "X-PLODEБотинки МужскойЗимаПовседневныеВысокая зима",
+   "input": "https://market.yandex.ru/card/zimniye-muzhskiye-botinki-s-mekhom-uteplennyye-polusapogi/4681578176",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ym|carholder|1",
+   "platform": "yandex",
+   "cat": "carholder",
+   "title": "Держатель для телефона в машину",
+   "input": "https://market.yandex.ru/card/derzhatel-dlya-telefona-v-mashinu/103011154467",
+   "kind_expected": "accessory"
+  },
+  {
+   "key": "item|ym|carpet|1",
+   "platform": "yandex",
+   "cat": "carpet",
+   "title": "Ковер комнатный 60х100 прикроватный 100х60 см.",
+   "input": "https://market.yandex.ru/card/kover-komnatnyy-60kh100-prikrovatnyy-100kh60-sm/4520582723",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ym|carseat|1",
+   "platform": "yandex",
+   "cat": "carseat",
+   "title": "Автокресло Junion Odri группа 0+/1/2/3 (0-36 кг), 360°, Isofix, чёрный",
+   "input": "https://market.yandex.ru/card/avtokreslo-junion-odri-gruppa-0123-0-36-kg-360-isofix-chernyy/103566354892",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ym|catfood|1",
+   "platform": "yandex",
+   "cat": "catfood",
+   "title": "Влажный корм для кошек Whiskas Особое удовольствие рагу с говядиной, языком и овощами",
+   "input": "https://market.yandex.ru/card/vlazhnyy-korm-dlya-koshek-whiskas-osoboye-udovolstviye-ragu-s-govyadinoy-yazykom-i-ovoshchami/243389507779842048",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ym|catlitter|1",
+   "platform": "yandex",
+   "cat": "catlitter",
+   "title": "Наполнитель для кошачьего туалета Homecat горная свежесть комкующийся",
+   "input": "https://market.yandex.ru/card/napolnitel-dlya-koshachyego-tualeta-homecat-gornaya-svezhest-komkuyushchiysya/103809380267",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ym|chandelier|1",
+   "platform": "yandex",
+   "cat": "chandelier",
+   "title": "Pragma Tinsu Светильник потолочный светодиодный, 12 Вт, круглый, 125 мм, IP44, чёрный, нейтральный свет, 4000K",
+   "input": "https://market.yandex.ru/card/svetilnik-pragma-tinsu-potolochnyy-svetodiodnyy-12-vt-kruglyy-4000k-chernyy/4774635850",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ym|charger|1",
+   "platform": "yandex",
+   "cat": "charger",
+   "title": "Быстрое зарядное устройство COMMO 65W Multi Charger Dual USB-C + USB-A, GaN, 65 Вт, Серо-зелёный",
+   "input": "https://market.yandex.ru/card/bystroye-zaryadnoye-ustroystvo-commo-65w-multi-charger-dual-usb-c--usb-a-gan-65-vt-commo-gray/103566349179",
+   "kind_expected": "accessory"
+  },
+  {
+   "key": "item|ym|coat|1",
+   "platform": "yandex",
+   "cat": "coat",
+   "title": "FROM PARADISEПальто",
+   "input": "https://market.yandex.ru/card/palto-zhenskoye-sherstyanoye-klassika/6195899611",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ym|coffee|1",
+   "platform": "yandex",
+   "cat": "coffee",
+   "title": "Кофеварка Kitfort КТ-7697",
+   "input": "https://market.yandex.ru/card/kofevarka-kitfort-kt-7697/5227994366",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ym|constructor|1",
+   "platform": "yandex",
+   "cat": "constructor",
+   "title": "Конструктор для мальчика гоночная машина подарок 586 деталей",
+   "input": "https://market.yandex.ru/card/konstruktor-gonochnaya-mashina-podarok/6057541335",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ym|cookware|1",
+   "platform": "yandex",
+   "cat": "cookware",
+   "title": "Кастрюля из алюминия Pragma Gluvig 4,4 л с антипригарным покрытием, крышка в комплекте, индукция",
+   "input": "https://market.yandex.ru/card/kastryulya-iz-alyumniya-pragma-gluvig-44-l/103606019322",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ym|curtains|1",
+   "platform": "yandex",
+   "cat": "curtains",
+   "title": "IRIS Шторы однотонные 145х180 2(ДВА) полотна декоративные из габардина бежевый",
+   "input": "https://market.yandex.ru/card/iris-shtory-odnotonnyye-145kh180-2dva-polotna-dekorativnyye-iz-gabardina-bezhevyy/229233822830194688",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ym|dashcam|1",
+   "platform": "yandex",
+   "cat": "dashcam",
+   "title": "Видеорегистратор для автомобиля HOCO DV14, экран, 120-градусный обзор, запись звука",
+   "input": "https://market.yandex.ru/card/videoregistrator-hoco-dv14-ugol-obzora-120-s-ekranom-vstroyennyy-mikrofon/6078535615",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ym|diapers|1",
+   "platform": "yandex",
+   "cat": "diapers",
+   "title": "Подгузники для детей bella baby Happy Junior Extra дышащие/ памперсы детские, размер 6 (вес 16+ кг), 54 шт.",
+   "input": "https://market.yandex.ru/card/podguzniki-dlya-detey-bella-baby-happy-junior-extra-dyshashchiye-pampersy-detskiye-razmer-6-ves-16-kg-54-sht/102950077126",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ym|dogfood|1",
+   "platform": "yandex",
+   "cat": "dogfood",
+   "title": "Сухой корм Purina ONE Мини для собак мелких и карликовых пород, с высоким содержанием говядины и с рисом, 7 кг",
+   "input": "https://market.yandex.ru/card/purina-one-dlyak-melkikh-i-karlikovykh-porod-s-vysokim-soderzhaniyem-govyadiny-i-s-risom-7-kg/241120072192741376",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ym|doll|1",
+   "platform": "yandex",
+   "cat": "doll",
+   "title": "Кукла русалочка шарнирная с хвостом TrendToys кукла для девочки, фиолетовая, 45 см",
+   "input": "https://market.yandex.ru/card/kukla-rusalochka-trendtoys-sharnirnaya-s-khvostom-kukla-dlya-devochki-fioletovaya-45-sm/5971158610",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ym|dress|1",
+   "platform": "yandex",
+   "cat": "dress",
+   "title": "LC WAIKIKIПлатье",
+   "input": "https://market.yandex.ru/card/lc-waikiki-platye-mini-a-silueta-s-kruglym-vyrezom-i-azhurnoy-vyazkoy/5833879841",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ym|drill|1",
+   "platform": "yandex",
+   "cat": "drill",
+   "title": "Бесщеточная аккумуляторная дрель-шуруповерт ИНТЕРСКОЛ ДА-10/12В 36 минимакс (Li-ion, картон, 2 аккум, 1,5Ач) 687.1.2.70",
+   "input": "https://market.yandex.ru/card/besshchetochnaya-akkumulyatornaya-drel-shurupovert-interskol-da-1012v-minimaks-da-1012v-li-ion-karton-2-akkum-15ach-6871270/103422943075",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ym|dumbbells|1",
+   "platform": "yandex",
+   "cat": "dumbbells",
+   "title": "Гантели разборные пластиковые с коннектором для штанги STARFIT DB-721 15 кг, пара",
+   "input": "https://market.yandex.ru/card/ganteli-razbornyye-plastikovyye-s-konnektorom-dlya-shtangi-starfit-db-721-15-kg-para/102292846013",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ym|earrings|1",
+   "platform": "yandex",
+   "cat": "earrings",
+   "title": "Серьги пусеты, гранат синтетический",
+   "input": "https://market.yandex.ru/card/sergi-pusety-krutoy-krolik-latun/102620552079",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ym|facecream|1",
+   "platform": "yandex",
+   "cat": "facecream",
+   "title": "Ультраувлажняющий крем для лица SkinChief Ultra Hydrating Facial Cream мужской уход",
+   "input": "https://market.yandex.ru/card/ultrauvlazhnyayushchiy-krem-dlya-litsa-skinchief-ultra-hydrating-facial-cream-muzhskoy-ukhod/4836277657",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ym|fan|1",
+   "platform": "yandex",
+   "cat": "fan",
+   "title": "Вентилятор напольный Ballu BIF-4BB",
+   "input": "https://market.yandex.ru/card/ventilyator-napolnyy-ballu-bif-4bb/103240636127",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ym|fishing|1",
+   "platform": "yandex",
+   "cat": "fishing",
+   "title": "Удочка для рыбалки телескопическая 5м",
+   "input": "https://market.yandex.ru/card/udochka-dlya-rybalki-teleskopicheskaya-5m/6108066680",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ym|flash|1",
+   "platform": "yandex",
+   "cat": "flash",
+   "title": "Флешка USB NETAC U326 16ГБ, USB2.0, серебристый [nt03u326n-016g-20pn]",
+   "input": "https://market.yandex.ru/card/fleshka-usb-netac-u326-16gb-usb20-serebristyy-nt03u326n-016g-20pn/102647751694",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ym|fridge|1",
+   "platform": "yandex",
+   "cat": "fridge",
+   "title": "Холодильник Kuppersberg RFCN 2010 W, двухкамерный, No Frost, 201 см, Инвертор",
+   "input": "https://market.yandex.ru/card/kholodilnik-otdelnostoyashchiy-kuppersberg-rfcn-2010-w/4943616293",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ym|glass|1",
+   "platform": "yandex",
+   "cat": "glass",
+   "title": "Защитное стекло с аппликатором COMMO Clear Glass для Apple iPhone 13 / 13 Pro / 14 / 16e, прозрачное",
+   "input": "https://market.yandex.ru/card/zashchitnoye-steklo-s-applikatorom-commo-dlya-apple-iphone-13--apple-iphone-13-pro--apple-iphone-14-prozrachnoye/103710170938",
+   "kind_expected": "accessory"
+  },
+  {
+   "key": "item|ym|gloves|1",
+   "platform": "yandex",
+   "cat": "gloves",
+   "title": "O'STINПерчатки Осень-зима 2026 для мужчин",
+   "input": "https://market.yandex.ru/card/perchatki-trikotazhnyye-omaa01028co02-99-chernyy-one-size/6036595308",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ym|hairdryer|1",
+   "platform": "yandex",
+   "cat": "hairdryer",
+   "title": "Фен Welleya с насадками 5в1, ионизация, защита от перегрева, 2500Вт",
+   "input": "https://market.yandex.ru/card/fen-welleya-s-nasadkami-5v1-ionizatsiya-zashchita-ot-peregreva-2500vt/4948570746",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ym|hat|1",
+   "platform": "yandex",
+   "cat": "hat",
+   "title": "MINAKUШапка MINAKU для мужчин",
+   "input": "https://market.yandex.ru/card/shapka-muzhskaya-dvusloynaya-s-otvorotom-one-size-tsvet-chernyy/4571805459",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ym|hdd|1",
+   "platform": "yandex",
+   "cat": "hdd",
+   "title": "Внешний жесткий диск HDD 500 ГБ",
+   "input": "https://market.yandex.ru/card/vneshniy-zhestkiy-disk-hdd-500-gb/5489944530",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ym|headphones|1",
+   "platform": "yandex",
+   "cat": "headphones",
+   "title": "Беспроводные TWS наушники с цифровым дисплеем заряда, Bluetooth, автономность 7 часов",
+   "input": "https://market.yandex.ru/card/besprovodnyye-tws-naushniki-s-tsifrovym-displeyem-zaryada-bluetooth-avtonomnost-7-chasov/5970900628",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ym|heater|1",
+   "platform": "yandex",
+   "cat": "heater",
+   "title": "Тепловентилятор, Eurolux ТВС-EU-1, 2 кВт, до 20м2, 3 режима, спиральный нагревательный элемент",
+   "input": "https://market.yandex.ru/card/teploventilyator-tvs-eu-1-eurolux/103239549096",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ym|iron|1",
+   "platform": "yandex",
+   "cat": "iron",
+   "title": "Утюг Polaris PIR 2420AK, керамическая подошва, мощность 2400 Вт, черный",
+   "input": "https://market.yandex.ru/card/utyug-polaris-pir-2420ak-keramicheskaya-podoshva-moshchnost-2400-vt-chernyy/5303064902",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ym|jacket|1",
+   "platform": "yandex",
+   "cat": "jacket",
+   "title": "ТВОЕКуртка Осень-зима 2026",
+   "input": "https://market.yandex.ru/card/kurtka-muzhskaya-zimnyaya-bezhevaya-tvoye/228405655378255872",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ym|jeans|1",
+   "platform": "yandex",
+   "cat": "jeans",
+   "title": "FUNDAYДжинсы",
+   "input": "https://market.yandex.ru/card/dzhinsy-dlya-muzhchin-fmnp00176cf16-d3-siniy-36/6030848402",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ym|kettle|1",
+   "platform": "yandex",
+   "cat": "kettle",
+   "title": "Электрочайник умный 1.7 л с Алисой и колбой из стекла Tuvio TKP2117S, белый",
+   "input": "https://market.yandex.ru/card/elektrochaynik-umnyy-17-l-s-alisoy-i-kolboy-iz-stekla-tuvio-tkp2117s-belyy/4698366637",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ym|keyboard|1",
+   "platform": "yandex",
+   "cat": "keyboard",
+   "title": "Магнитная клавиатура игровая для компьютера с русской раскладкой с подсветкой, проводная, 65%",
+   "input": "https://market.yandex.ru/card/magnitnaya-klaviatura-igrovaya-dlya-kompyutera-s-russkoy-raskladkoy-s-podsvetkoy-provodnaya-65/241130846206582784",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ym|laptop|1",
+   "platform": "yandex",
+   "cat": "laptop",
+   "title": "Ноутбук Intel i3-6100U, RAM 16 GB/ 2 TB SSD, HD Graphics 520, Windows 11 Pro",
+   "input": "https://market.yandex.ru/card/noutbuk-intel-i3-6100u-ram-16-gb-2-tb-ssd-hd-graphics-530-windows-11-pro/235744286535487488",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ym|lipstick|1",
+   "platform": "yandex",
+   "cat": "lipstick",
+   "title": "VIVIENNE SABO Губная помада Nude Createur, 4 г, 17",
+   "input": "https://market.yandex.ru/card/vivienne-sabo-gubnaya-pomada-nude-createur-4-g-17/102271011246",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ym|mascara|1",
+   "platform": "yandex",
+   "cat": "mascara",
+   "title": "Vivienne Sabo Тушь для ресниц Cabaret Premiere, тон 01, черный, 9 мл",
+   "input": "https://market.yandex.ru/card/tush-dlya-resnits-cabaret-premiere/103581354802",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ym|microwave|1",
+   "platform": "yandex",
+   "cat": "microwave",
+   "title": "Микроволновая печь Monsher MTW 203 Blanc S, 20 л, 700 Вт, 5 уровней мощности",
+   "input": "https://market.yandex.ru/card/mikrovolnovaya-pech-monsher-mtw-203-blanc-s-modifikatsiya-2026/5625414989",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ym|mixer_tap|1",
+   "platform": "yandex",
+   "cat": "mixer_tap",
+   "title": "Смеситель для кухни /поворотный / материал Пластик/ С аэратором",
+   "input": "https://market.yandex.ru/card/smesitel-dlya-kukhni--plastik-s-aeratorom/4993407837",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ym|monitor|1",
+   "platform": "yandex",
+   "cat": "monitor",
+   "title": "Монитор Abr W View 21 MS215HQ-v1 21.5\" черный",
+   "input": "https://market.yandex.ru/card/monitor-abr-w-view-21-ms215hq-v1-215-chernyy/6201468669",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ym|mouse|1",
+   "platform": "yandex",
+   "cat": "mouse",
+   "title": "Мышь беспроводная с подсветкой, Bluetooth + USB 2,4 ГГц, 1600 DPI, мышка для ноутбука, черная",
+   "input": "https://market.yandex.ru/card/myshka-besprovodnaya-s-rgb-podsvetkoy-opticheskaya-dlya-pk-dlya-noutbuka-1600-dpi-usbbt-chernyy-matovyy/6069608497",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ym|multicooker|1",
+   "platform": "yandex",
+   "cat": "multicooker",
+   "title": "Мультиварка Hi HMC02",
+   "input": "https://market.yandex.ru/card/multivarka-hi-hmc02/4373651990",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ym|notebookpaper|1",
+   "platform": "yandex",
+   "cat": "notebookpaper",
+   "title": "Тетрадь в клетку 80 листов А5 общая на спирали, пластиковая обложка, резинка-фиксатор, черная синяя, Brauberg, 405385",
+   "input": "https://market.yandex.ru/card/tetrad-v-kletku-80-listov-a5-obshchaya-dlya-zapisey-na-spirali-v-shkolu-i-ofis-plastikovaya-oblozhka-rezinka-fiksator-chernaya-sinyaya-brauberg-405385/4671331384",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ym|paint|1",
+   "platform": "yandex",
+   "cat": "paint",
+   "title": "Краска акриловая для стен и потолков белоснежная 7кг Яролит быстросохнущая, матовая, без запаха",
+   "input": "https://market.yandex.ru/card/kraska-akrilovaya-dlya-sten-i-potolkov-belosnezhnaya-71-kg-yarolit-bystrosokhnushchaya-matovaya-bez-zapakha/5559703787",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ym|pajamas|1",
+   "platform": "yandex",
+   "cat": "pajamas",
+   "title": "Пижама Весна-лето 2026",
+   "input": "https://market.yandex.ru/card/pizhama-zhenskaya-s-shortikami/6184320813",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ym|pan|1",
+   "platform": "yandex",
+   "cat": "pan",
+   "title": "Сковорода из литого алюминия Pragma Kelkas 26 см с антипригарным покрытием",
+   "input": "https://market.yandex.ru/card/skovoroda-iz-litogo-alyuminiya-pragma-kelkas-26-sm/103585931510",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ym|pen|1",
+   "platform": "yandex",
+   "cat": "pen",
+   "title": "Шариковая ручка синяя автоматическая 0,7 мм, Logic, Hatber",
+   "input": "https://market.yandex.ru/card/ruchka-sharikovaya-hatber-logic-avtomaticheskaya-sinyaya-07-mm/4723611673",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ym|perfume|1",
+   "platform": "yandex",
+   "cat": "perfume",
+   "title": "Духи ручной работы по мотивам 'Boss Nuit Pour Femme', для женщин",
+   "input": "https://market.yandex.ru/card/dukhi-po-motivam-boss-nuit-pour-femme/103531870743",
+   "kind_expected": "replica"
+  },
+  {
+   "key": "item|ym|phonecase|1",
+   "platform": "yandex",
+   "cat": "phonecase",
+   "title": "Силиконовый чехол COMMO Shield Case для iPhone 14 с поддержкой беспроводной зарядки, Лавандовый",
+   "input": "https://market.yandex.ru/card/silikonovyy-chekhol-commo-shield-case-dlya-iphone-14-s-podderzhkoy-besprovodnoy-zaryadki-lavandovyy/4632852592",
+   "kind_expected": "accessory"
+  },
+  {
+   "key": "item|ym|pillow|1",
+   "platform": "yandex",
+   "cat": "pillow",
+   "title": "Подушка стеганая Guten Morgen 40х60 см, Softt Kids",
+   "input": "https://market.yandex.ru/card/podushka-detskaya-steganaya-guten-morgen-40kh60-sm-softt-kids/103089653925",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ym|powerbank|1",
+   "platform": "yandex",
+   "cat": "powerbank",
+   "title": "Универсальный внешний аккумулятор COMMO AEON 10000 мАч, PD 20 Вт, лавандовый",
+   "input": "https://market.yandex.ru/card/universalnyy-vneshniy-akkumulyator-commo-aeon-10000-mach-pd-20-vt-lavandovyy/4405864308",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ym|robot_vacuum|1",
+   "platform": "yandex",
+   "cat": "robot_vacuum",
+   "title": "Робот-пылесос Midea VCR04W, 2000 мАч, RU версия, сухая и влажная уборка, пульт ДУ, HEPA фильтр, датчики высоты, белый",
+   "input": "https://market.yandex.ru/card/robot-pylesos-midea-vcr04w-belyy-sukhaya-i-vlazhnaya-uborka-pult-du-hepa-filtr/102190070099",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ym|router|1",
+   "platform": "yandex",
+   "cat": "router",
+   "title": "Wi-Fi Роутер NETIS N3D AC1200 беспроводной , двухдиапазонный, Wi-Fi 5, 4 антенны, MU-MIMO, Beamforming, до 1167 Мбит/с, черный",
+   "input": "https://market.yandex.ru/card/marshrutizator-besprovodnoy-netis-n3d-chernyy/5195120626",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ym|scales|1",
+   "platform": "yandex",
+   "cat": "scales",
+   "title": "Весы напольные Futula Scale 1 белый, большой LCD дисплей",
+   "input": "https://market.yandex.ru/card/vesy-napolnyye-futula-scale-1-belyy/102355564765",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ym|scarf|1",
+   "platform": "yandex",
+   "cat": "scarf",
+   "title": "ТВОЕШарф для мужчин",
+   "input": "https://market.yandex.ru/card/muzhskoy-sharf-snud-tvoye-tsvet-chernyy-odnotonnyy-snud-bez-zastezhki-khomut/103780255469",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ym|scooter|1",
+   "platform": "yandex",
+   "cat": "scooter",
+   "title": "Самокат детский трехколесный складной со светящимися колесами, цвет чёрный Зебра",
+   "input": "https://market.yandex.ru/card/samokat-trekhkolesnyy-oblegchennyy-dlya-detey-ot-3-kh-let-yeenot-gt105-7-nagruzka-do-25kg-ves-12kg-svetyashchiyesya-kolesa-110mm-tsvet-chernyy-zebra/249032102572625920",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ym|screwdrivers|1",
+   "platform": "yandex",
+   "cat": "screwdrivers",
+   "title": "Набор инструментов отверток для точных работ профессиональный в кейсе подарок для мужчины",
+   "input": "https://market.yandex.ru/card/nabor-instrumentov-dlya-tochnykh-rabot-v-keysemini-otvertki-otvertka-dlya-telefona/5039294609",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ym|shampoo|1",
+   "platform": "yandex",
+   "cat": "shampoo",
+   "title": "Шампунь для волос MIXIT увлажнение и восстановление по всей длине с экстрактом водорослей, 1000 мл",
+   "input": "https://market.yandex.ru/card/shampun-dlya-volos-mixit-hair-expert-uvlazhnyayushchiy-i-vosstanavlivayushchiy-s-kollagenom-1000-ml/103201137655",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ym|shaver|1",
+   "platform": "yandex",
+   "cat": "shaver",
+   "title": "Электробритва со встроенным триммером Tuvio SH-RDBL, черная",
+   "input": "https://market.yandex.ru/card/elektrobritva-so-vstroyennym-trimmerom-tuvio-sh-rdbl/4540305695",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ym|skirt|1",
+   "platform": "yandex",
+   "cat": "skirt",
+   "title": "LC WAIKIKIЮбка",
+   "input": "https://market.yandex.ru/card/zhenshchiny-korichnevyy-yubka/236817197866393600",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ym|smartphone|1",
+   "platform": "yandex",
+   "cat": "smartphone",
+   "title": "Смартфон HONOR Play20с 4+64, черный, Ростест, Мобильные сервисы Google (GMS)",
+   "input": "https://market.yandex.ru/card/smartfon-honor-play20c-464-chernyy/244061994532405249",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ym|smartwatch|1",
+   "platform": "yandex",
+   "cat": "smartwatch",
+   "title": "Смарт часы HUAWEI WATCH FIT 4 Чёрный, 43 мм, фторэластомеровый ремешок",
+   "input": "https://market.yandex.ru/card/smart-chasy-huawei-watch-fit-4-chernyy-43-mm-ftorelastomerovyy-remeshok/5073944196",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ym|sneakers|1",
+   "platform": "yandex",
+   "cat": "sneakers",
+   "title": "ТВОЕКроссовки",
+   "input": "https://market.yandex.ru/card/krossovki-muzhskiye-sportivnyye-setka-tvoye/228405580036227072",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ym|socks|1",
+   "platform": "yandex",
+   "cat": "socks",
+   "title": "TECNICOTEXНоски Classic, комплект",
+   "input": "https://market.yandex.ru/card/noski-tecnicotex-classic-41-46-5-par/4522682332",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ym|speaker|1",
+   "platform": "yandex",
+   "cat": "speaker",
+   "title": "Портативная колонка COMMO STAGE 5, мощность 5 Вт, Bluetooth, влагозащита, льняной",
+   "input": "https://market.yandex.ru/card/commo-stage-5-lnyanoy/4399140439",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ym|stroller|1",
+   "platform": "yandex",
+   "cat": "stroller",
+   "title": "Коляска для новорожденных 2 в 1 трансформер, UT - Kids, черная",
+   "input": "https://market.yandex.ru/card/kolyaska-dlya-novorozhdennykh-2-v-1-transformer/102755969080",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ym|suitcase|1",
+   "platform": "yandex",
+   "cat": "suitcase",
+   "title": "AMIЧемодан-самокат",
+   "input": "https://market.yandex.ru/card/dorozhnyy-chemodan-na-kolesakh-udaroprochnyy-m-dlya-puteshestviy-bagazha-samoleta-dlya-muzhchin-i-zhenshchin-polipropilen-ami-mebel/103586583844",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ym|sunglasses|1",
+   "platform": "yandex",
+   "cat": "sunglasses",
+   "title": "ZABOLOGENСолнцезащитные очки",
+   "input": "https://market.yandex.ru/card/solntsezashchitnyye-ochki-modnyye-trend-2025/4362996080",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ym|sweater|1",
+   "platform": "yandex",
+   "cat": "sweater",
+   "title": "MARRENOСвитер Осень-Зима 2026",
+   "input": "https://market.yandex.ru/card/sviter-marreno-oversayz-c-gorlom-burgundi-razmer-42-46/234361139156021248",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ym|swimsuit|1",
+   "platform": "yandex",
+   "cat": "swimsuit",
+   "title": "Купальник",
+   "input": "https://market.yandex.ru/card/kupalnik-zhenskiy-slitnyy-utyagivayushchiy/103805455420",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ym|tablet|1",
+   "platform": "yandex",
+   "cat": "tablet",
+   "title": "Планшет Lunnen Ground 12.2, Unisoc T7300, 8/256 ГБ, Google Play, Android 16, LTE, TL85612B01, Silver Sea",
+   "input": "https://market.yandex.ru/card/planshet-lunnen-ground-122-8256-gb-2400x1600-unisoc-t7300-android-16-lte-tl85612b01-indigo-sea/5193139702",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ym|tent|1",
+   "platform": "yandex",
+   "cat": "tent",
+   "title": "Палатка туристическая 2-местная, 205×150×105 см, автоматическая, трекинговая, однослойная, серая",
+   "input": "https://market.yandex.ru/card/palatka-trekkingovaya-samoraskryvayushchayasya-200-kh-120-kh-105-sm-2-kh-mestnaya-5385292/5006500506",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ym|tires|1",
+   "platform": "yandex",
+   "cat": "tires",
+   "title": "Шины зимние кордиант WINTER DRIVE PW-1 205/55 R16 94T нешипованная зимняя резина",
+   "input": "https://market.yandex.ru/card/shiny-zimniye-cordiant-winter-drive-pw-1-20555-r16-94-t/102157023471",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ym|tonometer|1",
+   "platform": "yandex",
+   "cat": "tonometer",
+   "title": "Автоматический тонометр OMRON RS2, на запястье, с индикатором аритмии",
+   "input": "https://market.yandex.ru/card/tonometr-na-zapyastye-avtomaticheskiy-elektronnyy-rs2/103231168546",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ym|toothbrush|1",
+   "platform": "yandex",
+   "cat": "toothbrush",
+   "title": "Электрическая зубная щётка для бережной чистки Oral-B Vitality Pro чёрная 1 шт.",
+   "input": "https://market.yandex.ru/card/elektricheskaya-zubnaya-shchetka-oral-b-vitality-pro-dlya-berezhnoy-chistki-chernaya-1-sht-originalnaya/103581223233",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ym|toothpaste|1",
+   "platform": "yandex",
+   "cat": "toothpaste",
+   "title": "Зубная паста SYNERGETIC \"ANTI-TOBACCO\", экстраотбеливание, 240г",
+   "input": "https://market.yandex.ru/card/zubnaya-pasta-synergetic-anti-tobacco-ekstraotbelivaniye-240g/103815371092",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ym|trimmer|1",
+   "platform": "yandex",
+   "cat": "trimmer",
+   "title": "Машинка для стрижки волос, триммер с 7 насадками Tuvio HC-BGA7G, серый",
+   "input": "https://market.yandex.ru/card/mashinka-dlya-strizhki-volos-trimmer-s-7-nasadkami-tuvio-hc-bga7g-seryy/103585931511",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ym|tshirt|1",
+   "platform": "yandex",
+   "cat": "tshirt",
+   "title": "HAPPYFOXФутболка Для мужчин",
+   "input": "https://market.yandex.ru/card/odnotonnaya-futbolka-muzhskaya-khlopok-bazovaya-dlya-muzhchin-happyfox-hf9113-razmer-50-tsvet-belyy/102093633574",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ym|tv|1",
+   "platform": "yandex",
+   "cat": "tv",
+   "title": "32” Телевизор Tuvio HD-ready DLED Frameless на платформе YaOS, TD32HFBCH12, черный",
+   "input": "https://market.yandex.ru/card/32-televizor-tuvio-hd-ready-dled-frameless-na-platforme-yaos-td32hfbch12-chernyy/5486691229",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ym|typecable|1",
+   "platform": "yandex",
+   "cat": "typecable",
+   "title": "Кабель COMMO Range USB Type-A - USB Type-C, 2.2м, Серо-зелёный",
+   "input": "https://market.yandex.ru/card/kabel-commo-range-usb-a---usb-c-22m-commo-gray/103750719487",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ym|vacuum|1",
+   "platform": "yandex",
+   "cat": "vacuum",
+   "title": "Вертикальный пылесос беспроводной с насадками, 350 Вт Tuvio TVC10S",
+   "input": "https://market.yandex.ru/card/vertikalnyy-pylesos-besprovodnoy-s-bldc-motorom-350-vt-tuvio-tvc10s/5211668599",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ym|vitamins|1",
+   "platform": "yandex",
+   "cat": "vitamins",
+   "title": "Комплекс мультивитаминов для взрослых VITASPECTRUM, 60+60 таблеток",
+   "input": "https://market.yandex.ru/card/kompleks-multivitaminov-dlya-vzroslykh-vitaspectrum-6060-tabletok/5778926900",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ym|wallet|1",
+   "platform": "yandex",
+   "cat": "wallet",
+   "title": "Кошелек",
+   "input": "https://market.yandex.ru/card/koshelek-iz-eko-kozhi/5751104854",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ym|wallpaper|1",
+   "platform": "yandex",
+   "cat": "wallpaper",
+   "title": "Обои флизелиновые для стен \"Антик\", вспененный винил, 1.06х10.05м, коричневый беж",
+   "input": "https://market.yandex.ru/card/vinilovyye-oboi-flizelinovoy-osnove-106-antik-dlya-spalni-gostinoy-zala-prikhozhey-detskoyoboi-metrovyye-1005-mvspenennyy-vinil/5770870580",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ym|washer|1",
+   "platform": "yandex",
+   "cat": "washer",
+   "title": "Стиральная машина с инвертором и паром Tuvio WFS76HW1, белый",
+   "input": "https://market.yandex.ru/card/stiralnaya-mashina-s-invertorom-i-parom-tuvio-wfs76hw1-belyy/103566349003",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ym|wristwatch|1",
+   "platform": "yandex",
+   "cat": "wristwatch",
+   "title": "COMMOБатарейки алкалиновые COMMO Everyday Batteries, LR44, 10 штук в упаковке",
+   "input": "https://market.yandex.ru/card/batareyki-alkalinovyye-commo-everyday-batteries-lr44-10-shtuk-v-upakovke/103566348956",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ym|yogamat|1",
+   "platform": "yandex",
+   "cat": "yogamat",
+   "title": "Коврик для йоги и фитнеса 6 мм TPE розовый IRBL17107-P IRONMASTER",
+   "input": "https://market.yandex.ru/card/kovrik-dlya-yogi-6-mm-tpe-rozovyy-ironmaster/103195262658",
+   "kind_expected": "product"
+  }
+ ]
+}

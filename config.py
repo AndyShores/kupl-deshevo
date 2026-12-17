@@ -279,6 +279,24 @@ SUSPICIOUS_VS_SOURCE_RATIO = float(os.getenv("SUSPICIOUS_VS_SOURCE_RATIO", "0.5"
 # Минимальная выгода (доля) для рекомендации б/у Авито вместо нового товара.
 AVITO_MIN_SAVING_RATIO = float(os.getenv("AVITO_MIN_SAVING_RATIO", "0.15"))
 
+# --- семантический слой (17.12.2026): структурированная карточка от LLM,
+# память решений и история цен. При недоступности/таймауте LLM — откат на
+# детерминированные правила (strategies.is_accessory и т.п.).
+SEMANTIC_ENABLED = os.getenv("SEMANTIC_ENABLED", "1").strip().lower() not in (
+    "0", "false", "no", "off")
+# Дедлайн одного вызова семантики (секунды); не блокируем сравнение надолго.
+SEMANTIC_TIMEOUT = float(os.getenv("SEMANTIC_TIMEOUT", "14"))
+SEMANTIC_CARD_TTL_DAYS = int(os.getenv("SEMANTIC_CARD_TTL_DAYS", "120"))
+SEMANTIC_DECISION_TTL_DAYS = int(os.getenv("SEMANTIC_DECISION_TTL_DAYS", "180"))
+# Максимум названий в одном запросе извлечения карточек.
+SEMANTIC_BATCH_MAX = int(os.getenv("SEMANTIC_BATCH_MAX", "8"))
+# Порог уверенности, при котором семантика снимает/ставит отказ «не сам товар».
+SEMANTIC_ACC_REMOVE_MIN = float(os.getenv("SEMANTIC_ACC_REMOVE_MIN", "0.6"))
+SEMANTIC_ACC_ADD_MIN = float(os.getenv("SEMANTIC_ACC_ADD_MIN", "0.85"))
+# Ценовая аномалия по своей истории цен: минимум наблюдений и окно (дни).
+PRICE_HIST_MIN_N = int(os.getenv("PRICE_HIST_MIN_N", "5"))
+PRICE_HIST_DAYS = int(os.getenv("PRICE_HIST_DAYS", "90"))
+
 # --- кеш (секунды) ---
 SEARCH_TTL = 15 * 60
 CARD_TTL = 3 * 3600

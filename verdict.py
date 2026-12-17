@@ -321,16 +321,19 @@ async def _review_with_fevm(text: str, allowed_text: str = "",
 
 
 async def llm_chat(prompt: str, temperature: float = 0.4,
-                   max_tokens: int = 500, review: bool = True) -> str | None:
+                   max_tokens: int = 500, review: bool = True,
+                   total_timeout: float | None = None) -> str | None:
     """Чат по цепочке моделей: fevm2 → scout (4070) → tesla (V100×2) → по кругу.
 
-    Занятый/недоступный endpoint пропускается; общий дедлайн — LLM_TOTAL_TIMEOUT.
+    Занятый/недоступный endpoint пропускается; общий дедлайн — LLM_TOTAL_TIMEOUT
+    (или total_timeout, если задан — для коротких служебных вызовов).
     Ответы qwen4 (scout/tesla) по возможности проверяет и правит fevm.
     """
     if not llm_enabled():
         return None
     loop = asyncio.get_running_loop()
-    deadline = loop.time() + float(getattr(config, "LLM_TOTAL_TIMEOUT", 150))
+    deadline = loop.time() + float(
+        total_timeout or getattr(config, "LLM_TOTAL_TIMEOUT", 150))
     reported: set[str] = set()
     while True:
         tried = False

@@ -121,6 +121,27 @@ CREATE TABLE IF NOT EXISTS takprodam_cache(
     ts REAL NOT NULL,
     payload_json TEXT
 );
+-- 17.12.2026: семантический слой — кэш структурированных карточек товара
+-- (semantic.py), память решений «тот же товар/другой» (в т.ч. ручные метки
+-- владельца) и накопленная история цен по товару/площадке.
+CREATE TABLE IF NOT EXISTS sem_cards(
+    key TEXT PRIMARY KEY,
+    ts REAL NOT NULL,
+    payload_json TEXT
+);
+CREATE TABLE IF NOT EXISTS sem_labels(
+    key TEXT PRIMARY KEY,
+    ts REAL NOT NULL,
+    label TEXT NOT NULL,
+    src TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS price_obs(
+    concept_key TEXT NOT NULL,
+    platform TEXT NOT NULL,
+    price_u INTEGER NOT NULL,
+    ts REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_price_obs ON price_obs(concept_key, platform, ts);
 CREATE TABLE IF NOT EXISTS avito_links(
     item_id INTEGER PRIMARY KEY,
     url TEXT NOT NULL,
@@ -452,6 +473,100 @@ def last_own_prices(nm: int, limit: int = 20) -> list[tuple[float, int | None, i
     finally:
         con.close()
     return rows
+
+
+# ---------------- семантический слой: метки и история цен ----------------
+
+def sem_label_get(key: str) -> tuple[float, str, str] | None:
+    """Метка памяти решений: (ts, label, src) или None."""
+    con = db()
+    try:
+        row = con.execute(
+            "SELECT ts, label, src FROM sem_labels WHERE key=?", (key,)).fetchone()
+    finally:
+        con.close()
+    return (float(row[0]), str(row[1]), str(row[2])) if row else None
+
+
+def sem_label_set(key: str, label: str, src: str = "semantic") -> None:
+    """Записать метку (src: human — не протухает; semantic/llm — с TTL)."""
+    con = db()
+    try:
+        con.execute(
+            "INSERT INTO sem_labels(key, ts, label, src) VALUES(?,?,?,?) "
+            "ON CONFLICT(key) DO UPDATE SET ts=excluded.ts, "
+            "label=excluded.label, src=excluded.src",
+            (key, time.time(), str(label), str(src)))
+        con.commit()
+    finally:
+        con.close()
+
+
+def record_price_obs(concept_key: str, platform: str,
+                     prices: list | tuple | None) -> int:
+    """Записать наблюдённые цены товара на площадке (не чаще раза в сутки
+    на каждую пару товар+площадка+цена). Возвращает число вставок."""
+    if not concept_key or not platform or not prices:
+        return 0
+    now = time.time()
+    day_ago = now - 86400
+    vals: list[int] = []
+    for p in prices:
+        try:
+            v = int(p)
+        except (TypeError, ValueError):
+            continue
+        if v > 0 and v not in vals:
+            vals.append(v)
+    if not vals:
+        return 0
+    added = 0
+    con = db()
+    try:
+        for v in vals:
+            row = con.execute(
+                "SELECT 1 FROM price_obs WHERE concept_key=? AND platform=? "
+                "AND price_u=? AND ts>=? LIMIT 1",
+                (concept_key, platform, v, day_ago)).fetchone()
+            if row:
+                continue
+            con.execute(
+                "INSERT INTO price_obs(concept_key, platform, price_u, ts) "
+                "VALUES(?,?,?,?)",
+                (concept_key, platform, v, now))
+            added += 1
+        con.commit()
+    finally:
+        con.close()
+    return added
+
+
+def price_obs_stats(concept_key: str, platform: str | None = None,
+                    days: int = 90) -> dict:
+    """Статистика своей истории цен товара (за days дней):
+    {n, median, min, max}; n=0 — истории нет."""
+    if not concept_key:
+        return {"n": 0}
+    since = time.time() - max(1, int(days)) * 86400
+    con = db()
+    try:
+        if platform:
+            rows = con.execute(
+                "SELECT price_u FROM price_obs WHERE concept_key=? "
+                "AND platform=? AND ts>=?", (concept_key, platform, since)).fetchall()
+        else:
+            rows = con.execute(
+                "SELECT price_u FROM price_obs WHERE concept_key=? AND ts>=?",
+                (concept_key, since)).fetchall()
+    finally:
+        con.close()
+    xs = sorted(int(r[0]) for r in rows if r and r[0])
+    n = len(xs)
+    if not n:
+        return {"n": 0}
+    mid = n // 2
+    med = xs[mid] if n % 2 else (xs[mid - 1] + xs[mid]) / 2.0
+    return {"n": n, "median": float(med), "min": xs[0], "max": xs[-1]}
 
 
 # ---------------- подписки (watch) ----------------

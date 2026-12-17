@@ -1,0 +1,333 @@
+# -*- coding: utf-8 -*-
+"""Золотой корпус и метрики качества бота (17.12.2026).
+
+CLI:
+  python eval_gate.py build-corpus <items.json> <corpus.json>
+      собрать корпус из items-файла (key/platform/cat/title) с ожидаемым
+      классом товара по текущим правилам (product/accessory/replica).
+  python eval_gate.py corpus <corpus.json> [--semantic] [--limit N]
+       точность классификации «самостоятельный товар / аксессуар / реплика»:
+       по правилам (быстро) или с семантическим слоем (LLM, кэш в БД).
+  python eval_gate.py results <results.jsonl> [--corpus corpus.json]
+                             [--baseline baseline_metrics.json]
+                             [--out metrics.json]
+       метрики живого прогона: доля артефактов LLM, иероглифов, обрывов
+       «О товаре», ложных отказов по аксессуарам, флагов на исходной карточке,
+       противоречивой медианы, инфраструктурных сбоев. С --baseline — гейт:
+       rc=1 при регрессии любого ключевого показателя.
+
+Корпус нарастающий: старые и новые товары дописываются в corpus.json, метки
+expected правятся вручную (kind_expected: product|accessory|replica).
+"""
+from __future__ import annotations
+
+import argparse
+import asyncio
+import io
+import json
+import os
+import re
+import sys
+from collections import Counter
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import config  # noqa: E402
+import cross  # noqa: E402
+import strategies  # noqa: E402
+import verdict  # noqa: E402
+
+CJK_RE = re.compile(r"[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af]")
+TAG_RE = re.compile(r"<(/?)([a-zA-Z][a-zA-Z0-9-]*)([^>]*)>")
+ALLOWED_TAGS = {"b", "strong", "i", "em", "u", "ins", "s", "strike", "del",
+                "span", "tg-spoiler", "blockquote", "code", "pre", "a"}
+INFRA_PATS = ("нет свежего куки-токена", "WB сейчас недоступна",
+              "Сейчас не отвечает", "Не удалось получить карточку",
+              "Не смог разобрать карточку", "капча", "релей недоступен")
+
+
+def _strip_tags(s: str) -> str:
+    return re.sub(r"<[^>]+>", "", s or "")
+
+
+def _html_ok(text: str) -> bool:
+    if not text:
+        return True
+    if "&" in re.sub(r"&(amp|lt|gt|quot|#\d+);", "", text):
+        return False
+    pos, stack = 0, []
+    for m in TAG_RE.finditer(text):
+        before = text[pos:m.start()]
+        if "<" in before or ">" in before:
+            return False
+        pos = m.end()
+        closing, name, attrs = m.group(1) == "/", m.group(2).lower(), m.group(3)
+        if name not in ALLOWED_TAGS:
+            return False
+        if attrs.strip() and not closing and name != "a" and not (
+                name == "blockquote" and attrs.strip() == " expandable"):
+            return False
+        if closing:
+            if not stack or stack[-1] != name:
+                return False
+            stack.pop()
+        else:
+            stack.append(name)
+    tail = text[pos:]
+    if "<" in tail or ">" in tail:
+        return False
+    return not stack
+
+
+# ---------------- корпус ----------------
+
+def _expected_rule(title: str) -> str:
+    if cross.is_accessory(title):
+        return "accessory"
+    if cross.is_replica(title):
+        return "replica"
+    return "product"
+
+
+def cmd_build_corpus(args) -> int:
+    data = json.load(io.open(args.src, encoding="utf-8"))
+    items = data.get("items") if isinstance(data, dict) else data
+    base = []
+    if args.merge:
+        try:
+            old = json.load(io.open(args.merge, encoding="utf-8"))
+            base = old.get("items") or []
+        except (OSError, ValueError):
+            base = []
+    by_key = {it["key"]: it for it in base}
+    for it in items or []:
+        title = it.get("title") or ""
+        if not title or not it.get("key"):
+            continue
+        k = it["key"]
+        if k in by_key:
+            continue  # нарастающий итог: старые метки не перетираем
+        by_key[k] = {"key": k, "platform": it.get("platform") or "",
+                     "cat": it.get("cat") or "", "title": title,
+                     "input": it.get("input") or "",
+                     "kind_expected": _expected_rule(title)}
+    out = {"items": sorted(by_key.values(), key=lambda x: x["key"])}
+    _od = os.path.dirname(os.path.abspath(args.out))
+    if _od and not os.path.isdir(_od):
+        os.makedirs(_od, exist_ok=True)
+    with io.open(args.out, "w", encoding="utf-8") as fo:
+        json.dump(out, fo, ensure_ascii=False, indent=1)
+    cnt = Counter(x.get("kind_expected") for x in out["items"])
+    print("corpus: %d items (%s) -> %s" % (len(out["items"]), dict(cnt), args.out))
+    return 0
+
+
+def _rule_pred(title: str) -> str:
+    if cross.is_accessory(title):
+        return "accessory"
+    if cross.is_replica(title):
+        return "replica"
+    return "product"
+
+
+async def _sem_pred(title: str) -> str:
+    import semantic
+    r = await semantic.source_kind(title)
+    if not r:
+        return _rule_pred(title)
+    return r["kind"]
+
+
+async def _corpus_run(items, semantic: bool):
+    errs = []
+    cnt = Counter()
+    for it in items:
+        want = it.get("kind_expected") or "product"
+        if semantic:
+            got = await _sem_pred(it["title"])
+        else:
+            got = _rule_pred(it["title"])
+        cnt[(want, got)] += 1
+        if got != want:
+            errs.append("%s want=%s got=%s :: %s" % (
+                it.get("key"), want, got, (it.get("title") or "")[:90]))
+    return cnt, errs
+
+
+def cmd_corpus(args) -> int:
+    data = json.load(io.open(args.corpus, encoding="utf-8"))
+    items = data.get("items") or []
+    if args.limit:
+        items = items[:args.limit]
+    cnt, errs = asyncio.run(_corpus_run(items, args.semantic))
+    n = len(items)
+    acc = sum(v for (w, g), v in cnt.items() if w == g)
+    print("corpus n=%d accuracy=%.3f" % (n, acc / n if n else 0.0))
+    for (w, g), v in sorted(cnt.items()):
+        if w != g:
+            print("  mismatch want=%s got=%s: %d" % (w, g, v))
+    for e in errs[:40]:
+        print("  ERR " + e)
+    if args.out:
+        with io.open(args.out, "w", encoding="utf-8") as fo:
+            json.dump({"n": n, "accuracy": (acc / n if n else 0.0),
+                       "confusion": {"%s->%s" % k: v for k, v in cnt.items()},
+                       "errors": errs}, fo, ensure_ascii=False, indent=1)
+    return 0
+
+
+# ---------------- метрики живого прогона ----------------
+
+def _kind(row, text):
+    if "Не удалось получить карточку" in text or "Не смог разобрать карточку" in text:
+        return "CARD_FAIL"
+    if "не сам товар" in text:
+        return "ACCESSORY_REJECT"
+    if "Где дешевле" in text:
+        return "COMPARE"
+    if "Нечего посоветовать" in text:
+        return "SEARCH_EMPTY"
+    return "OTHER"
+
+
+def compute_metrics(rows, corpus_map=None):
+    corpus_map = corpus_map or {}
+    m = Counter()
+    compare_rows = 0
+    for r in rows:
+        reps = r.get("replies") or []
+        raw = "\n".join(x.get("text") or "" for x in reps)
+        txt = _strip_tags(raw)
+        m["rows"] += 1
+        if not r.get("ok"):
+            m["err_rows"] += 1
+        k = _kind(r, txt)
+        if k == "CARD_FAIL":
+            m["card_fail"] += 1
+        if k == "COMPARE":
+            m["compare"] += 1
+            compare_rows += 1
+        if k == "ACCESSORY_REJECT":
+            m["accessory_reject"] += 1
+            want = (corpus_map.get(r.get("key")) or {}).get("kind_expected")
+            if want != "accessory":
+                m["false_accessory_reject"] += 1
+        if any(p in txt for p in INFRA_PATS):
+            m["infra_fail"] += 1
+        if CJK_RE.search(raw):
+            m["cjk"] += 1
+        if any(not _html_ok(x.get("text") or "") for x in reps):
+            m["html_bad"] += 1
+        idx = next((i for i, x in enumerate(reps)
+                    if "О товаре" in (x.get("text") or "")), None)
+        if idx is not None:
+            allowed = (r.get("input") or "") + "\n" + "\n".join(
+                x.get("text") or "" for x in reps[:idx])
+            iv = _strip_tags(reps[idx].get("text") or "").split(
+                "О товаре", 1)[-1].strip()
+            if verdict._has_artifacts(iv, allowed_text=allowed):
+                m["artifact"] += 1
+            if iv and iv[-1] not in '.!?…»)"':
+                m["trunc"] += 1
+        for x in reps:
+            t = _strip_tags(x.get("text") or "")
+            for ln in t.splitlines():
+                if "· исходная карточка" in ln and (
+                        "подозрительно" in ln or "не подтверждён" in ln
+                        or "другой товар" in ln):
+                    m["source_flag"] += 1
+                mm = re.search(
+                    r":\s*(\d[\d\s\u00a0]*)\s*₽.*подозрительно дешево \(медиана (\d[\d\s\u00a0]*)",
+                    ln)
+                if mm and re.sub(r"\D", "", mm.group(1)) == re.sub(r"\D", "", mm.group(2)):
+                    m["bad_median_label"] += 1
+    out = dict(m)
+    out["rows"] = len(rows)
+    denom = compare_rows or 1
+    for key in ("artifact", "cjk", "trunc", "source_flag"):
+        out[key + "_rate"] = round(out.get(key, 0) / denom, 4)
+    out["infra_fail_rate"] = round(out.get("infra_fail", 0) / max(1, len(rows)), 4)
+    out["false_accessory_rate"] = round(
+        out.get("false_accessory_reject", 0) / max(1, len(rows)), 4)
+    return out
+
+
+GATE_KEYS = ("artifact_rate", "cjk_rate", "trunc_rate", "source_flag_rate",
+             "infra_fail_rate", "false_accessory_rate", "html_bad",
+             "bad_median_label")
+
+
+def cmd_results(args) -> int:
+    rows = [json.loads(l) for l in io.open(args.results, encoding="utf-8")
+            if l.strip()]
+    corpus_map = {}
+    corpus_path = args.corpus
+    if not corpus_path:
+        import os
+        cand = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                            "eval", "corpus_300.json")
+        if os.path.exists(cand):
+            corpus_path = cand
+    if corpus_path:
+        try:
+            cdata = json.load(io.open(corpus_path, encoding="utf-8"))
+            corpus_map = {x["key"]: x for x in (cdata.get("items") or [])}
+        except (OSError, ValueError):
+            corpus_map = {}
+    met = compute_metrics(rows, corpus_map)
+    print(json.dumps(met, ensure_ascii=False, indent=1))
+    if args.out:
+        with io.open(args.out, "w", encoding="utf-8") as fo:
+            json.dump(met, fo, ensure_ascii=False, indent=1)
+    rc = 0
+    if args.baseline:
+        base = json.load(io.open(args.baseline, encoding="utf-8"))
+        fails = []
+        for k in GATE_KEYS:
+            b, n = base.get(k, 0), met.get(k, 0)
+            if isinstance(b, float) or isinstance(n, float):
+                tol = 0.01
+                bad = n > b + tol
+            else:
+                tol = 2
+                bad = n > b + tol
+            if bad:
+                fails.append(k)
+                print("GATE FAIL %s: baseline=%s new=%s" % (k, b, n))
+        if fails:
+            print("GATE RESULT: REGRESSION (%s)" % ", ".join(fails))
+            rc = 1
+        else:
+            print("GATE RESULT: OK")
+    return rc
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description="golden corpus & quality metrics")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+
+    b = sub.add_parser("build-corpus")
+    b.add_argument("src")
+    b.add_argument("out")
+    b.add_argument("--merge", default="", help="existing corpus to keep labels")
+    b.set_defaults(func=cmd_build_corpus)
+
+    c = sub.add_parser("corpus")
+    c.add_argument("corpus")
+    c.add_argument("--semantic", action="store_true")
+    c.add_argument("--limit", type=int, default=0)
+    c.add_argument("--out", default="")
+    c.set_defaults(func=cmd_corpus)
+
+    r = sub.add_parser("results")
+    r.add_argument("results")
+    r.add_argument("--corpus", default="")
+    r.add_argument("--baseline", default="")
+    r.add_argument("--out", default="")
+    r.set_defaults(func=cmd_results)
+
+    args = ap.parse_args()
+    return args.func(args) or 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

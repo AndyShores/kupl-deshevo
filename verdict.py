@@ -153,7 +153,7 @@ async def item_verdict(name, brand, rating, feedbacks, price_u, min_price_u,
     reviews_txt = " / ".join(r.get("text", "") for r in (reviews_list or [])[:4])
     prompt = build_item_prompt(name, brand, rating, feedbacks, price_u,
                                min_price_u, history, reviews_txt, params_text)
-    text = await llm_chat(prompt)
+    text = await llm_chat(prompt, max_tokens=420)
     if text:
         return text
     return fallback_item_verdict(name, brand, rating, feedbacks, price_u,
@@ -191,7 +191,7 @@ def fallback_search_verdict(query: str, rows: list[dict]) -> str:
 
 
 async def search_verdict(query: str, rows: list[dict]) -> str:
-    text = await llm_chat(build_search_prompt(query, rows))
+    text = await llm_chat(build_search_prompt(query, rows), max_tokens=320)
     if text:
         return text
     return fallback_search_verdict(query, rows)
@@ -320,14 +320,11 @@ async def match_check(name: str, candidates: list[dict],
         "null — по названию нельзя определить.\n"
         f"Ответь ТОЛЬКО JSON-массивом длиной {n} из true/false/null, "
         "без пояснений. Пример: [true,false,null]")
-    mt = max(500, min(1600, 300 + 100 * n))
+    # 17.12.2026: ответ — короткий JSON-массив (≤ ~8 токенов на кандидата);
+    # прежние 300+100*n токенов на 4070 (~20 ток/с) давали 30–80 с генерации.
+    mt = max(120, min(400, 60 + 14 * n))
     text = await llm_chat(prompt, temperature=0.0, max_tokens=mt)
-    res = _parse_bool_list(text, n)
-    if all(x is None for x in res):
-        # один повтор при пустом/нечитаемом ответе (сеть/перегрузка слота)
-        text = await llm_chat(prompt, temperature=0.0, max_tokens=mt)
-        res = _parse_bool_list(text, n)
-    return res
+    return _parse_bool_list(text, n)
 
 
 # ---------------- итог сравнения (детерминированный, без второй LLM) ----------------

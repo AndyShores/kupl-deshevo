@@ -1,0 +1,20 @@
+{
+ "rows": 300,
+ "compare": 234,
+ "artifact": 201,
+ "trunc": 23,
+ "cjk": 50,
+ "accessory_reject": 44,
+ "false_accessory_reject": 32,
+ "card_fail": 19,
+ "infra_fail": 19,
+ "source_flag": 22,
+ "bad_median_label": 8,
+ "html_bad": 3,
+ "artifact_rate": 0.859,
+ "cjk_rate": 0.2137,
+ "trunc_rate": 0.0983,
+ "source_flag_rate": 0.094,
+ "infra_fail_rate": 0.0633,
+ "false_accessory_rate": 0.1067
+}

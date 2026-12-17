@@ -189,6 +189,9 @@ check("semantic prompt: A2-аксессуары остались аксессу�
       ("чехол, стекло, плёнка" in _sem._CARD_SYSTEM_RULES
        and "зарядное устройство/адаптер" in _sem._CARD_SYSTEM_RULES
        and "держатель" in _sem._CARD_SYSTEM_RULES), True)
+check("semantic prompt: вентрешётка с вентилятором и дворники — товары",
+      ("вентиляционная решётка" in _sem._CARD_SYSTEM_RULES
+       and "щётки стеклоочистителя" in _sem._CARD_SYSTEM_RULES), True)
 
 # --- 18.12.2026: ретест2: кавычки/апострофы в тексте не превращаются в сущности ---
 _esc = bot.esc("O'STIN \"Q'bit\" <b>&")

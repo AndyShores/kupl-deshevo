@@ -152,6 +152,8 @@ check("prompt: просит не писать про отсутствие сра
 
 check("model: ревизия MS215HQ-v1 не отдельный токен",
       cross.model_tokens('Монитор Abr W View 21 MS215HQ-v1 21.5" черный'), {"ms215hq"})
+check("model: ревизия «MS215HQ, v1» не отдельный токен",
+      cross.model_tokens('Монитор Abr W View 21 MS215HQ, v1 21.5" черный'), {"ms215hq"})
 check("model: Dreame V10 через пробел сохранён",
       "v10" in cross.model_tokens("Вертикальный пылесос Dreame V10"), True)
 

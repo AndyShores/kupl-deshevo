@@ -449,7 +449,7 @@ async def scenario_item(message: Message, nm: int) -> None:
     if rating:
         rt_txt = f"⭐ {esc(rating)}, отзывов {esc(feedbacks or 0)}"
     elif feedbacks is not None:
-        rt_txt = f"отзывов {esc(feedbacks)}"
+        rt_txt = f"отзывов {int(feedbacks)}"
     else:
         rt_txt = ""
     head += [f"Артикул: <code>{nm}</code> · бренд: {esc(brand or '—')}"
@@ -578,7 +578,7 @@ async def scenario_ozon_item(message: Message, sku: int) -> None:
     if rating:
         rt_txt = f"⭐ {esc(rating)}, отзывов {esc(feedbacks or 0)}"
     elif feedbacks is not None:
-        rt_txt = f"отзывов {esc(feedbacks)}"
+        rt_txt = f"отзывов {int(feedbacks)}"
     else:
         rt_txt = ""
     head += [f"Ozon · артикул <code>{sku}</code> · бренд: {esc(brand or '—')}"

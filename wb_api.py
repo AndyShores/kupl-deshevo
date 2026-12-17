@@ -204,7 +204,11 @@ async def search(query: str, force: bool = False) -> tuple[list[dict], float | N
         # последний ответ закешируем даже урезанным — лучше, чем ничего
         pass
     if products:
-        store.cache_set("search_cache", "query_hash", qh, {"products": products})
+        # 17.12.2026: урезанную выдачу (1 товар — часто нерелевантный мусор,
+        # «куртка зимняя» → кроссовки) в кэш не кладём.
+        if len(products) > 1:
+            store.cache_set("search_cache", "query_hash", qh,
+                            {"products": products})
         # копим историю цен по товарам выдачи
         for p in products[:20]:
             try:

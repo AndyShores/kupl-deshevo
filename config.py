@@ -185,10 +185,21 @@ DAEMON_CHECK_INTERVAL = int(os.getenv("DAEMON_CHECK_INTERVAL", "30"))
 DAEMON_REFRESH_INTERVAL = int(os.getenv("DAEMON_REFRESH_INTERVAL", "720"))
 
 # --- LLM (OpenAI-совместимая, прямой HTTP без прокси) ---
+# 17.12.2026 (решение владельца): модель бота — Qwen4-35B-A3B по алиасу роутера
+# 8081 «qwen4-bel-scout» (RTX 4070, ctx 81920). Всё переопределяется через .env.
 LLM_BASE_URL = os.getenv("LLM_BASE_URL", "http://192.168.1.74:8081/v1")
-LLM_MODEL = os.getenv("LLM_MODEL", "gptoss20b:latest")
+LLM_MODEL = os.getenv("LLM_MODEL", "qwen4-bel-scout")
 GPT_API_KEY = os.getenv("GPT_API_KEY", "")
-LLM_TIMEOUT = float(os.getenv("LLM_TIMEOUT", "45"))
+LLM_TIMEOUT = float(os.getenv("LLM_TIMEOUT", "90"))
+# Режим размышлений модели: "off" (по умолчанию — быстрые короткие вердикты
+# без reasoning-токенов), "low"/"high" и т.п. Пустая строка — не передавать.
+LLM_REASONING_EFFORT = os.getenv("LLM_REASONING_EFFORT", "off")
+# Порог «подозрительно дёшево относительно своей карточки»: оффер дешевле
+# source_price * SUSPICIOUS_VS_SOURCE_RATIO исключается из 🏆 и помечается
+# предупреждением (защита от фейк-лотов и аксессуаров).
+SUSPICIOUS_VS_SOURCE_RATIO = float(os.getenv("SUSPICIOUS_VS_SOURCE_RATIO", "0.5"))
+# Минимальная выгода (доля) для рекомендации б/у Авито вместо нового товара.
+AVITO_MIN_SAVING_RATIO = float(os.getenv("AVITO_MIN_SAVING_RATIO", "0.15"))
 
 # --- кеш (секунды) ---
 SEARCH_TTL = 15 * 60

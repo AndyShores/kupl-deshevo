@@ -323,7 +323,20 @@ def model_tokens(text: str) -> set[str]:
     # вообще («8611P» отбрасывается как код мобильного чипа), и честная пара
     # получала отказ.
     out |= _glued_codes(text or "")
-    return out
+    # 17.12.2026 (живые тесты): объёмы/характеристики/коды чипов не модель.
+    # Раньше «SSD 256» (_glued_codes) и «2TБ»/«Win11Pro»/«660M»/«6500Y»
+    # попадали в модель → ложное «модель сошлась» (ASUS Vivobook R543 A-9 ≡
+    # X1652DA по «ssd256») и мусор в шапке «Сравнение по».
+    _nonmodel = {t for t in out if (
+        re.fullmatch(r"(ssd|hdd|nvme|emmc|ram|ddr)\d+[a-z]?", t)
+        or re.fullmatch(r"\d+(t|tb|g|gb|w|hz|ml|mm|mhz)", t)
+        # ТВ-модели вида OLED55G6RLA/OLED55C6RLA — реальные модели, их НЕ трогаем:
+        # отсекаем только «oled144» (частота), «win11por», «usb3», «ip68» и т.п.
+        or re.fullmatch(r"(oled|amoled)\d{1,3}", t)
+        or re.fullmatch(r"(win|windows|android|ios|usb|hdmi|type|bluetooth|wifi|bt)\d+[a-z0-9]*", t)
+        or re.fullmatch(r"\d{3,4}[a-z]", t)  # 660m (Radeon), 6500y (Pentium)
+    )}
+    return out - _nonmodel
 
 
 # Диагональ ТВ/монитора: «75"», «65 дюймов», «55 inch». Для телевизоров
@@ -1695,6 +1708,22 @@ def _kurtki_variant_conflict(title: str, cand: str) -> bool:
 
 _WORD_SPLIT_RE = re.compile(r"[^0-9a-zа-я]+")
 
+_YEAR_RE = re.compile(r"(?<!\d)(20[12]\d)(?!\d)")
+
+
+def _model_year_conflict(title: str, cand: str) -> bool:
+    """Год-версия модели в названии (2024/2025/2026): если у обеих сторон год
+    указан и он разный — это другое поколение (живые тесты 17.12.2026:
+    Honor MagicBook X16 2026 ≡ Avito Honor MagicBook X16 2024)."""
+    cat = strategies.classify(title=title or "")
+    if cat == "generic":
+        cat = strategies.classify(title=cand or "")
+    if cat not in ("noutbuki", "smartfony", "naushniki", "pylesosy"):
+        return False
+    a = set(_YEAR_RE.findall(title or ""))
+    b = set(_YEAR_RE.findall(cand or ""))
+    return bool(a and b and not (a & b))
+
 
 def _norm_words(text: str) -> str:
     """Нормализованная строка с пробелами по краям: lower, ё→е, разделители → пробел.
@@ -1809,6 +1838,10 @@ def _similar(title: str, cand: str, cand_brand: str = "",
     # Волна 8A: короткие ключевые слова после брендового префикса «CK» различают
     # отдельные парфюмерные SKU Calvin Klein (One, All, Be, Free).
     if _brand_flanker_conflict(title, cand):
+        return False
+    # 17.12.2026 (живые тесты): год-версия модели (Honor MagicBook X16 2026 ≠
+    # X16 2024; OnePlus 15 2025 ≠ 2024) — разные поколения одного названия.
+    if _model_year_conflict(title, cand):
         return False
     # 1д. разный объём/вес косметики (100 мл vs 250 мл) — другой SKU.
     if _volume_conflict(title, cand):
@@ -1935,7 +1968,12 @@ def spec_line(title: str, extra: str = "", warnings: list[str] | None = None) ->
     if st:
         parts.append("диагональ " + ", ".join(sorted(st, key=int)) + "″")
     if mem:
-        parts.append("память " + "/".join(sorted(mem)) + " ГБ")
+        # 17.12.2026: «память 256/8 ГБ» путала накопитель и ОЗУ — подписываем.
+        nums = sorted({int(x) for x in mem if str(x).isdigit()})
+        if len(nums) == 2:
+            parts.append(f"память {nums[0]} ГБ (RAM) + {nums[1]} ГБ (накопитель)")
+        else:
+            parts.append("память " + "/".join(sorted(mem)) + " ГБ")
     if parts:
         line = "Сравнение по: " + " · ".join(parts)
     else:
@@ -2095,9 +2133,10 @@ def _inject_source(matches: list[tuple[int, dict]], source: dict | None,
             matches = list(matches)
             matches[i] = (int(price), obj)
             return matches
-        if p == price and _similar(source.get("title") or "",
-                                   obj.get("title") or ""):
-            return matches
+    # 17.12.2026 (живые тесты): если поиск НЕ нашёл карточку пользователя по
+    # URL/SKU — добавляем её саму, а не помечаем «исходной» случайный оффер
+    # с той же ценой (так «исходной карточкой» становился другой цвет/SKU:
+    # JBL Live Beam 4 синие → серебристые 6259618987).
     matches = list(matches)
     matches.append((int(price), {
         "title": source.get("title") or "",
@@ -2110,9 +2149,16 @@ def _is_source(item: dict, source: dict | None, platform: str) -> bool:
     """Лучшее предложение площадки — сама исходная карточка?"""
     if not source or source.get("platform") != platform:
         return False
-    if source.get("url") and _url_num(item.get("url") or "") == _url_num(
-            source["url"]):
-        return True
+    src_url = source.get("url") or ""
+    it_url = item.get("url") or ""
+    if src_url and it_url:
+        if it_url == src_url:
+            return True
+        a, b = _url_num(it_url), _url_num(src_url)
+        if a and b:
+            return a == b
+        return False
+    # URL нет у одной из сторон — только тогда сравниваем по цене.
     return bool(source.get("price_u")
                 and item.get("price_u") == source["price_u"])
 

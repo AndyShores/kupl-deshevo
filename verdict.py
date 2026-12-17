@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Вердикты: локальная LLM (qwen4-unbound-q8, прямой HTTP) + шаблонный фолбэк."""
+"""Вердикты: локальная LLM (Qwen4-35B-A3B, роутер qwen4-bel-scout) + шаблонный фолбэк."""
 from __future__ import annotations
 
 import logging
@@ -49,6 +49,9 @@ async def llm_chat(prompt: str, temperature: float = 0.4,
         "temperature": temperature,
         "max_tokens": max_tokens,
     }
+    effort = (getattr(config, "LLM_REASONING_EFFORT", "") or "").strip()
+    if effort:
+        body["reasoning_effort"] = effort
     try:
         async with aiohttp.ClientSession() as s:
             async with s.post(
@@ -57,7 +60,12 @@ async def llm_chat(prompt: str, temperature: float = 0.4,
                 timeout=aiohttp.ClientTimeout(total=config.LLM_TIMEOUT),
             ) as r:
                 if r.status != 200:
-                    log.warning("LLM HTTP %s", r.status)
+                    try:
+                        err_txt = (await r.text())[:200].replace("\n", " ")
+                    except Exception:  # noqa: BLE001
+                        err_txt = ""
+                    log.warning("LLM HTTP %s %s (model=%s): %s",
+                                r.status, url, config.LLM_MODEL, err_txt)
                     return None
                 data = await r.json()
         choices = data.get("choices") or []
@@ -314,17 +322,35 @@ async def match_check(name: str, candidates: list[dict],
         "без пояснений. Пример: [true,false,null]")
     mt = max(500, min(1600, 300 + 100 * n))
     text = await llm_chat(prompt, temperature=0.0, max_tokens=mt)
-    return _parse_bool_list(text, n)
+    res = _parse_bool_list(text, n)
+    if all(x is None for x in res):
+        # один повтор при пустом/нечитаемом ответе (сеть/перегрузка слота)
+        text = await llm_chat(prompt, temperature=0.0, max_tokens=mt)
+        res = _parse_bool_list(text, n)
+    return res
 
 
 # ---------------- итог сравнения (детерминированный, без второй LLM) ----------------
 
 def compare_summary(name: str, offers: list[dict],
-                    source_price_u: int | None = None) -> list[str]:
+                    source_price_u: int | None = None,
+                    own_dup: dict | None = None,
+                    src_flags: list[str] | None = None) -> list[str]:
     """Единый итог сравнения: цифры, а не мнение. Вторая LLM-версия убрана,
     чтобы итог не противоречил карточке (жалоба владельца 12.12.2026:
-    «покупайте», а потом «не покупайте»)."""
-    if not offers:
+    «покупайте», а потом «не покупайте»).
+
+    own_dup — подтверждённый дубликат той же площадки из карточки
+    ({"label", "platform", "price_u", "who"}): если он дешевле всего
+    найденного, итог не «остаться на своей», а «дешевле у дубликата».
+    src_flags — предупреждения исходной карточки (no-name, противоречие
+    в отзыве): при них «брать можно» не пишем, только «сверь вручную».
+    """
+    src_flags = src_flags or []
+    low_flags = " ".join(str(f) for f in src_flags).lower()
+    caution = ("no-name" in low_flags or "неизвестен" in low_flags
+               or "противореч" in low_flags or "обман" in low_flags)
+    if not offers and not own_dup:
         return ["Похожих предложений на других площадках не нашлось — "
                 "возможно, товар там называется иначе. Проверь вручную."]
     susp = [o for o in offers if o.get("suspicious")]
@@ -335,11 +361,38 @@ def compare_summary(name: str, offers: list[dict],
     # Площадка без цены (все офферы с price_u=None) не может быть «лучшим».
     priced_safe = [o for o in safe if o.get("price_u") is not None]
     best = min(priced_safe, key=lambda o: o["price_u"]) if priced_safe else None
+    # Дубликат из карточки той же площадки (Ozon «у других продавцов»,
+    # WB «дешевле у дубликата») — тоже кандидат, если он дешевле.
+    own_p = (own_dup or {}).get("price_u")
+    own_is_best = False
+    if own_p and (best is None or int(own_p) < best["price_u"]):
+        if source_price_u is None or int(own_p) < source_price_u:
+            best = {"label": (own_dup.get("label") or "своя площадка"),
+                    "platform": own_dup.get("platform") or "",
+                    "price_u": int(own_p), "own_dup": True,
+                    "who": own_dup.get("who") or ""}
+            own_is_best = True
+    # Б/у Авито не рекомендуем, если выгода против своей карточки мала.
+    avito_small = False
+    if best and best.get("platform") == "avito" and not best.get("is_source") \
+            and source_price_u and best["price_u"] < source_price_u:
+        save_ratio = (source_price_u - best["price_u"]) / float(source_price_u)
+        if save_ratio < float(getattr(config, "AVITO_MIN_SAVING_RATIO", 0.15)):
+            avito_small = True
     lines: list[str] = []
     if best:
         if best.get("is_source"):
             lines.append("✅ Твоя карточка и так лучшая из надёжных: "
                          f"{money(best['price_u'])}.")
+        elif best.get("own_dup"):
+            lines.append(f"🏆 Дешевле у другого продавца на {best['label']}: "
+                         f"{money(best['price_u'])}.")
+            if source_price_u and best["price_u"] < source_price_u:
+                save = source_price_u - best["price_u"]
+                pct = max(1, round(save / source_price_u * 100))
+                lines.append(f"💡 Против твоей карточки "
+                             f"({money(source_price_u)}) экономия "
+                             f"{money(save)} (−{pct}%).")
         else:
             lines.append(f"🏆 Лучший вариант без предупреждений: "
                          f"{best['label']} — {money(best['price_u'])}.")
@@ -363,6 +416,13 @@ def compare_summary(name: str, offers: list[dict],
         if source_price_u:
             lines.append(f"Пока ориентир — твоя карточка: "
                          f"{money(source_price_u)}.")
+    # Дубликат из карточки мог быть дешевле, но площадка помечена флагом —
+    # всё равно скажем о нём отдельной строкой, если он не попал в best.
+    if own_p and not own_is_best and source_price_u \
+            and int(own_p) < source_price_u and best is not None \
+            and int(own_p) < best["price_u"]:
+        lines.append(f"🔻 У другого продавца на {(own_dup or {}).get('label', 'своей площадке')} "
+                     f"дешевле: {money(own_p)}.")
     if susp:
         lines.append("⚠️ Подозрительно дёшево, возможно копии: " + ", ".join(
             f"{o['label']} {price_label(o.get('price_u'))}" for o in susp) + ".")
@@ -379,14 +439,31 @@ def compare_summary(name: str, offers: list[dict],
         lines.append("📋 Итог: остаться на своей карточке — надёжнее и "
                      "дешевле пока не нашлось.")
     elif best:
-        if cross.model_tokens(name):
-            lines.append(f"📋 Итог: брать можно — {best['label']} "
-                         f"{money(best['price_u'])}; модель и параметры "
-                         "сошлись по проверке.")
+        bl, bp = best["label"], money(best["price_u"])
+        if best.get("platform") == "avito":
+            if avito_small:
+                lines.append(f"📋 Итог: на Авито дешевле на {price_label(best['price_u'])} "
+                             "— но это чаще б/у и выгода небольшая: надёжнее "
+                             "взять новый товар на своей карточке.")
+            else:
+                lines.append(f"📋 Итог: дешевле на Авито — {bp}; но это чаще "
+                             "б/у — проверь лот и продавца перед покупкой.")
+        elif caution:
+            lines.append(f"📋 Итог: дешевле — {bl} {bp}; но у карточки есть "
+                         "предупреждения (no-name/отзывы) — сверь состав, "
+                         "продавца и характеристики вручную.")
+        elif best.get("own_dup"):
+            lines.append(f"📋 Итог: брать можно — {bl} {bp} (другой продавец); "
+                         "сверь продавца и комплектацию перед оплатой.")
+        elif best.get("match_ok"):
+            lines.append(f"📋 Итог: брать можно — {bl} {bp}; модель и "
+                         "характеристики сверены.")
+        elif cross.model_tokens(name):
+            lines.append(f"📋 Итог: брать можно — {bl} {bp}; модель совпала "
+                         "по названию — сверь характеристики и фото.")
         else:
-            lines.append(f"📋 Итог: брать можно — {best['label']} "
-                         f"{money(best['price_u'])}; совпало по названию и "
-                         "характеристикам; фото сверь вручную.")
+            lines.append(f"📋 Итог: брать можно — {bl} {bp}; совпало по "
+                         "названию и характеристикам; фото сверь вручную.")
     elif unv or mism:
         lines.append("📋 Итог: точного совпадения не нашлось — ссылки выше "
                      "ближайшие по названию, сверь вручную перед покупкой.")

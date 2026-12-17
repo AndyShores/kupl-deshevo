@@ -75,3 +75,25 @@ model_words:
       - "airpods pro 2"
       - "airpod pro 2"
       - "airpods pro 2nd gen"
+  # 17.12.2026 (живые тесты): модели без «буква+цифра» в одном токене —
+  # «JBL Live Buds 4», «Live Beam 4», «OnePlus Buds Pro 4» оставались без модели.
+  - token: livebuds4
+    phrases:
+      - "live buds 4"
+      - "livebuds 4"
+  - token: livebeam4
+    phrases:
+      - "live beam 4"
+      - "livebeam 4"
+  - token: budspro4
+    phrases:
+      - "buds pro 4"
+      - "budspro 4"
+  - token: freebuds5
+    phrases:
+      - "freebuds 5"
+      - "free buds 5"
+  - token: freebuds6
+    phrases:
+      - "freebuds 6"
+      - "free buds 6"

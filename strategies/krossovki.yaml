@@ -73,3 +73,7 @@ model_words:
       - "air force 1 '07"
       - "af1"
       - "airforce1"
+  # 17.12.2026 (живые тесты): Nike Wildhorse 10 — модель без «буква+цифра».
+  - token: wildhorse10
+    phrases:
+      - "wildhorse 10"

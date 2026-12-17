@@ -149,6 +149,32 @@ def yandex_kb(url: str, item_id: str | None = None,
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
+def _plural(n, one: str, few: str, many: str) -> str:
+    """Склонение числительных: 1 отзыв, 2 отзыва, 5 отзывов."""
+    try:
+        n = abs(int(n))
+    except (TypeError, ValueError):
+        n = 0
+    if n % 10 == 1 and n % 100 != 11:
+        return one
+    if 2 <= n % 10 <= 4 and not (12 <= n % 100 <= 14):
+        return few
+    return many
+
+
+def _short(text: str, limit: int) -> str:
+    """Обрезка названия по границе слова с многоточием (17.12.2026: раньше
+    резали ровно 40 символов без «…» — «…дышащие лет»)."""
+    s = str(text or "").strip()
+    if len(s) <= limit:
+        return s
+    cut = s[:max(1, limit - 1)].rstrip()
+    sp = cut.rfind(" ")
+    if sp >= limit * 0.6:
+        cut = cut[:sp].rstrip()
+    return cut.rstrip(" ,;:-—–") + "…"
+
+
 def risk_flags(brand, rating, feedbacks) -> list[str]:
     flags = []
     fb = feedbacks or 0
@@ -156,9 +182,13 @@ def risk_flags(brand, rating, feedbacks) -> list[str]:
         rt = float(rating or 0)
     except (TypeError, ValueError):
         rt = 0.0
-    if rt >= 4.7 and fb < 20:
-        flags.append(f"подозрительно: рейтинг {rt} при всего {fb} отзывах")
-    if fb < 10:
+    suspicious_rating = rt >= 4.7 and fb < 20
+    if suspicious_rating:
+        # 17.12.2026: склонение + один флаг вместо дубля «рейтинг 5.0 при
+        # всего 3 отзывах» и «мало отзывов (3)» (было в каждом сравнении).
+        flags.append(f"подозрительно: рейтинг {rt} при всего {fb} "
+                     f"{_plural(fb, 'отзыве', 'отзывах', 'отзывах')}")
+    if fb < 10 and not suspicious_rating:
         flags.append(f"мало отзывов ({fb}) — риск непредсказуемого качества")
     b = (brand or "").strip()
     if not b or (len(b) <= 4 and not b.isalpha()):
@@ -416,8 +446,12 @@ async def scenario_item(message: Message, nm: int) -> None:
     flags = risk_flags(brand, rating, feedbacks)
 
     head = ([] if has_photo else [f"🛍 <b>{esc(name)}</b>"])
+    if rating:
+        rt_txt = f"⭐ {esc(rating)}, отзывов {esc(feedbacks or 0)}"
+    else:
+        rt_txt = f"отзывов {esc(feedbacks or 0)}"
     head += [f"Артикул: <code>{nm}</code> · бренд: {esc(brand or '—')} · "
-             f"⭐ {esc(rating or '—')}, отзывов {esc(feedbacks or 0)}"]
+             f"{rt_txt}"]
     wallet_u = _wallet_price(price_u)
     if price_u and min_price_u and min_price_u < price_u:
         diff = round((1 - min_price_u / price_u) * 100)
@@ -480,8 +514,13 @@ async def scenario_item(message: Message, nm: int) -> None:
                                       params_text=wb_params)
     await message.answer("📋 <b>О товаре</b>\n" + md_safe(text),
                          parse_mode=ParseMode.HTML)
+    own_dup = None
+    if price_u and min_price_u and min_price_u < price_u:
+        own_dup = {"label": "Wildberries", "platform": "wb",
+                   "price_u": int(min_price_u),
+                   "who": min_item.get("name") or min_item.get("supplier") or ""}
     await _auto_compare(message, name, "wb", price_u, catalog_url(nm),
-                        wb_params, f"w:{nm}")
+                        wb_params, f"w:{nm}", own_dup=own_dup, src_flags=flags)
 
 
 # ---------------- сценарий «карточка Ozon» ----------------
@@ -534,8 +573,12 @@ async def scenario_ozon_item(message: Message, sku: int) -> None:
         pass
 
     head = ([] if has_photo else [f"🛍 <b>{esc(name)}</b>"])
+    if rating:
+        rt_txt = f"⭐ {esc(rating)}, отзывов {esc(feedbacks or 0)}"
+    else:
+        rt_txt = f"отзывов {esc(feedbacks or 0)}"
     head += [f"Ozon · артикул <code>{sku}</code> · бренд: {esc(brand or '—')} · "
-             f"⭐ {esc(rating or '—')}, отзывов {esc(feedbacks or 0)}"]
+             f"{rt_txt}"]
     if price_u:
         line = f"💰 Цена сейчас: <b>{money(price_u)}</b>"
         if card_price and card_price < price_u:
@@ -550,7 +593,8 @@ async def scenario_ozon_item(message: Message, sku: int) -> None:
     if min_u and price_u and min_u < price_u:
         head.append(f"🔻 У других продавцов: {money(min_u)} ({cnt} предл.)")
     elif min_u and cnt:
-        head.append(f"🔻 Ещё {cnt} предложений от {money(min_u)}")
+        head.append(f"🔻 Ещё {cnt} {_plural(cnt, 'предложение', 'предложения', 'предложений')} "
+                    f"от {money(min_u)}")
     flags = risk_flags(brand, rating, feedbacks)
     for f in flags:
         head.append("⚠️ " + esc(f))
@@ -569,8 +613,12 @@ async def scenario_ozon_item(message: Message, sku: int) -> None:
                                       params_text=specs_text)
     await message.answer("📋 <b>О товаре</b>\n" + md_safe(text),
                          parse_mode=ParseMode.HTML)
+    own_dup = None
+    if eff_u and min_u and min_u < eff_u:
+        own_dup = {"label": "Ozon", "platform": "ozon",
+                   "price_u": int(min_u), "who": "другой продавец"}
     await _auto_compare(message, name, "ozon", eff_u, ozon_url(sku),
-                        specs_text, f"oz:{sku}")
+                        specs_text, f"oz:{sku}", own_dup=own_dup, src_flags=flags)
 
 
 # ---------------- сценарий «карточка Яндекс Маркета» ----------------
@@ -775,6 +823,21 @@ def norm_product(p: dict) -> dict:
     }
 
 
+def _search_relevant(query: str, name: str) -> bool:
+    """Есть ли в названии товара хоть один значимый корень из запроса.
+
+    17.12.2026 (дефект G): WB на «куртка зимняя мужская» вернул 1 товар
+    «Высокие кроссовки для девочки» — такие результаты отбрасываем.
+    """
+    def stems(s: str) -> set[str]:
+        ws = re.findall(r"[a-zа-яё0-9]+", (s or "").lower().replace("ё", "е"))
+        return {w[:4] for w in ws if len(w) >= 4}
+    q = stems(query)
+    if not q:
+        return True
+    return bool(q & stems(name))
+
+
 async def scenario_search(message: Message, query: str) -> None:
     await message.answer(f"🔎 Ищу на WB: «{esc(query)}»…")
     try:
@@ -793,27 +856,54 @@ async def scenario_search(message: Message, query: str) -> None:
                 "повтори запрос через 1–2 минуты.")
             return
     rows = [norm_product(p) for p in products if p.get("id") and p.get("salePriceU")]
+    if rows and not any(_search_relevant(query, r["name"]) for r in rows):
+        # WB вернул мусор (1 нерелевантный товар из кэша/выдачи) — пробуем
+        # живой запрос в обход кэша, затем честный отказ.
+        try:
+            products, src_ts = await wb_api.search(query, force=True)
+            rows = [norm_product(p) for p in products
+                    if p.get("id") and p.get("salePriceU")]
+        except wb_api.WbError:
+            pass
+    if rows:
+        rel = [r for r in rows if _search_relevant(query, r["name"])]
+        if not rel:
+            sample = rows[0]["name"][:60]
+            await message.answer(
+                f"🤷 WB по запросу «{esc(query)}» вернул только неподходящие "
+                f"товары (например, «{esc(sample)}») — попробуй другие слова.")
+            return
+        rows = rel
     if not rows:
         await message.answer("Ничего не нашлось по этому запросу. "
                              "Попробуй другими словами.")
         return
-    by_price = sorted(rows, key=lambda r: r["price_u"])[:5]
-    good = [r for r in rows if r["feedbacks"] >= 50 and (r["rating"] or 0) > 0]
-    by_rating = sorted(good, key=lambda r: (-r["rating"], -r["feedbacks"]))[:3]
+    # 17.12.2026: отсекаем мусорные «скидки −80%» и подозрительно дешёвые
+    # лоты (цена ниже 40% медианы выдачи) из обоих топов.
+    prices = sorted(r["price_u"] for r in rows if r["price_u"])
+    med_p = prices[len(prices) // 2] if prices else 0
+    clean = [r for r in rows
+             if r["disc"] < 70 and (not med_p or r["price_u"] * 5 >= med_p * 2)]
+    clean = clean or rows
+    by_price = sorted(clean, key=lambda r: r["price_u"])[:5]
+    good = [r for r in clean if r["feedbacks"] >= 50 and (r["rating"] or 0) > 0]
+    # «Лучшее качество» — брендовые лоты (без no-name реплик), затем рейтинг
+    branded = [r for r in good if (r.get("brand") or "").strip()]
+    by_rating = sorted(branded or good,
+                       key=lambda r: (-r["rating"], -r["feedbacks"]))[:3]
+
+    def _row_line(r: dict) -> str:
+        return (f"<a href=\"{catalog_url(r['nm'])}\"><code>{r['nm']}</code></a> | "
+                f"{money(r['price_u'])} | −{r['disc']}% | ⭐{r['rating']} | "
+                f"{r['feedbacks']} отв. — {esc(_short(r['name'], 44))}")
 
     lines = [f"<b>💸 Топ-5 по цене</b>"]
     for r in by_price:
-        lines.append(
-            f"<a href=\"{catalog_url(r['nm'])}\"><code>{r['nm']}</code></a> | "
-            f"{money(r['price_u'])} | −{r['disc']}% | ⭐{r['rating']} | "
-            f"{r['feedbacks']} отв. — {esc(r['name'][:40])}")
+        lines.append(_row_line(r))
     if by_rating:
         lines.append("\n<b>⭐ Топ-3 по рейтингу (≥50 отзывов)</b>")
         for r in by_rating:
-            lines.append(
-                f"<a href=\"{catalog_url(r['nm'])}\"><code>{r['nm']}</code></a> | "
-                f"{money(r['price_u'])} | −{r['disc']}% | ⭐{r['rating']} | "
-                f"{r['feedbacks']} отв. — {esc(r['name'][:40])}")
+            lines.append(_row_line(r))
     note = cache_note(src_ts)
     if note:
         lines.append(note)
@@ -1635,11 +1725,14 @@ CMP_PLATFORMS = {"wb": "wb", "oz": "ozon", "ym": "yandex", "av": "avito"}
 
 def _compare_kb(offers: list[dict], best: dict | None,
                 watch_cb: str | None, source_url: str = "",
-                source_label: str = "") -> InlineKeyboardMarkup | None:
+                source_label: str = "", src_key: str = "") -> InlineKeyboardMarkup | None:
     """Кнопки ПОД ПОСЛЕДНИМ ПОСТОМ сценария (сообщение сравнения): следить
     за ценой исходной карточки + купить на площадке лучшего предложения и
     на следующей дешёвой площадке (решение владельца 13.12.2026: «купить на
-    авито + купить на одной из платформ где дешевле»)."""
+    авито + купить на одной из платформ где дешевле»).
+
+    17.12.2026: для исходной площадки кнопка ведёт на карточку пользователя
+    (source_url), а не на первый попавшийся SKU того же цвета/варианта."""
     rows: list[list[InlineKeyboardButton]] = []
     if watch_cb:
         rows.append([InlineKeyboardButton(text="🔔 Следить за ценой",
@@ -1655,9 +1748,12 @@ def _compare_kb(offers: list[dict], best: dict | None,
         if all(o is not b for b in buys) and o.get("url"):
             buys.append(o)
     for o in buys:
-        if o.get("url"):
+        u = o.get("url") or ""
+        if src_key and o.get("platform") == src_key and source_url:
+            u = source_url
+        if u:
             rows.append([InlineKeyboardButton(
-                text=f"🛒 Купить на {o['label']}", url=o["url"])])
+                text=f"🛒 Купить на {o['label']}", url=u)])
     if not buys and source_url:
         rows.append([InlineKeyboardButton(
             text=f"🛒 Купить на {source_label}", url=source_url)])
@@ -1704,7 +1800,9 @@ async def _send_compare(message, name: str,
                         source_url: str = "",
                         specs_text: str = "",
                         echo_name: bool = False,
-                        watch_cb: str | None = None) -> None:
+                        watch_cb: str | None = None,
+                        own_dup: dict | None = None,
+                        src_flags: list[str] | None = None) -> None:
     src_key = CMP_PLATFORMS.get(source_platform or "", source_platform)
     if cross.is_accessory(name):
         # Статистика сравнения пишется и для отказов (чтобы /stats не терял
@@ -1752,7 +1850,21 @@ async def _send_compare(message, name: str,
     head: list[str] = ["🔍 " + cross.spec_line(name, specs_text or "",
                                                  cross.matching_warnings())]
     best: dict | None = None
+    eff_best: dict | None = None  # для кнопок: дубликат из карточки тоже кандидат
     if offers:
+        # 17.12.2026: аномально дешёвые лоты (дешевле source_price * порог)
+        # помечаем «подозрительно дешево» — защита от фейк-лотов и аксессуаров
+        # (OnePlus 15 за 80 622 ₽ vs «тот же товар» за 7 261 ₽ на WB).
+        if source_price_u and source_price_u > 0:
+            ratio = float(getattr(config, "SUSPICIOUS_VS_SOURCE_RATIO", 0.5))
+            for o in offers:
+                p = o.get("price_u")
+                if p and p < source_price_u * ratio:
+                    o["suspicious"] = True
+                for t in o.get("top") or []:
+                    tp = t.get("price_u")
+                    if tp and tp < source_price_u * ratio and not t.get("is_source"):
+                        t["suspicious"] = True
         # Площадка без единой цены (все офферы с price_u=None) — в конец.
         offers = sorted(
             offers, key=lambda o: (o["price_u"] is None, o["price_u"] or 0))
@@ -1775,7 +1887,10 @@ async def _send_compare(message, name: str,
         if cands:
             checked = await verdict.match_check(name, cands, specs_text or "")
             for k, (i, j) in enumerate(to_check):
-                if checked[k] is False:
+                if checked[k] is True:
+                    tgt = offers[i]["top"][j] if j >= 0 else offers[i]
+                    tgt["match_ok"] = True
+                elif checked[k] is False:
                     if j >= 0:
                         offers[i]["top"][j]["mismatch"] = True
                     else:
@@ -1795,17 +1910,25 @@ async def _send_compare(message, name: str,
                 o["mismatch"] = True
             elif top and top[0].get("unverified"):
                 o["unverified"] = True
+            if top and top[0].get("match_ok"):
+                o["match_ok"] = True
         best = next((o for o in offers
                      if not o.get("suspicious") and not o.get("mismatch")
                      and not o.get("unverified")), None)
+        eff_best = best
+        own_p = (own_dup or {}).get("price_u")
+        if own_p and source_price_u and int(own_p) < source_price_u \
+                and (eff_best is None or int(own_p) < eff_best["price_u"]):
+            eff_best = {"label": (own_dup or {}).get("label") or src_label,
+                        "platform": src_key or "", "price_u": int(own_p),
+                        "url": source_url or "", "own_dup": True}
         head.append("Где дешевле (топ по похожим; 🏆 — лучший без флага):")
         for o in offers:
-            mark = " 🏆" if o is best else ""
+            mark = (" 🏆" if (o is best
+                              and not (eff_best or {}).get("own_dup")) else "")
             src = ""
             if o.get("is_source"):
                 src = " · исходная карточка"
-            elif o["platform"] == src_key and source_price_u:
-                src = f" · твоя карточка {money(source_price_u)}"
             extra = ""
             if o.get("suspicious"):
                 med = o.get("median_u")
@@ -1847,16 +1970,23 @@ async def _send_compare(message, name: str,
                 if t_ad:
                     head.append(f"      <i>{esc(t_ad)}</i>")
         head.append("\n📋 <b>Итог</b>")
-        head.extend(verdict.compare_summary(name, offers, source_price_u))
+        head.extend(verdict.compare_summary(name, offers, source_price_u,
+                                            own_dup=own_dup,
+                                            src_flags=src_flags))
     else:
-        head.append("Похожих предложений не нашлось — возможно, товар "
-                    "на других площадках называется иначе.")
+        head.append("Похожих предложений на других площадках не нашлось — "
+                    "возможно, товар там называется иначе.")
+        head.append("\n📋 <b>Итог</b>")
+        head.extend(verdict.compare_summary(name, [], source_price_u,
+                                            own_dup=own_dup,
+                                            src_flags=src_flags))
     # Без превью ссылок: Telegram иначе рисует под сообщением огромную
     # карточку-превью первой ссылки («открыть»), и текст «съезжает»
     # (жалоба владельца 12.12.2026).
     src_label = {"wb": "Wildberries", "ozon": "Ozon", "avito": "Авито",
                  "yandex": "Яндекс Маркет"}.get(src_key or "", "")
-    kb = _compare_kb(offers, best, watch_cb, source_url or "", src_label)
+    kb = _compare_kb(offers, eff_best or best, watch_cb, source_url or "",
+                     src_label, src_key)
     await message.answer("\n".join(head), parse_mode=ParseMode.HTML,
                          disable_web_page_preview=True, reply_markup=kb)
     store.event_log(getattr(message.from_user, "id", None), "compare",
@@ -1866,7 +1996,9 @@ async def _send_compare(message, name: str,
 async def _auto_compare(message: Message, name: str, platform: str,
                         price_u: int | None, url: str,
                         specs_text: str = "",
-                        watch_cb: str | None = None) -> None:
+                        watch_cb: str | None = None,
+                        own_dup: dict | None = None,
+                        src_flags: list[str] | None = None) -> None:
     """Автосравнение после карточки (решение владельца 12.12.2026): то же, что
     кнопка «🔀 Где ещё дешевле», но без нажатия. Ошибка сравнения не должна
     ронять сценарий карточки — карточка и вердикт уже отданы."""
@@ -1874,7 +2006,8 @@ async def _auto_compare(message: Message, name: str, platform: str,
         return
     try:
         await _send_compare(message, name, platform, price_u, url,
-                            specs_text, watch_cb=watch_cb)
+                            specs_text, watch_cb=watch_cb,
+                            own_dup=own_dup, src_flags=src_flags)
     except Exception as e:  # noqa: BLE001
         log.warning("auto-compare %s %s: %s", platform, url[:60], e)
 

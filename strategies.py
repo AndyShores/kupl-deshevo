@@ -448,7 +448,27 @@ def is_accessory(title: str) -> bool:
     for ph in _PRODUCT_HEADS:
         if _acc_word_match(head0, ph):
             return False
+    # 17.12.2026 (живые тесты): «Вертикальный пылесос Weissgauff …, Настенное
+    # крепление, …» — товар назван в первых 2–3 словах (прилагательное перед
+    # товарным словом), а аксессуарный корень стоит в хвосте характеристик.
+    # Такой товар — НЕ аксессуар. Аксессуар, стоящий ДО товарной головы
+    # («Прозрачный накладной чехол для ноутбуков Honor…»), по-прежнему ловится.
+    prod_idx = None
+    for i in range(start, min(start + 3, len(words))):
+        for ph in _PRODUCT_HEADS:
+            if _acc_word_match(words[i], ph):
+                prod_idx = i
+                break
+        if prod_idx is not None:
+            break
     core_word_lists = [cw for cw in (_title_words(c) for c in _accessory_cores) if cw]
+    if prod_idx is not None:
+        # аксессуарный корень в начале (до товарного слова) — всё же аксессуар
+        for i in range(start, prod_idx):
+            for cw in core_word_lists:
+                if _acc_core_matches(words[i:], cw):
+                    return True
+        return False
     head = words[start:]
     for cw in core_word_lists:
         if _acc_core_matches(head, cw):

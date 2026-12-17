@@ -63,6 +63,15 @@ check("model: vivo X300 FE → x300fe",
       cross.model_tokens("vivo Смартфон x300 FE Ростест (EAC) 12/256 ГБ"), {"x300fe"})
 check("model: OLED55G6RLA сохранена",
       "oled55g6rla" in cross.model_tokens("Телевизор OLED55G6RLA, 55\", Smart TV, 4K"), True)
+check("model: шины R16 не модель, WST3 — модель",
+      cross.model_tokens("Sailun Ice Blazer WST3 Шины зимние 175/70 R13 82T Шипованные"),
+      {"wst3"})
+check("model: масло A3 B4 не модель",
+      cross.model_tokens("Акция 4+1 Масло моторное ULTRA 5W-40, SP, A3 B4 5 л"), set())
+check("model: Audi A3 — модель сохранена",
+      "a3" in cross.model_tokens("Автомобиль Audi A3 седан"), True)
+check("model: IP44 не модель",
+      cross.model_tokens("Светильник потолочный 12 Вт, 125 мм, IP44, чёрный"), set())
 
 # --- память в шапке: единицы и подписи ---
 sl = cross.spec_line("Ноутбук Intel i3-6100U, RAM 16 GB/ 2 TB SSD, HD Graphics 520, Windows 11 Pro")

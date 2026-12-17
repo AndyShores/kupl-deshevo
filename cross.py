@@ -321,7 +321,13 @@ _MODEL_SPEC_PHRASES_RE = [
     re.compile(r"(?i)\bhdr\s?\d{2,4}\b"),
     re.compile(r"(?i)\b\d{1,3}\s?ms\b"),
     re.compile(r"(?i)\b(?:windows|win|android|ios|usb|hdmi|wi-?fi|bluetooth|nfc)\s?[-]?[a-z0-9]*\b"),
+    # размер шин (R16) и степень защиты (IP44) — не модель товара
+    re.compile(r"(?i)\br\s?\d{2}\b"),
+    re.compile(r"(?i)\bip\s?\d{2}\b"),
 ]
+_OIL_CONTEXT_RE = re.compile(r"(?i)масло|моторн|oil\b")
+_OIL_SPEC_RE = re.compile(
+    r"(?i)\b\d{1,2}w-\d{2}\b|\b(?:a3|a5|b3|b4|b5|sp|sn|sm|sl|sj|sh|sg|ci-4)\b")
 _MODEL_PHRASES_SPLIT_RE = re.compile(r"[\s,;()\[\]]+")
 
 
@@ -348,6 +354,8 @@ def model_tokens(text: str) -> set[str]:
     for m in _LINE_RE.finditer(text or ""):
         out.add(re.sub(r"\s+", "", m.group(1)).lower())
     ct = _strip_spec_phrases(text or "")
+    if _OIL_CONTEXT_RE.search(t):
+        ct = _OIL_SPEC_RE.sub(" ", ct)
     for m in _MODEL_TOKEN_RE.finditer(ct):
         tok = m.group(1).lower()
         if not re.search(r"[a-z]", tok) or not re.search(r"\d", tok):

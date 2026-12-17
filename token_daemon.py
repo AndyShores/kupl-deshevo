@@ -181,6 +181,11 @@ async def grab(cdp: Cdp) -> dict:
 # ---------------- алерт админу через прокси ----------------
 
 async def alert_admin(text: str) -> None:
+    # 18.12.2026 (жалоба владельца): в Telegram системные алерты не шлём по
+    # умолчанию — пишем только в лог. Включается WB_ADMIN_ALERTS_TELEGRAM=1.
+    if not getattr(config, "WB_ADMIN_ALERTS_TELEGRAM", False):
+        log.warning("алерт token_daemon (в Telegram отключён): %s", text)
+        return
     admin_ids = config.get_admin_ids()
     token = config.get_bot_token()
     if not token or not admin_ids:

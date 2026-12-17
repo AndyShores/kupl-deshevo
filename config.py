@@ -356,6 +356,11 @@ DEFAULT_CITY = os.getenv("DEFAULT_CITY", "Москва")
 # Интервал повтора алерта админу о мёртвом токене WB, сек (волна 4E): сам
 # лог пишется на каждый запрос, в Telegram — не чаще этого интервала.
 WB_TOKEN_ALERT_GAP_S = int(os.getenv("WB_TOKEN_ALERT_GAP_S", "1800"))
+# 18.12.2026 (жалоба владельца): системные алерты token_daemon в Telegram
+# (мёртвый токен WB, сбои Edge/CDP) по умолчанию НЕ шлются — только лог.
+# Включаются явно: WB_ADMIN_ALERTS_TELEGRAM=1 в .env или админке.
+WB_ADMIN_ALERTS_TELEGRAM = os.getenv(
+    "WB_ADMIN_ALERTS_TELEGRAM", "0").strip().lower() in ("1", "true", "yes", "on")
 # Дополнение к списку многословных городов для Авито: "сочи=sochi,..."
 # (однословные транслитерируются автоматически, см. avito_api.city_slug).
 AVITO_CITY_MAP = os.getenv("AVITO_CITY_MAP", "")

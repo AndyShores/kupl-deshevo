@@ -206,5 +206,45 @@ check("html: md_safe сохраняет апострофы и разметку *
 check("html: md_safe экранирует угловые скобки",
       "&lt;script&gt;" in bot.md_safe("x <script> y"), True)
 
+# --- 18.12.2026: провокационная фраза без товарных слов — не поиск ---
+check("search: «Как бэ ало» — не запрос товара",
+      bot._search_query_ok("Как бэ ало"), False)
+check("search: «наушники до 3000» — запрос товара",
+      bot._search_query_ok("наушники до 3000"), True)
+check("search: «кроссовки мужские для бега» — запрос товара",
+      bot._search_query_ok("кроссовки мужские для бега"), True)
+check("search: «Как бэ ало» не матчится с любым товаром WB",
+      bot._search_relevant("Как бэ ало", "Топы спортивные Ribbed Prosper Tank"), False)
+check("search: промпт подбора не выдумывает бренд",
+      "не выдумывай бренд" in verdict.build_search_prompt(
+          "наушники", [{"name": "Наушники X", "brand": "", "price_u": 100000,
+                        "rating": 4.5, "feedbacks": 10}]).lower(), True)
+
+# --- 18.12.2026: системные алерты token_daemon не шлются в Telegram ---
+import asyncio as _asyncio  # noqa: E402
+import config as _config  # noqa: E402
+import token_daemon as _token_daemon  # noqa: E402
+_old_flag = _config.WB_ADMIN_ALERTS_TELEGRAM
+_old_cs = _token_daemon.aiohttp.ClientSession
+
+
+class _BoomSession:
+    def __init__(self, *a, **k):
+        raise AssertionError("telegram session must not be created")
+
+
+_token_daemon.aiohttp.ClientSession = _BoomSession
+_config.WB_ADMIN_ALERTS_TELEGRAM = False
+try:
+    _asyncio.run(_token_daemon.alert_admin("проверка"))
+    _alert_ok = True
+except Exception:  # noqa: BLE001
+    _alert_ok = False
+finally:
+    _token_daemon.aiohttp.ClientSession = _old_cs
+    _config.WB_ADMIN_ALERTS_TELEGRAM = _old_flag
+check("alert: по умолчанию только лог, Telegram не вызывается", _alert_ok, True)
+check("alert: флаг выключен по умолчанию", _old_flag, False)
+
 print("FAILS=%d" % fails)
 sys.exit(0 if fails == 0 else 1)

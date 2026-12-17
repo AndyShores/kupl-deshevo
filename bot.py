@@ -2160,6 +2160,14 @@ async def _start_sbp_payment(bot: Bot, chat_id: int, uid: int, plan: str,
         return
     kb_rows = [[InlineKeyboardButton(
         text="✅ Я оплатил", callback_data=f"tariff:sbpcheck:{pid}")]]
+    # Помимо QR — кнопка-ссылка на оплату через СБП (NSPK-ссылка из payload):
+    # удобно с компьютера, когда QR не отсканировать (запрос владельца
+    # 17.12.2026).
+    sbp_link = payload.strip() if isinstance(payload, str) else ""
+    has_sbp_btn = sbp_link.lower().startswith(("http://", "https://"))
+    if has_sbp_btn:
+        kb_rows.insert(0, [InlineKeyboardButton(
+            text="📲 Оплатить через СБП", url=sbp_link)])
     if url:
         kb_rows.append([InlineKeyboardButton(text="💳 Оплатить картой",
                                              url=url)])
@@ -2167,12 +2175,15 @@ async def _start_sbp_payment(bot: Bot, chat_id: int, uid: int, plan: str,
     try:
         photo = BufferedInputFile(_qr_png(payload).read(),
                                   filename=f"sbp_{pid}.png")
+        caption = (f"💳 Тариф «{label}» — {amount // 100} ₽\n"
+                   "Открой приложение банка → «Оплата по QR» (СБП) и "
+                   "отсканируй код"
+                   + (" или нажми «📲 Оплатить через СБП» под сообщением"
+                      if has_sbp_btn else "")
+                   + f". Чек Т-Банк пришлёт на {email}.\nПосле оплаты нажми "
+                   "«✅ Я оплатил».")
         await bot.send_photo(
-            chat_id, photo,
-            caption=(f"💳 Тариф «{label}» — {amount // 100} ₽\n"
-                     "Открой приложение банка → «Оплата по QR» (СБП) и "
-                     "отсканируй код. Чек Т-Банк пришлёт на "
-                     f"{email}.\nПосле оплаты нажми «✅ Я оплатил»."),
+            chat_id, photo, caption=caption,
             reply_markup=InlineKeyboardMarkup(inline_keyboard=kb_rows))
     except Exception as e:  # noqa: BLE001
         log.warning("sbp photo %s: %s", pid, e)

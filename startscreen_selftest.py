@@ -467,6 +467,85 @@ def main():
                    kw["reply_markup"].inline_keyboard[-1]] == ["s:home"])
         check("s:tariff: без команд", no_commands(txt))
 
+        # SBP-оплата: QR + кнопка-ссылка «Оплатить через СБП» (17.12.2026)
+        class _PayBot:
+            def __init__(self):
+                self.photos = []
+                self.msgs = []
+
+            async def send_photo(self, chat_id, photo, caption=None,
+                                 reply_markup=None, **kw):
+                self.photos.append((chat_id, caption, reply_markup))
+
+            async def send_message(self, chat_id, text, reply_markup=None,
+                                   **kw):
+                self.msgs.append((chat_id, text, reply_markup))
+
+        async def fake_init(order_id, amount, desc="", email=""):
+            return {"PaymentId": 777001,
+                    "PaymentURL": "https://pay.tbank.ru/777001"}
+
+        async def fake_qr(pid, data_type="PAYLOAD"):
+            return "https://qr.nspk.ru/AS123TEST"
+
+        async def fake_poll(*a, **k):
+            return None
+
+        orig_tb = (bot.tbank_api.init, bot.tbank_api.get_qr, bot._poll_tbank,
+                   bot._qr_png)
+        bot.tbank_api.init = fake_init
+        bot.tbank_api.get_qr = fake_qr
+        bot._poll_tbank = fake_poll
+        bot._qr_png = lambda data: io.BytesIO(b"PNG")  # qrcode в тест-venv нет
+        try:
+            pb = _PayBot()
+            run(bot._start_sbp_payment(pb, U, U, "pro5", "buyer@example.com"))
+            btns_p = ([b for row in pb.photos[-1][2].inline_keyboard
+                       for b in row] if pb.photos else [])
+            urls_p = {b.text: b.url for b in btns_p if b.url}
+            cbs_p = [b.callback_data for b in btns_p if b.callback_data]
+            cap = pb.photos[-1][1] if pb.photos else ""
+            check("SBP QR: кнопка «Оплатить через СБП» с NSPK-ссылкой",
+                  urls_p.get("📲 Оплатить через СБП")
+                  == "https://qr.nspk.ru/AS123TEST", urls_p)
+            check("SBP QR: «Оплатить картой», «Я оплатил», навигация",
+                  urls_p.get("💳 Оплатить картой")
+                  == "https://pay.tbank.ru/777001"
+                  and "tariff:sbpcheck:777001" in cbs_p
+                  and [b.callback_data for b in pb.photos[-1][2]
+                       .inline_keyboard[-1]] == ["s:tariff", "s:home"],
+                  urls_p)
+            check("SBP QR: подпись зовёт кнопку, без 54-ФЗ",
+                  "Оплатить через СБП" in cap and "54-ФЗ" not in cap, cap)
+
+            async def fake_qr_plain(pid, data_type="PAYLOAD"):
+                return "PAYLOAD-NOT-URL"
+            bot.tbank_api.get_qr = fake_qr_plain
+            pb2 = _PayBot()
+            run(bot._start_sbp_payment(pb2, U, U, "unlim", "buyer@example.com"))
+            btns_p2 = ([b for row in pb2.photos[-1][2].inline_keyboard
+                        for b in row] if pb2.photos else [])
+            check("SBP QR без URL в payload: кнопки СБП нет",
+                  len(pb2.photos) == 1
+                  and not any(b.text == "📲 Оплатить через СБП"
+                              for b in btns_p2)
+                  and "Оплатить через СБП»" not in pb2.photos[-1][1])
+
+            async def fake_qr_err(pid, data_type="PAYLOAD"):
+                raise bot.tbank_api.TbankError("СБП не включён")
+            bot.tbank_api.get_qr = fake_qr_err
+            pb3 = _PayBot()
+            run(bot._start_sbp_payment(pb3, U, U, "pro5", "buyer@example.com"))
+            btns_p3 = ([b for row in pb3.msgs[-1][2].inline_keyboard
+                        for b in row] if pb3.msgs else [])
+            check("SBP GetQr упал: сообщение с «Перейти к оплате» и «Я оплатил»",
+                  any(b.url == "https://pay.tbank.ru/777001" for b in btns_p3)
+                  and any(b.callback_data == "tariff:sbpcheck:777001"
+                          for b in btns_p3), pb3.msgs)
+        finally:
+            (bot.tbank_api.init, bot.tbank_api.get_qr,
+             bot._poll_tbank, bot._qr_png) = orig_tb
+
         # устаревшие команды открывают кнопочные экраны
         m = _Msg(U)
         run(bot.cmd_threshold(m, SimpleNamespace(args=None)))

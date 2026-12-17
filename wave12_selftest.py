@@ -166,5 +166,29 @@ n = bot._suspicious_note({"price_u": 165800, "median_u": 439300})
 check("suspicious: реально ниже медианы → медиана",
       "медиана" in n, True)
 
+# --- 18.12.2026: ретест 206: стандартные термины не артефакты ---
+check("art: no-name/Android/iOS/ABS/TPE разрешены",
+      verdict._has_artifacts(
+          "Товар no-name, поддержка Android и iOS, ABS-пластик, TPE, Ethernet, LAN.",
+          "Смартфон"), False)
+check("art: Type-C и USB-C из входа разрешены",
+      verdict._has_artifacts("Кабель USB-C, разъём Type-C.", "Кабель USB-C, Type-C"), False)
+check("art: выдуманное англ. слово по-прежнему ловится",
+      verdict._has_artifacts("Бренд recognized производитель", "Товар"), True)
+_sf2 = verdict._strip_foreign(
+    "Бренд no-name, Android и iOS, Ethernet, recognised качество.", "Товар")
+check("art: чистка сохраняет термины, убирает мусор",
+      ("no-name" in _sf2, "Android" in _sf2, "Ethernet" in _sf2, "recognised" in _sf2),
+      (True, True, True, False))
+import semantic as _sem  # noqa: E402
+check("semantic prompt: мышь/кабель/клавиатура — товары",
+      ("компьютерная мышь" in _sem._CARD_SYSTEM_RULES
+       and "USB-кабель" in _sem._CARD_SYSTEM_RULES
+       and "мышь или клавиатура ДЛЯ ноутбука" not in _sem._CARD_SYSTEM_RULES), True)
+check("semantic prompt: A2-аксессуары остались аксессуарами",
+      ("чехол, стекло, плёнка" in _sem._CARD_SYSTEM_RULES
+       and "зарядное устройство/адаптер" in _sem._CARD_SYSTEM_RULES
+       and "держатель" in _sem._CARD_SYSTEM_RULES), True)
+
 print("FAILS=%d" % fails)
 sys.exit(0 if fails == 0 else 1)

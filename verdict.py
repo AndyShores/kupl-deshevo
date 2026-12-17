@@ -75,12 +75,30 @@ def _mark_fevm_busy() -> None:
 
 
 _FOREIGN_SCRIPT_RE = re.compile(r"[\u0600-\u06ff\u0750-\u077f\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af]")
-_LATIN_WORD_RE = re.compile(r"[A-Za-z]{3,}")
+_LATIN_WORD_RE = re.compile(r"[A-Za-z]+(?:-[A-Za-z]+)*")
 _ARTIFACT_ALLOW = frozenset({
     "usb", "type", "wifi", "wi", "fi", "bluetooth", "nfc", "gps", "lte",
     "oled", "amoled", "ips", "led", "fhd", "uhd", "hd", "ru", "gb", "tb",
     "ml", "mah", "pro", "max", "plus", "mini", "ultra", "lite", "new",
+    # стандартные термины/обозначения, обычные в русских описаниях товаров
+    "no-name", "android", "ios", "macos", "ethernet", "lan", "abs", "tpe",
+    "pvc", "anc", "torx", "pentalobe", "isbn", "eac", "xxl", "alu",
+    "hardtail", "touch", "power", "delivery", "glonass", "wi-fi",
 })
+
+
+def _latin_allowed(word: str, low_allowed: str) -> bool:
+    wl = word.lower()
+    if len(wl) < 3:
+        return True
+    if wl in _ARTIFACT_ALLOW or wl in low_allowed:
+        return True
+    if "-" in wl:
+        parts = [p for p in wl.split("-") if len(p) >= 3]
+        if parts and all(p in _ARTIFACT_ALLOW or p in low_allowed
+                         for p in parts):
+            return True
+    return False
 
 
 def _has_artifacts(text: str, allowed_text: str = "") -> bool:
@@ -92,10 +110,7 @@ def _has_artifacts(text: str, allowed_text: str = "") -> bool:
         return True
     low_allowed = (allowed_text or "").lower() + " " + SYS_PROMPT.lower()
     for w in _LATIN_WORD_RE.findall(text):
-        wl = w.lower()
-        if wl in _ARTIFACT_ALLOW:
-            continue
-        if wl not in low_allowed:
+        if not _latin_allowed(w, low_allowed):
             return True
     return False
 
@@ -110,10 +125,7 @@ def _strip_foreign(text: str, allowed_text: str = "") -> str:
 
         def _repl(m: re.Match) -> str:
             w = m.group(0)
-            wl = w.lower()
-            if wl in _ARTIFACT_ALLOW or wl in low_allowed:
-                return w
-            return ""
+            return w if _latin_allowed(w, low_allowed) else ""
 
         t = _LATIN_WORD_RE.sub(_repl, t)
     t = re.sub(r"[ \t]{2,}", " ", t)

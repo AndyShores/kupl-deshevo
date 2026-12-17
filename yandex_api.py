@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import html
 import json
 import logging
 import os
@@ -313,7 +314,7 @@ async def item(url: str, force: bool = False) -> dict:
         raise YandexError("страница не распознана") from e
     if raw.get("captcha"):
         raise YandexError("капча SmartCaptcha")
-    title = (raw.get("title") or "").strip()
+    title = html.unescape((raw.get("title") or "").strip())
     if not title:
         raise YandexError("карточка не распознана (возможно, снята)")
     price_u = _rub_to_u(raw.get("price"))
@@ -323,18 +324,18 @@ async def item(url: str, force: bool = False) -> dict:
     data = {
         "id": raw.get("id") or tid or "",
         "title": title,
-        "brand": (raw.get("brand") or "").strip(),
+        "brand": html.unescape((raw.get("brand") or "").strip()),
         "price_u": price_u,
         "pay_badge": bool(raw.get("pay_badge")),
         "old_price_u": old_u if (old_u and old_u > price_u) else None,
         "photo": _oneline(raw.get("photo")) or None,
         "rating": _to_float(raw.get("rating")),
         "rating_count": _to_int(raw.get("rating_count")),
-        "reviews_text": _oneline(raw.get("reviews_text")),
-        "seller": _oneline(raw.get("seller")),
+        "reviews_text": html.unescape(_oneline(raw.get("reviews_text"))),
+        "seller": html.unescape(_oneline(raw.get("seller"))),
         "seller_rating": _oneline(raw.get("seller_rating"))[:120],
         "delivery": _delivery_short(raw.get("delivery")),
-        "specs": _oneline(raw.get("specs")),
+        "specs": html.unescape(_oneline(raw.get("specs"))),
         "buy_now": bool(raw.get("buy_now")),
         "url": url,
     }
@@ -373,7 +374,7 @@ async def search(query: str, limit: int = 30, force: bool = False) -> list[dict]
             u = config.YANDEX_BASE + u
         if not price_u:
             continue
-        items.append({"title": (it.get("title") or "")[:160],
+        items.append({"title": html.unescape(it.get("title") or "")[:160],
                       "price_u": price_u, "url": u,
                       "reviews": it.get("reviews") or ""})
     # Пустую выдачу (непонятный DOM, провал релея без капчи) НЕ кэшируем:

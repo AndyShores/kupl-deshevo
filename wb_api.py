@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import html
 import json
 import logging
 import random
@@ -235,7 +236,9 @@ async def card(nm: int, force: bool = False) -> tuple[dict | None, float | None]
             return item.get("value") if isinstance(item, dict) else None
         c = {
             "nm": nm,
-            "name": f("name"), "brand": f("brand"), "supplier": f("supplier"),
+            "name": html.unescape(str(f("name") or "")) or None,
+            "brand": html.unescape(str(f("brand") or "")) or None,
+            "supplier": html.unescape(str(f("supplier") or "")) or None,
             "supplierId": f("supplierId"), "matchId": f("matchId"),
             "root": f("root"), "rating": f("rating"), "feedbacks": f("feedbacks"),
             "reviewRating": f("reviewRating"), "weight": f("weight"),

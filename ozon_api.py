@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import html
 import json
 import logging
 import re
@@ -207,7 +208,7 @@ async def card(sku: int, force: bool = False) -> dict:
     offers = ld.get("offers") if isinstance(ld.get("offers"), dict) else {}
     agg = ld.get("aggregateRating") if isinstance(ld.get("aggregateRating"), dict) else {}
 
-    name = heading.get("title") or ld.get("name") or ""
+    name = html.unescape(str(heading.get("title") or ld.get("name") or ""))
     if not name:
         raise OzonError("карточка не распознана")
 
@@ -386,7 +387,7 @@ def _tile_offer(item: dict) -> dict | None:
             continue
         t = st.get("type")
         if t == "textDS" and st.get("id") == "name":
-            title = ((st.get("textDS") or {}).get("text") or "").strip()
+            title = html.unescape(((st.get("textDS") or {}).get("text") or "").strip())
         elif t == "priceV2":
             for p in ((st.get("priceV2") or {}).get("price") or []):
                 if isinstance(p, dict) and p.get("textStyle") == "PRICE":

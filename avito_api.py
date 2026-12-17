@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import html
 import json
 import logging
 import re
@@ -316,7 +317,7 @@ async def item(url: str, force: bool = False) -> dict:
         raw = json.loads(val)
     except ValueError as e:
         raise AvitoError("страница не распознана") from e
-    title = (raw.get("title") or "").strip()
+    title = html.unescape((raw.get("title") or "").strip())
     if not title:
         raise AvitoError("объявление не распознано (возможно, снято)")
     data = {
@@ -485,7 +486,7 @@ async def search(query: str, limit: int = 30, force: bool = False,
         u = _clean_url(it.get("url") or "")
         if not u or not price_u:
             continue
-        items.append({"title": (it.get("title") or "")[:140],
+        items.append({"title": html.unescape(it.get("title") or "")[:140],
                       "price_u": price_u, "url": u})
     store.cache_set("avito_search_cache", "key", key, {"items": items})
     return items[:limit]

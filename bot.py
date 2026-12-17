@@ -2389,6 +2389,7 @@ def _looks_like_city(text: str) -> bool:
     t = text.strip()
     return (0 < len(t) <= 40
             and "http" not in t.lower()
+            and "@" not in t
             and not t.startswith("/")
             and not t.isdigit()
             and "\n" not in t)
@@ -2431,6 +2432,26 @@ async def on_text(message: Message) -> None:
         out = (notice + "\n\n" + screen) if notice else screen
         await message.answer(out, parse_mode=ParseMode.HTML, reply_markup=kb)
         return
+    pp = store.pay_prefs_get(uid)
+    if pp["pending_plan"] and not pp["email"] and _looks_like_email(text):
+        # E-mail для чека 54-ФЗ — явное ожидание после кнопки тарифа: оно
+        # важнее вопроса о городе, иначе адрес уходил бы в «Принял, город»
+        # (баг из боя 17.12.2026, Shoreslvr@gmail.com).
+        _CITY_INPUT.pop(uid, None)
+        plan = pp["pending_plan"]
+        store.pay_email_set(uid, text)
+        store.pay_pending_clear(uid)
+        if pp["pending_method"] == "card":
+            await message.answer("📧 Записал — готовлю ссылку на оплату "
+                                 "картой…")
+            await _start_card_payment(message.bot, message.chat.id, uid,
+                                      plan, text)
+        else:
+            await message.answer("📧 Записал — готовлю QR для оплаты через "
+                                 "СБП…")
+            await _start_sbp_payment(message.bot, message.chat.id, uid,
+                                     plan, text)
+        return
     city_ts = _CITY_INPUT.pop(uid, None)
     if city_ts is not None and time.time() - float(city_ts) <= _PCT_INPUT_TTL:
         if _looks_like_city(text):
@@ -2454,22 +2475,6 @@ async def on_text(message: Message) -> None:
                 f"📍 Принял, город — {esc(text)}. Учту при сравнении доставки "
                 "и сроков.", reply_markup=_nav_kb("s:home"))
             return
-    pp = store.pay_prefs_get(uid)
-    if pp["pending_plan"] and not pp["email"] and _looks_like_email(text):
-        plan = pp["pending_plan"]
-        store.pay_email_set(uid, text)
-        store.pay_pending_clear(uid)
-        if pp["pending_method"] == "card":
-            await message.answer("📧 Записал — готовлю ссылку на оплату "
-                                 "картой…")
-            await _start_card_payment(message.bot, message.chat.id, uid,
-                                      plan, text)
-        else:
-            await message.answer("📧 Записал — готовлю QR для оплаты через "
-                                 "СБП…")
-            await _start_sbp_payment(message.bot, message.chat.id, uid,
-                                     plan, text)
-        return
     m = NM_RE.search(text)
     if m:
         await scenario_item(message, int(m.group(1)))

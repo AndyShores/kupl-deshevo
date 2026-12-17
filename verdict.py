@@ -252,6 +252,7 @@ async def llm_chat(prompt: str, temperature: float = 0.4,
         return None
     loop = asyncio.get_running_loop()
     deadline = loop.time() + float(getattr(config, "LLM_TOTAL_TIMEOUT", 150))
+    reported: set[str] = set()
     while True:
         tried = False
         for name in getattr(config, "LLM_CHAIN", ["scout"]):
@@ -264,10 +265,14 @@ async def llm_chat(prompt: str, temperature: float = 0.4,
             if name == "fevm" and _fevm_cooling():
                 continue
             if not await _ep_ready(ep):
-                log.info("LLM %s недоступна/не загружена — пропуск", name)
+                if name not in reported:
+                    log.info("LLM %s недоступна/не загружена — пропуск", name)
+                    reported.add(name)
                 continue
             if await _ep_busy(ep):
-                log.info("LLM %s занята — пропуск", name)
+                if name not in reported:
+                    log.info("LLM %s занята — пропуск", name)
+                    reported.add(name)
                 continue
             tried = True
             remaining = max(1.0, deadline - loop.time())

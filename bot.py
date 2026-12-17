@@ -889,8 +889,7 @@ def start_kb() -> InlineKeyboardMarkup:
 
 async def cmd_start(message: Message) -> None:
     uid = message.from_user.id
-    _PCT_INPUT.pop(uid, None)
-    _CITY_INPUT.pop(uid, None)
+    _pending_inputs_clear(uid)
     await message.answer(START_TEXT, parse_mode=ParseMode.HTML,
                          reply_markup=start_kb(),
                          disable_web_page_preview=True)
@@ -936,12 +935,45 @@ _CB_PLAT = {"wb": "wb", "ozon": "oz", "avito": "av", "yandex": "ym"}
 _CB_PLAT_REV = {"wb": "wb", "oz": "ozon", "av": "avito", "ym": "yandex"}
 _PCT_PLATFORM_SHORT = {"wb": "WB", "ozon": "Ozon", "avito": "Авито",
                        "yandex": "Яндекс Маркет"}
-# Ввод своего значения порога: uid -> {"platform": str|None, "id": str|None,
-# "ts": float}. Хранится только в памяти процесса до ввода/нажатия кнопки.
-_PCT_INPUT: dict[int, dict] = {}
+# Ожидания текстового ввода (свой порог и название города) хранятся в БД
+# (store.pending_inputs, 17.12.2026): переживают рестарт и деплой бота.
 _PCT_INPUT_TTL = 600
-# Ожидание названия города после кнопки «✏️ Изменить город»: uid -> ts.
-_CITY_INPUT: dict[int, float] = {}
+
+
+def _pct_input_set(uid: int, platform: str | None = None,
+                   ident: str | None = None) -> None:
+    store.pending_input_set(uid, "pct", platform=platform, item_id=ident)
+
+
+def _pct_input_take(uid: int) -> dict | None:
+    """Забирает ожидание порога из БД (удаляя его); просроченное — None."""
+    rec = store.pending_input_get(uid, "pct")
+    store.pending_input_clear(uid, "pct")
+    if not rec or time.time() - rec["ts"] > _PCT_INPUT_TTL:
+        return None
+    return rec
+
+
+def _city_input_set(uid: int) -> None:
+    store.pending_input_set(uid, "city")
+
+
+def _city_input_take(uid: int) -> float | None:
+    """Забирает ожидание города из БД (удаляя его); просроченное — None."""
+    rec = store.pending_input_get(uid, "city")
+    store.pending_input_clear(uid, "city")
+    if not rec or time.time() - rec["ts"] > _PCT_INPUT_TTL:
+        return None
+    return rec["ts"]
+
+
+def _city_input_clear(uid: int) -> None:
+    store.pending_input_clear(uid, "city")
+
+
+def _pending_inputs_clear(uid: int) -> None:
+    store.pending_input_clear(uid, "pct")
+    store.pending_input_clear(uid, "city")
 
 
 def _sub_cb(platform: str, ident) -> str:
@@ -1276,8 +1308,7 @@ async def on_start_cb(query: CallbackQuery) -> None:
     """Кнопки главного меню и всех вложенных экранов (префикс s:)."""
     data = query.data or ""
     uid = query.from_user.id
-    _PCT_INPUT.pop(uid, None)
-    _CITY_INPUT.pop(uid, None)
+    _pending_inputs_clear(uid)
     parts = data.split(":")
     try:
         if data == "s:home":
@@ -1299,7 +1330,7 @@ async def on_start_cb(query: CallbackQuery) -> None:
             text, kb = _screen_city(uid)
             await _render_cb(query, text, kb)
         elif data == "s:cityedit":
-            _CITY_INPUT[uid] = time.time()
+            _city_input_set(uid)
             await _render_cb(
                 query,
                 "📍 Пришли название города одним сообщением, например: "
@@ -1364,14 +1395,12 @@ async def on_start_cb(query: CallbackQuery) -> None:
         elif len(parts) >= 3 and parts[1] == "pctown":
             target = parts[2]
             if target == "g" and len(parts) == 3:
-                _PCT_INPUT[uid] = {"platform": None, "id": None,
-                                   "ts": time.time()}
+                _pct_input_set(uid)
                 await _render_cb(query, _pct_prompt("Общий порог"),
                                  _nav_kb("s:pctg"))
             elif target in _CB_PLAT_REV and len(parts) == 4:
                 plat, ident = _CB_PLAT_REV[target], parts[3]
-                _PCT_INPUT[uid] = {"platform": plat, "id": ident,
-                                   "ts": time.time()}
+                _pct_input_set(uid, plat, ident)
                 label = (f"Подписка {_PCT_PLATFORM_SHORT[plat]} "
                          f"{esc(ident)}")
                 await _render_cb(query, _pct_prompt(label),
@@ -2426,8 +2455,8 @@ async def on_text(message: Message) -> None:
     if not text:
         return
     uid = message.from_user.id
-    st = _PCT_INPUT.pop(uid, None)
-    if st and time.time() - float(st.get("ts") or 0) <= _PCT_INPUT_TTL:
+    st = _pct_input_take(uid)
+    if st:
         val = _parse_pct_arg(text)
         if val is not None:
             if st.get("platform") is None:
@@ -2457,8 +2486,7 @@ async def on_text(message: Message) -> None:
                     else _sub_cb(st["platform"], st["id"]))
             # Ждём число дальше: можно сразу повторить (5.5 → 5,5),
             # не нажимая «✏️ Своё значение» заново.
-            _PCT_INPUT[uid] = {"platform": st.get("platform"),
-                               "id": st.get("id"), "ts": time.time()}
+            _pct_input_set(uid, st.get("platform"), st.get("id"))
             await message.answer(
                 f"Нужно число от {esc(_fmt_pct(lo))} до "
                 f"{esc(_fmt_pct(hi))}% (можно дробное, например 5,5) — "
@@ -2470,8 +2498,8 @@ async def on_text(message: Message) -> None:
     if pp["pending_plan"] and not pp["email"] and _looks_like_email(text):
         # E-mail для чека — явное ожидание после кнопки тарифа: оно
         # важнее вопроса о городе, иначе адрес уходил бы в «Принял, город»
-        # (баг из боя 17.12.2026, Shoreslvr@gmail.com).
-        _CITY_INPUT.pop(uid, None)
+        # (баг из боя 17.12.2026).
+        _city_input_clear(uid)
         plan = pp["pending_plan"]
         store.pay_email_set(uid, text)
         store.pay_pending_clear(uid)
@@ -2486,8 +2514,8 @@ async def on_text(message: Message) -> None:
             await _start_sbp_payment(message.bot, message.chat.id, uid,
                                      plan, text)
         return
-    city_ts = _CITY_INPUT.pop(uid, None)
-    if city_ts is not None and time.time() - float(city_ts) <= _PCT_INPUT_TTL:
+    city_ts = _city_input_take(uid)
+    if city_ts is not None:
         if _looks_like_city(text):
             store.user_city_set(uid, text)
             await message.answer(
@@ -2779,6 +2807,27 @@ async def cmd_income(message: Message) -> None:
     await message.answer("\n".join(lines), parse_mode=ParseMode.HTML)
 
 
+async def apply_bot_profile(target_bot: Bot) -> None:
+    """Имя и описания бота с эмодзи (решение владельца 17.12.2026).
+
+    Тексты — в config.BOT_PROFILE_* (env-переопределяемые). Ошибка одного
+    поля не мешает остальным и не роняет запуск polling.
+    """
+    calls = (
+        ("name", target_bot.set_my_name,
+         {"name": config.BOT_PROFILE_NAME}),
+        ("short_description", target_bot.set_my_short_description,
+         {"short_description": config.BOT_PROFILE_SHORT_DESCRIPTION}),
+        ("description", target_bot.set_my_description,
+         {"description": config.BOT_PROFILE_DESCRIPTION}),
+    )
+    for field, fn, kwargs in calls:
+        try:
+            await fn(**kwargs)
+        except Exception as e:  # noqa: BLE001
+            log.warning("bot profile %s: %s", field, e)
+
+
 def make_bot() -> Bot:
     # proxy — строкой: кортеж из одного элемента aiogram трактует как
     # ЦЕПОЧКУ прокси (ChainProxyConnector), у которого нет rdns/family.
@@ -2844,6 +2893,8 @@ async def main() -> None:
     await bot.set_my_commands([
         BotCommand(command="start", description="Открыть меню"),
     ])
+    # Имя, краткое описание и описание профиля с эмодзи (17.12.2026).
+    await apply_bot_profile(bot)
     task = asyncio.create_task(watch_loop(bot))
     try:
         await bot.delete_webhook(drop_pending_updates=True)

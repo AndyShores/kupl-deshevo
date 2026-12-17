@@ -202,6 +202,18 @@ CREATE TABLE IF NOT EXISTS user_pay_prefs(
     pending_method TEXT,
     ts REAL
 );
+-- Ожидания текстового ввода (17.12.2026): свой порог слежения (kind='pct',
+-- platform/item_id — цель изменения) и название города (kind='city').
+-- Хранятся в БД, чтобы переживать рестарт и деплой бота (раньше жили только
+-- в памяти процесса и терялись при перезапуске).
+CREATE TABLE IF NOT EXISTS pending_inputs(
+    user_id INTEGER NOT NULL,
+    kind TEXT NOT NULL,
+    platform TEXT,
+    item_id TEXT,
+    ts REAL NOT NULL,
+    PRIMARY KEY (user_id, kind)
+);
 -- Статистика пользования (13.12.2026): все события бота для /stats.
 -- ts — unix-секунды (целые), чтобы дневная группировка была детерминированной.
 CREATE TABLE IF NOT EXISTS events(
@@ -1086,6 +1098,51 @@ def pay_pending_clear(user_id: int) -> None:
             "ON CONFLICT(user_id) DO UPDATE SET pending_plan=NULL, "
             "pending_method=NULL, ts=excluded.ts",
             (user_id, time.time()))
+        con.commit()
+    finally:
+        con.close()
+
+
+# ---------------- ожидания текстового ввода (17.12.2026) ----------------
+
+def pending_input_set(user_id: int, kind: str, platform: str | None = None,
+                      item_id: str | None = None) -> None:
+    """Запомнить, что ждём от пользователя текст (kind: 'pct' | 'city')."""
+    con = db()
+    try:
+        con.execute(
+            "INSERT INTO pending_inputs(user_id, kind, platform, item_id, ts) "
+            "VALUES(?,?,?,?,?) ON CONFLICT(user_id, kind) DO UPDATE SET "
+            "platform=excluded.platform, item_id=excluded.item_id, "
+            "ts=excluded.ts",
+            (user_id, kind, platform,
+             None if item_id is None else str(item_id), time.time()))
+        con.commit()
+    finally:
+        con.close()
+
+
+def pending_input_get(user_id: int, kind: str) -> dict | None:
+    """Ожидание ввода: {"platform", "id", "ts"} или None (TTL проверяет bot)."""
+    con = db()
+    try:
+        row = con.execute(
+            "SELECT platform, item_id, ts FROM pending_inputs "
+            "WHERE user_id=? AND kind=?",
+            (user_id, kind)).fetchone()
+    finally:
+        con.close()
+    if not row:
+        return None
+    return {"platform": row[0], "id": row[1], "ts": float(row[2])}
+
+
+def pending_input_clear(user_id: int, kind: str) -> None:
+    con = db()
+    try:
+        con.execute(
+            "DELETE FROM pending_inputs WHERE user_id=? AND kind=?",
+            (user_id, kind))
         con.commit()
     finally:
         con.close()

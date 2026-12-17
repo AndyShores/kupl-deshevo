@@ -20,6 +20,7 @@ import re
 import shutil
 import sys
 import tempfile
+import time
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -368,14 +369,14 @@ def main():
               and "5,5" in m.sent[0][0]
               and m.sent[0][1].get("reply_markup") is not None)
         check("после отказа ожидание числа сохранено (можно повторить)",
-              U in bot._PCT_INPUT)
+              store.pending_input_get(U, "pct") is not None)
         m = _Msg(U)
         m.text = "5,5"
         run(bot.on_text(m))
         check("повтор без кнопки: «5,5» → общий порог 5.5%",
               store.user_drop_pct_get(U) == 5.5
               and "5.5%" in m.sent[0][0] and "Готово" in m.sent[0][0]
-              and U not in bot._PCT_INPUT, m.sent)
+              and store.pending_input_get(U, "pct") is None, m.sent)
         q = cb("s:pctown:wb:734458915")
         m = _Msg(U)
         m.text = "7.5"
@@ -437,7 +438,8 @@ def main():
         check("s:cityedit: запрос города",
               "название города" in txt)
         kb_ok("s:cityedit", kw["reply_markup"], "s:city")
-        check("s:cityedit: включено ожидание города", U in bot._CITY_INPUT)
+        check("s:cityedit: включено ожидание города",
+              store.pending_input_get(U, "city") is not None)
         # смена города текстом (даже когда город уже был задан)
         m = _Msg(U)
         m.text = "Москва"
@@ -571,6 +573,97 @@ def main():
         q = cb("s:unknown")
         check("s:unknown: без правок и с ответом",
               q.answers and not q.message.edited)
+
+        # --- профиль бота: имя и описания с эмодзи (17.12.2026) ---
+        def has_emoji(s):
+            return any(ord(ch) >= 0x1F000 for ch in s)
+
+        check("профиль: имя/краткое описание/описание в лимитах Telegram",
+              len(config.BOT_PROFILE_NAME) <= 64
+              and len(config.BOT_PROFILE_SHORT_DESCRIPTION) <= 120
+              and len(config.BOT_PROFILE_DESCRIPTION) <= 512)
+        check("профиль: эмодзи в имени и обоих описаниях",
+              has_emoji(config.BOT_PROFILE_NAME)
+              and has_emoji(config.BOT_PROFILE_SHORT_DESCRIPTION)
+              and has_emoji(config.BOT_PROFILE_DESCRIPTION))
+        check("профиль: код верификации сохранён, 54-ФЗ нет",
+              "8fa4088b-4443-4d06-99dd-99b34b51f0d9"
+              in config.BOT_PROFILE_DESCRIPTION
+              and "54-ФЗ" not in config.BOT_PROFILE_DESCRIPTION
+              and "54-фз" not in config.BOT_PROFILE_DESCRIPTION)
+
+        class _ProfileBot:
+            def __init__(self, fail=None):
+                self.calls = []
+                self.fail = fail
+
+            async def set_my_name(self, **kw):
+                self.calls.append(("name", kw.get("name")))
+                if self.fail == "name":
+                    raise RuntimeError("boom")
+
+            async def set_my_short_description(self, **kw):
+                self.calls.append(("short_description",
+                                   kw.get("short_description")))
+
+            async def set_my_description(self, **kw):
+                self.calls.append(("description", kw.get("description")))
+
+        pb = _ProfileBot()
+        run(bot.apply_bot_profile(pb))
+        check("apply_bot_profile: ставит имя и оба описания",
+              pb.calls == [("name", config.BOT_PROFILE_NAME),
+                           ("short_description",
+                            config.BOT_PROFILE_SHORT_DESCRIPTION),
+                           ("description", config.BOT_PROFILE_DESCRIPTION)])
+        pb2 = _ProfileBot(fail="name")
+        run(bot.apply_bot_profile(pb2))
+        check("apply_bot_profile: сбой имени не мешает описаниям",
+              [c[0] for c in pb2.calls]
+              == ["name", "short_description", "description"])
+
+        # --- ожидания ввода порога/города в БД (переживают рестарт) ---
+        check("ожидания ввода: in-memory словарей больше нет",
+              not hasattr(bot, "_PCT_INPUT")
+              and not hasattr(bot, "_CITY_INPUT"))
+        U9 = 9009
+        q = _Query(U9, "s:pctown:g")
+        run(bot.on_start_cb(q))
+        row = store.pending_input_get(U9, "pct")
+        check("s:pctown:g: ожидание порога записано в БД",
+              row is not None and row["platform"] is None, row)
+        m = _Msg(U9)
+        m.text = "8,5"
+        run(bot.on_text(m))
+        check("ожидание порога из БД: «8,5» → 8.5% и запись удалена",
+              store.user_drop_pct_get(U9) == 8.5
+              and store.pending_input_get(U9, "pct") is None, m.sent)
+        U11 = 9011
+        q = _Query(U11, "s:cityedit")
+        run(bot.on_start_cb(q))
+        check("s:cityedit: ожидание города записано в БД",
+              store.pending_input_get(U11, "city") is not None)
+        m = _Msg(U11)
+        m.text = "Тверь"
+        run(bot.on_text(m))
+        check("ожидание города из БД: «Тверь» принят и запись удалена",
+              store.user_city_get(U11) == "Тверь"
+              and store.pending_input_get(U11, "city") is None)
+        U10 = 9010
+        store.pending_input_set(U10, "city")
+        con = store.db()
+        con.execute("UPDATE pending_inputs SET ts=? WHERE user_id=?",
+                    (time.time() - 10000, U10))
+        con.commit()
+        con.close()
+        m = _Msg(U10)
+        m.text = "Казань"
+        run(bot.on_text(m))
+        check("просроченное ожидание города (TTL) снято без смены города",
+              store.user_city_get(U10) is None
+              and store.pending_input_get(U10, "city") is None
+              and not any("Принял, город" in t for t, _ in m.sent),
+              m.sent)
     finally:
         bot._tariff_invoice_links = orig_invoice
         config.DB_FILE = orig_db
@@ -587,6 +680,10 @@ def main():
           and 'BotCommand(command="price"' not in src)
     check("main: старый длинный START_TEXT удалён",
           "твой помощник, который не даёт переплачивать" not in src)
+    check("main: профиль бота (имя/описания) применяется при старте",
+          "await apply_bot_profile(bot)" in src)
+    check("в bot.py нет in-memory словарей ожидания ввода",
+          "_PCT_INPUT:" not in src and "_CITY_INPUT:" not in src)
     check("в bot.py нет упоминаний 54-ФЗ (пользователю не показываем)",
           "54-ФЗ" not in src and "54-фз" not in src)
 

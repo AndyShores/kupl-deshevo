@@ -6,23 +6,13 @@ sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8", errors="repla
 import aiohttp
 from aiohttp_socks import ProxyConnector
 
+# Тексты профиля — единый источник в config.py (их же ставит bot.py при старте).
+from config import (BOT_PROFILE_DESCRIPTION as DESC,
+                    BOT_PROFILE_NAME as NAME,
+                    BOT_PROFILE_SHORT_DESCRIPTION as SHORT)
+
 PROXY = "socks5://127.0.0.1:10808"
 SECRETS = r"C:\Users\Andy\Documents\Проект по умолчанию\secrets\bots-tokens-2026-12.txt"
-
-NAME = "Купи дешевле — WB, Ozon, Авито"
-
-SHORT = ("Найду тот же товар дешевле на WB, Ozon и Авито, проверю отзывы "
-         "и подскажу: брать сейчас или подождать.")
-
-DESC = (
-    "Пришли ссылку на товар Wildberries, Ozon или объявление Авито — сравню "
-    "с другими продавцами и похожими объявлениями, проверю отзывы и признаки "
-    "скама, дам честный вердикт: брать, торговаться или подождать.\n\n"
-    "Умею: поиск лучшей цены по всем продавцам, риск-флаги отзывов, подбор "
-    "товара по запросу и слежение за ценой — сообщу, когда подешевеет.\n\n"
-    "Бесплатно и без регистрации.\n\n"
-    "8fa4088b-4443-4d06-99dd-99b34b51f0d9"
-)
 
 tok = None
 for line in open(SECRETS, encoding="utf-8"):

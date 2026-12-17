@@ -150,7 +150,7 @@ def main():
         # 4. Карта + ожидание города через кнопку «✏️ Изменить город»
         U2 = 2002
         store.pay_pending_set(U2, "pro5", "card")
-        bot._CITY_INPUT[U2] = bot.time.time()
+        store.pending_input_set(U2, "city")
         m = _Msg(U2)
         m.text = "buyer@example.com"
         run(bot.on_text(m))
@@ -158,13 +158,13 @@ def main():
               store.pay_prefs_get(U2)["email"] == "buyer@example.com"
               and calls[-1] == ("card", U2, "pro5", "buyer@example.com")
               and store.user_city_get(U2) is None
-              and U2 not in bot._CITY_INPUT, m.sent)
+              and store.pending_input_get(U2, "city") is None, m.sent)
         check("карта: в ответе нет «Принял, город»",
               m.sent and "картой" in m.sent[0][0]
               and "город" not in m.sent[0][0].lower(), m.sent)
 
         # 5. Без pending-оплаты e-mail не сохраняется городом (ожидание города)
-        bot._CITY_INPUT[U2] = bot.time.time()
+        store.pending_input_set(U2, "city")
         m = _Msg(U2)
         m.text = "other@example.com"
         run(bot.on_text(m))

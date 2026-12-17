@@ -1,21 +1,27 @@
 # -*- coding: utf-8 -*-
-"""Самотест стартового экрана (16.12.2026).
+"""Самотест кнопочного меню и стартового экрана (17.12.2026).
 
 Проверяет:
-  1) стартовое сообщение короткое, с корректным HTML и разворачивающимся
-     блоком команд (blockquote expandable, не скрывающий tg-spoiler);
-  2) инлайн-кнопки (5 шт., callback_data <= 64 байт) и их обработчики;
-  3) cmd_start/cmd_help отправляют новый экран с клавиатурой;
-  4) знакомство с городом (первый /start) не сломано;
-  5) тексты кнопок «Как это работает», «Примеры», «Команды», «Город»
-     не пустые, с корректным HTML; «Город» показывает город пользователя;
-  6) обработчик s:* зарегистрирован в main().
+  1) START_TEXT короткий, без команд и скрытых блоков, HTML корректен;
+  2) главное меню — 5 кнопок (как это работает, примеры, подписки и пороги,
+     город, тариф), callback_data уникальны и <= 64 байт;
+  3) на каждом экране есть навигация: «Назад»/«Главное меню», без
+     дублирования callback_data;
+  4) ни один экран не просит вводить команды (нет «/...»);
+  5) сценарии: подписки и пороги, общий/свой порог, своё значение числом,
+     отписка, город, тариф, устаревший callback s:pct;
+  6) знакомство с городом при первом /start не сломано;
+  7) регистрация обработчика s:* и меню команд только /start.
 """
 import asyncio
 import io
 import os
 import re
+import shutil
 import sys
+import tempfile
+from pathlib import Path
+from types import SimpleNamespace
 
 sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8",
                               errors="replace")
@@ -23,6 +29,8 @@ REPO = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, REPO)
 
 import bot  # noqa: E402
+import config  # noqa: E402
+import store  # noqa: E402
 
 FAILS = []
 CHECKS = 0
@@ -41,7 +49,6 @@ ALLOWED_TAGS = {"b", "i", "code", "blockquote"}
 
 
 def html_ok(text):
-    """Строгий разбор разрешённых Telegram-HTML тегов."""
     stack = []
     for t in re.findall(r"<[^>]*>", text):
         m = re.fullmatch(r"<(/?)([a-z-]+)(?:\s+([a-z]+))?>", t)
@@ -69,54 +76,74 @@ def html_ok(text):
     return True, ""
 
 
+def no_commands(text):
+    plain = re.sub(r"<[^>]+>", "", text)
+    return not re.search(r"(?<![\w<])/[а-яa-z]", plain, flags=re.I)
+
+
+def flat_buttons(kb):
+    return [b for row in kb.inline_keyboard for b in row]
+
+
+def kb_ok(name, kb, back_cb):
+    rows = kb.inline_keyboard
+    btns = flat_buttons(kb)
+    cbs = [b.callback_data for b in btns if b.callback_data]
+    check(name + ": callback_data <= 64 байт",
+          all(len(cb.encode("utf-8")) <= 64 for cb in cbs), cbs)
+    check(name + ": нет дублей callback_data", len(cbs) == len(set(cbs)), cbs)
+    check(name + ": подписи кнопок не пустые",
+          all((b.text or "").strip() for b in btns))
+    if back_cb is None:
+        return
+    nav = [b.callback_data for b in rows[-1]]
+    if back_cb == "s:home":
+        exp = ["s:home"]
+    else:
+        exp = [back_cb, "s:home"]
+    check(name + ": навигация " + str(exp), nav == exp, nav)
+
+
 # --- 1. Главный текст ---
-main_visible = bot.START_TEXT.split("<blockquote expandable>")[0]
-check("START_TEXT: разворачивающийся блок (blockquote expandable)",
-      "<blockquote expandable>" in bot.START_TEXT
-      and bot.START_TEXT.rstrip().endswith("</blockquote>"))
-check("START_TEXT: скрывающего tg-spoiler нет",
-      "<tg-spoiler>" not in bot.START_TEXT)
-check("START_TEXT: общий размер <= 1024", len(bot.START_TEXT) <= 1024,
+check("START_TEXT: размер <= 1024", len(bot.START_TEXT) <= 1024,
       len(bot.START_TEXT))
-check("START_TEXT: видимая часть <= 500", len(main_visible) <= 500,
-      len(main_visible))
 ok, why = html_ok(bot.START_TEXT)
 check("START_TEXT: HTML корректен", ok, why)
 for word in ("Wildberries", "Ozon", "Авито", "Яндекс Маркет"):
     check("START_TEXT: упомянут " + word, word in bot.START_TEXT)
-for cmd in ("/сравнить", "/цена", "/порог", "/мои_подписки", "/отписаться",
-            "/city", "/тариф", "/help"):
-    check("START_TEXT: команда " + cmd, cmd in bot.START_TEXT)
+check("START_TEXT: без команд и скрытых блоков",
+      no_commands(bot.START_TEXT)
+      and "<tg-spoiler>" not in bot.START_TEXT
+      and "<blockquote" not in bot.START_TEXT)
+check("старого блока команд нет", not hasattr(bot, "START_COMMANDS_TEXT"))
 
-# --- 2. Клавиатура ---
+# --- 2. Клавиатура главного меню ---
 kb = bot.start_kb()
 rows = kb.inline_keyboard
+flat = flat_buttons(kb)
 check("start_kb: 3 ряда", len(rows) == 3, len(rows))
-flat = [b for r in rows for b in r]
 check("start_kb: 5 кнопок", len(flat) == 5, len(flat))
-cbs = [b.callback_data for b in flat]
 check("start_kb: callback_data",
-      cbs == ["s:how", "s:ex", "s:cmd", "s:city", "s:pct"], cbs)
-check("start_kb: callback_data <= 64 байт",
-      all(cb and len(cb.encode("utf-8")) <= 64 for cb in cbs))
-check("start_kb: подписи не пустые", all((b.text or "").strip() for b in flat))
+      [b.callback_data for b in flat]
+      == ["s:how", "s:ex", "s:subs", "s:city", "s:tariff"])
+kb_ok("start_kb", kb, None)
 
-# --- 3. Тексты кнопок ---
-for name, text in (("how", bot.START_HOW_TEXT), ("ex", bot.START_EXAMPLES_TEXT),
-                   ("cmd", bot.START_COMMANDS_TEXT)):
+# --- 3. Тексты экранов ---
+for name, text in (("how", bot.START_HOW_TEXT),
+                   ("ex", bot.START_EXAMPLES_TEXT)):
     ok, why = html_ok(text)
     check("текст %s: HTML корректен" % name, ok, why)
     check("текст %s: не пустой" % name, 50 <= len(text) <= 1500, len(text))
-ok, why = html_ok(bot.START_HOW_TEXT)
-check("how: упомянуты 4 площадки и слежка",
+    check("текст %s: без команд" % name, no_commands(text))
+check("how: упомянуты 4 площадки, слежка и кнопки подписок",
       all(w in bot.START_HOW_TEXT for w in ("Wildberries", "Ozon", "Авито",
-                                            "Яндекс Маркет", "10%")))
-for cmd in ("/сравнить", "/цена", "/порог", "/мои_подписки", "/отписаться",
-            "/city", "/тариф", "/help"):
-    check("START_COMMANDS_TEXT: " + cmd, cmd in bot.START_COMMANDS_TEXT)
+                                            "Яндекс Маркет", "10%",
+                                            "Подписки и пороги")))
+check("ex: упомянуты примеры и подписки",
+      "734458915" in bot.START_EXAMPLES_TEXT
+      and "Подписки и пороги" in bot.START_EXAMPLES_TEXT)
 
 
-# --- 4. Сценарии с заглушками ---
 class _User:
     def __init__(self, uid):
         self.id = uid
@@ -125,21 +152,27 @@ class _User:
 class _Msg:
     def __init__(self, uid):
         self.from_user = _User(uid)
+        self.chat = SimpleNamespace(id=uid)
         self.sent = []
+        self.edited = []
 
     async def answer(self, text, **kw):
         self.sent.append((text, kw))
 
+    async def edit_text(self, text, **kw):
+        self.edited.append((text, kw))
+
 
 class _Query:
-    def __init__(self, uid, data, message):
+    def __init__(self, uid, data, message=None):
         self.from_user = _User(uid)
         self.data = data
-        self.message = message
-        self.answers = 0
+        self.message = message if message is not None else _Msg(uid)
+        self.bot = SimpleNamespace()
+        self.answers = []
 
     async def answer(self, *a, **k):
-        self.answers += 1
+        self.answers.append((a, k))
 
 
 def run(coro):
@@ -147,132 +180,297 @@ def run(coro):
 
 
 def main():
-    orig = {
-        "get": bot.store.user_city_get,
-        "asked": bot.store.user_city_asked,
-        "ask_set": bot.store.user_city_ask_set,
-        "log": bot.store.event_log,
-        "pct": bot.store.user_drop_pct_get,
-    }
-    state = {"city": None, "asked": False, "ask_calls": 0, "events": [],
-             "pct": 10.0}
+    orig_db = config.DB_FILE
+    tmpdir = tempfile.mkdtemp(prefix="startscreen_selftest_")
+    config.DB_FILE = Path(tmpdir) / "test.db"
+    store.init_db()
+    orig_invoice = bot._tariff_invoice_links
 
-    def city_get(uid):
-        return state["city"]
+    async def fake_invoice_links(b):
+        return {"pro5": "https://t.me/inv/pro5",
+                "unlim": "https://t.me/inv/unlim"}
 
-    def city_asked(uid):
-        return state["asked"]
-
-    def city_ask_set(uid):
-        state["ask_calls"] += 1
-        state["asked"] = True
-
-    def event_log(uid, name, **kw):
-        state["events"].append((uid, name, kw))
-
-    bot.store.user_city_get = city_get
-    bot.store.user_city_asked = city_asked
-    bot.store.user_city_ask_set = city_ask_set
-    bot.store.event_log = event_log
-    bot.store.user_drop_pct_get = lambda uid: state["pct"]
+    bot._tariff_invoice_links = fake_invoice_links
     try:
-        # /start: новый пользователь — короткий экран + вопрос о городе
-        m = _Msg(1001)
+        U = 1001
+        # /start: экран + вопрос о городе
+        m = _Msg(U)
         run(bot.cmd_start(m))
-        check("cmd_start: отправлено 2 сообщения (экран + город)",
-              len(m.sent) == 2, len(m.sent))
-        check("cmd_start: первое — START_TEXT", m.sent[0][0] == bot.START_TEXT)
-        check("cmd_start: клавиатура прикреплена",
-              isinstance(m.sent[0][1].get("reply_markup"), type(kb)))
-        check("cmd_start: parse_mode HTML",
-              str(m.sent[0][1].get("parse_mode")) == "HTML")
-        check("cmd_start: вопрос о городе задан", state["ask_calls"] == 1
-              and "городе" in m.sent[1][0])
-        check("cmd_start: событие start записано",
-              state["events"] and state["events"][0][1] == "start")
-
-        # /start: город уже известен — только экран, без повторного вопроса
-        state["city"], state["asked"], state["ask_calls"] = "Казань", False, 0
-        m = _Msg(1002)
+        check("cmd_start: 2 сообщения (экран + город)", len(m.sent) == 2,
+              len(m.sent))
+        check("cmd_start: первое — START_TEXT с меню",
+              m.sent[0][0] == bot.START_TEXT
+              and m.sent[0][1].get("reply_markup") == bot.start_kb())
+        check("cmd_start: вопрос о городе без команд",
+              "городе" in m.sent[1][0] and no_commands(m.sent[1][0]))
+        # ответ города текстом
+        m = _Msg(U)
+        m.text = "Казань"
+        run(bot.on_text(m))
+        check("on_text: город принят, есть кнопка в меню",
+              store.user_city_get(U) == "Казань"
+              and len(m.sent) == 1
+              and [b.callback_data for b in
+                   m.sent[0][1]["reply_markup"].inline_keyboard[-1]]
+              == ["s:home"])
+        # /start повторно — 1 сообщение
+        m = _Msg(U)
         run(bot.cmd_start(m))
         check("cmd_start повторно: 1 сообщение", len(m.sent) == 1)
-        check("cmd_start повторно: вопрос о городе не задан",
-              state["ask_calls"] == 0)
 
-        # /help — тот же экран с клавиатурой
-        m = _Msg(1003)
-        run(bot.cmd_help(m))
-        check("cmd_help: START_TEXT + клавиатура",
-              len(m.sent) == 1 and m.sent[0][0] == bot.START_TEXT
-              and isinstance(m.sent[0][1].get("reply_markup"), type(kb)))
-
-        # кнопки
-        expect = {
-            "s:how": bot.START_HOW_TEXT,
-            "s:ex": bot.START_EXAMPLES_TEXT,
-            "s:cmd": bot.START_COMMANDS_TEXT,
-        }
-        for data, text in expect.items():
-            msg = _Msg(1004)
-            q = _Query(1004, data, msg)
+        # главное меню и верхние экраны
+        def cb(data, msg=None):
+            q = _Query(U, data, msg)
             run(bot.on_start_cb(q))
-            check("callback %s: ответ + сообщение" % data,
-                  q.answers == 1 and len(msg.sent) == 1
-                  and msg.sent[0][0] == text)
+            return q
 
-        # город: подставляется из store (с экранированием HTML)
-        state["city"] = "Санкт-Петербург"
-        msg = _Msg(1005)
-        q = _Query(1005, "s:city", msg)
-        run(bot.on_start_cb(q))
-        check("callback s:city: показан город",
-              q.answers == 1 and len(msg.sent) == 1
-              and "Санкт-Петербург" in msg.sent[0][0]
-              and "/city" in msg.sent[0][0])
+        q = cb("s:home")
+        check("s:home: главное меню отредактировано",
+              q.message.edited and q.message.edited[-1][0] == bot.START_TEXT
+              and q.message.edited[-1][1]["reply_markup"] == bot.start_kb())
+        for data, exp_text, back in (
+                ("s:how", bot.START_HOW_TEXT, "s:home"),
+                ("s:ex", bot.START_EXAMPLES_TEXT, "s:home")):
+            q = cb(data)
+            txt, kw = q.message.edited[-1]
+            check("%s: текст и навигация" % data,
+                  txt == exp_text and q.answers)
+            kb_ok(data, kw["reply_markup"], back)
 
-        # город не задан — DEFAULT_CITY
-        state["city"] = None
-        msg = _Msg(1006)
-        q = _Query(1006, "s:city", msg)
-        run(bot.on_start_cb(q))
-        check("callback s:city: DEFAULT_CITY при пустом городе",
-              len(msg.sent) == 1 and bot.config.DEFAULT_CITY in msg.sent[0][0])
+        # подписки: пусто
+        q = cb("s:subs")
+        txt, kw = q.message.edited[-1]
+        check("s:subs (пусто): сообщение и навигация",
+              "Подписок пока нет" in txt and no_commands(txt))
+        kb_ok("s:subs(пусто)", kw["reply_markup"], "s:home")
+        check("s:subs(пусто): нет кнопки отписки от всех",
+              all(b.callback_data != "s:unsuball"
+                  for b in flat_buttons(kw["reply_markup"])))
 
-        # экранирование HTML в названии города
-        state["city"] = "<script>"
-        msg = _Msg(1007)
-        q = _Query(1007, "s:city", msg)
-        run(bot.on_start_cb(q))
-        ok, why = html_ok(msg.sent[0][0]) if msg.sent else (False, "нет текста")
-        check("callback s:city: HTML экранирован", ok, why)
+        # добавляем подписки на 4 площадках
+        store.watch_add(U, 734458915, 100000)
+        store.ozon_watch_add(U, 12345, 200000)
+        store.avito_watch_add(U, 555, "https://avito.ru/x_555", 300000)
+        store.yandex_watch_add(U, "777", "https://market.yandex.ru/card/777",
+                               400000)
+        q = cb("s:pct")  # устаревший callback старого меню
+        txt, kw = q.message.edited[-1]
+        btns = flat_buttons(kw["reply_markup"])
+        cbs = [b.callback_data for b in btns]
+        check("s:pct (старая кнопка): открывает «Подписки и пороги»",
+              "Подписки и пороги" in txt)
+        check("s:subs: кнопка общего порога + 4 подписки + отписка",
+              "s:pctg" in cbs
+              and all(c in cbs for c in (
+                  "s:sub:wb:734458915", "s:sub:oz:12345",
+                  "s:sub:av:555", "s:sub:ym:777", "s:unsuball")), cbs)
+        check("s:subs: подписи с действующим порогом",
+              any("WB 734458915 · 10%" in b.text for b in btns))
+        kb_ok("s:subs", kw["reply_markup"], "s:home")
+        check("s:subs: без команд", no_commands(txt))
 
-        # порог цены: показывается текущий порог пользователя
-        state["pct"] = 15.0
-        msg = _Msg(1009)
-        q = _Query(1009, "s:pct", msg)
-        run(bot.on_start_cb(q))
-        check("callback s:pct: показан порог 15%",
-              q.answers == 1 and len(msg.sent) == 1
-              and "15%" in msg.sent[0][0] and "/порог" in msg.sent[0][0])
+        # общий порог: пресеты, своё значение, сброс
+        q = cb("s:pctg")
+        txt, kw = q.message.edited[-1]
+        cbs = [b.callback_data for b in flat_buttons(kw["reply_markup"])]
+        check("s:pctg: пресеты + своё значение",
+              all(f"s:pctset:g:{p}" in cbs
+                  for p in config.WATCH_DROP_PCT_PRESETS)
+              and "s:pctown:g" in cbs)
+        check("s:pctg: нет кнопки сброса при стандарте",
+              "s:pctrst:g" not in cbs)
+        kb_ok("s:pctg", kw["reply_markup"], "s:subs")
+        check("s:pctg: без команд", no_commands(txt))
+        q = cb("s:pctset:g:15")
+        txt, kw = q.message.edited[-1]
+        cbs = [b.callback_data for b in flat_buttons(kw["reply_markup"])]
+        check("s:pctset:g:15: общий порог 15 и показан ✓",
+              store.user_drop_pct_get(U) == 15.0
+              and "15%" in txt and "✓ 15%" in [b.text for b in
+                                               flat_buttons(kw["reply_markup"])])
+        check("s:pctg: появилась кнопка сброса к стандарту",
+              "s:pctrst:g" in cbs)
+        q = cb("s:pctset:g:0")
+        check("s:pctset:g:0: отказ, порог не изменён",
+              store.user_drop_pct_get(U) == 15.0 and q.answers)
+        q = cb("s:pctset:g:91")
+        check("s:pctset:g:91: отказ", store.user_drop_pct_get(U) == 15.0)
+        q = cb("s:pctset:g:abc")
+        check("s:pctset:g:abc: отказ", store.user_drop_pct_get(U) == 15.0)
+        q = cb("s:pctrst:g")
+        check("s:pctrst:g: сброс к стандарту 10",
+              store.user_drop_pct_get(U) == 10.0)
 
-        # неизвестный callback s:* — просто подтверждаем, ничего не шлём
-        msg = _Msg(1008)
-        q = _Query(1008, "s:unknown", msg)
-        run(bot.on_start_cb(q))
-        check("callback s:unknown: без сообщения", q.answers == 1
-              and not msg.sent)
+        # экран подписки WB
+        q = cb("s:sub:wb:734458915")
+        txt, kw = q.message.edited[-1]
+        cbs = [b.callback_data for b in flat_buttons(kw["reply_markup"])]
+        check("s:sub:wb: карточка подписки (база, порог, кнопки)",
+              "734458915" in txt and "База:" in txt and "10%" in txt
+              and all(c in cbs for c in (
+                  "s:pctset:wb:734458915:5", "s:pctown:wb:734458915",
+                  "s:unsub:wb:734458915")))
+        check("s:sub:wb: нет кнопки снятия своего порога, пока порог общий",
+              "s:pctrst:wb:734458915" not in cbs)
+        kb_ok("s:sub:wb", kw["reply_markup"], "s:subs")
+        check("s:sub:wb: без команд", no_commands(txt))
+        q = cb("s:pctset:wb:734458915:5")
+        txt, kw = q.message.edited[-1]
+        cbs = [b.callback_data for b in flat_buttons(kw["reply_markup"])]
+        rows = [w for w in store.watch_list() if w["nm"] == 734458915]
+        check("s:pctset:wb:5: свой порог 5 у подписки, общий не тронут",
+              rows and rows[0]["drop_pct"] == 5.0
+              and store.user_drop_pct_get(U) == 10.0)
+        check("s:sub:wb: показан свой порог и кнопка снятия",
+              "5%" in txt and "(свой)" in txt
+              and "s:pctrst:wb:734458915" in cbs)
+        q = cb("s:subs")
+        txt, kw = q.message.edited[-1]
+        check("s:subs: подпись WB показывает 5% (свой)",
+              any("WB 734458915 · 5% (свой)" in b.text
+                  for b in flat_buttons(kw["reply_markup"])))
+        q = cb("s:pctrst:wb:734458915")
+        rows = [w for w in store.watch_list() if w["nm"] == 734458915]
+        check("s:pctrst:wb: снят свой порог → снова общий 10",
+              rows[0]["drop_pct"] is None
+              and "10%" in q.message.edited[-1][0])
+
+        # своё значение числом: общий и подписка
+        q = cb("s:pctown:g")
+        txt, kw = q.message.edited[-1]
+        check("s:pctown:g: запрос числа с навигацией",
+              "целое число" in txt and "Например: 12" in txt)
+        kb_ok("s:pctown:g", kw["reply_markup"], "s:pctg")
+        m = _Msg(U)
+        m.text = "12"
+        run(bot.on_text(m))
+        check("своё значение общего порога текстом: 12%",
+              store.user_drop_pct_get(U) == 12.0
+              and len(m.sent) == 1 and "12%" in m.sent[0][0]
+              and m.sent[0][1].get("reply_markup") is not None)
+        q = cb("s:pctown:wb:734458915")
+        txt, kw = q.message.edited[-1]
+        kb_ok("s:pctown:wb", kw["reply_markup"], "s:sub:wb:734458915")
+        m = _Msg(U)
+        m.text = "7"
+        run(bot.on_text(m))
+        rows = [w for w in store.watch_list() if w["nm"] == 734458915]
+        check("своё значение подписки текстом: 7%",
+              rows[0]["drop_pct"] == 7.0 and "7%" in m.sent[0][0])
+        q = cb("s:pctown:g")
+        m = _Msg(U)
+        m.text = "abc"
+        run(bot.on_text(m))
+        check("нечисловое своё значение: отказ, порог не изменён",
+              store.user_drop_pct_get(U) == 12.0
+              and "целое число" in m.sent[0][0]
+              and m.sent[0][1].get("reply_markup") is not None)
+
+        # отписка одной подписки (Авито)
+        q = cb("s:unsub:av:555")
+        txt, kw = q.message.edited[-1]
+        check("s:unsub:av:555: убрана только подписка Авито",
+              not store.avito_watch_get(U, 555)
+              and [w["nm"] for w in store.watch_list()] == [734458915]
+              and "Подписка убрана" in txt)
+        kb_ok("s:unsub:av", kw["reply_markup"], "s:home")
+        # отписка от всех: подтверждение → да
+        q = cb("s:unsuball")
+        txt, kw = q.message.edited[-1]
+        cbs = [b.callback_data for b in flat_buttons(kw["reply_markup"])]
+        check("s:unsuball: подтверждение с кнопкой «Да»",
+              "3" in txt and "s:unsuball_yes" in cbs)
+        kb_ok("s:unsuball", kw["reply_markup"], "s:subs")
+        q = cb("s:unsuball_yes")
+        txt, kw = q.message.edited[-1]
+        check("s:unsuball_yes: все подписки убраны",
+              not store.watch_list() and not store.ozon_watch_list()
+              and not store.avito_watch_list()
+              and not store.yandex_watch_list()
+              and "Убрал подписок: 3" in txt)
+        kb_ok("s:unsuball_yes", kw["reply_markup"], "s:home")
+
+        # город
+        q = cb("s:city")
+        txt, kw = q.message.edited[-1]
+        cbs = [b.callback_data for b in flat_buttons(kw["reply_markup"])]
+        check("s:city: текущий город и кнопка изменения",
+              "Казань" in txt and "s:cityedit" in cbs and no_commands(txt))
+        kb_ok("s:city", kw["reply_markup"], "s:home")
+        q = cb("s:cityedit")
+        txt, kw = q.message.edited[-1]
+        check("s:cityedit: запрос города",
+              "название города" in txt)
+        kb_ok("s:cityedit", kw["reply_markup"], "s:city")
+        check("s:cityedit: включено ожидание города", U in bot._CITY_INPUT)
+        # смена города текстом (даже когда город уже был задан)
+        m = _Msg(U)
+        m.text = "Москва"
+        run(bot.on_text(m))
+        check("on_text после кнопки «Изменить город»: город обновлён",
+              store.user_city_get(U) == "Москва"
+              and "Москва" in m.sent[0][0]
+              and m.sent[0][1].get("reply_markup") is not None)
+        q = cb("s:cityedit")
+        m = _Msg(U)
+        m.text = "12345"
+        run(bot.on_text(m))
+        check("on_text: не город — отказ с кнопками",
+              store.user_city_get(U) == "Москва"
+              and "не название города" in m.sent[0][0]
+              and [b.callback_data for b in
+                   m.sent[0][1]["reply_markup"].inline_keyboard[-1]]
+              == ["s:city", "s:home"])
+
+        # тариф
+        q = cb("s:tariff")
+        txt, kw = q.message.edited[-1]
+        btns = flat_buttons(kw["reply_markup"])
+        check("s:tariff: экран тарифа с кнопками оплаты и навигацией в меню",
+              "Тарифы" in txt and any(b.url for b in btns)
+              and [b.callback_data for b in
+                   kw["reply_markup"].inline_keyboard[-1]] == ["s:home"])
+        check("s:tariff: без команд", no_commands(txt))
+
+        # устаревшие команды открывают кнопочные экраны
+        m = _Msg(U)
+        run(bot.cmd_threshold(m, SimpleNamespace(args=None)))
+        check("cmd_threshold (устар.): кнопочный экран подписок",
+              len(m.sent) == 1 and "Подписки и пороги" in m.sent[0][0]
+              and m.sent[0][1].get("reply_markup") is not None)
+        m = _Msg(U)
+        run(bot.cmd_mysubs(m))
+        check("cmd_mysubs (устар.): кнопочный экран подписок",
+              len(m.sent) == 1 and "Подписки и пороги" in m.sent[0][0])
+        m = _Msg(U)
+        run(bot.cmd_help(m))
+        check("cmd_help: START_TEXT + меню",
+              len(m.sent) == 1 and m.sent[0][0] == bot.START_TEXT
+              and m.sent[0][1].get("reply_markup") == bot.start_kb())
+
+        # старые кнопки из ранее отправленных сообщений
+        q = cb("s:cmd")
+        check("s:cmd (старая кнопка «Команды»): открывает главное меню",
+              q.message.edited and q.message.edited[-1][0] == bot.START_TEXT)
+
+        # неизвестный callback
+        q = cb("s:unknown")
+        check("s:unknown: без правок и с ответом",
+              q.answers and not q.message.edited)
     finally:
-        bot.store.user_city_get = orig["get"]
-        bot.store.user_city_asked = orig["asked"]
-        bot.store.user_city_ask_set = orig["ask_set"]
-        bot.store.event_log = orig["log"]
-        bot.store.user_drop_pct_get = orig["pct"]
+        bot._tariff_invoice_links = orig_invoice
+        config.DB_FILE = orig_db
+        shutil.rmtree(tmpdir, ignore_errors=True)
 
-    # --- 5. Регистрация обработчика в main() ---
+    # --- регистрация и список команд ---
     src = open(os.path.join(REPO, "bot.py"), encoding="utf-8").read()
     check("main: on_start_cb зарегистрирован",
           'dp.callback_query.register(on_start_cb, F.data.startswith("s:"))'
           in src)
+    check("main: в меню команд Telegram только /start",
+          'BotCommand(command="start"' in src
+          and 'BotCommand(command="threshold"' not in src
+          and 'BotCommand(command="price"' not in src)
     check("main: старый длинный START_TEXT удалён",
           "твой помощник, который не даёт переплачивать" not in src)
 

@@ -1,15 +1,20 @@
 # -*- coding: utf-8 -*-
-"""Самотест регулируемого порога слежения за ценой (16.12.2026).
+"""Самотест порога снижения цены и подписок (17.12.2026, кнопочный UI).
 
 Проверяет:
-  1) миграцию user_prefs (watch_drop_pct) на старой БД + идемпотентность;
-  2) store.user_drop_pct_get/set: стандарт 10%, персональный порог, сброс,
+  1) миграцию user_prefs.watch_drop_pct и drop_pct в 4 watch-таблицах
+     на старой БД + идемпотентность init_db;
+  2) store.user_drop_pct_get/set: стандарт 10%, свой порог, сброс,
      независимость от города и других пользователей;
-  3) команду /порог: показ, установку, границы 1..90, отказ на мусор, сброс;
-  4) чистую функцию _watch_should_notify (граница порога, разные пороги);
-  5) watch_loop использует персональный порог на всех 4 площадках;
-  6) подтверждения /цена и /мои_подписки показывают порог пользователя;
-  7) регистрация команды и BotCommand threshold.
+  3) store.watch_drop_pct_set: свой порог на подписку (WB/Ozon/Авито/ЯМ),
+     сброс, чужая подписка не меняется, повторная подписка сохраняет порог;
+  4) приоритет _sub_threshold_pct: подписка → общий → стандарт; fallback
+     при сбое БД;
+  5) границы _watch_should_notify;
+  6) подтверждение /цена показывает действующий порог подписки и кнопки
+     «Порог подписки» / «Главное меню» (без команд в тексте);
+  7) watch_loop использует порог подписки на всех 4 площадках;
+  8) экран подписок — без команд, кнопка отписки/порога на месте.
 """
 import asyncio
 import io
@@ -61,6 +66,12 @@ def run(coro):
     return asyncio.run(coro)
 
 
+def no_commands(text):
+    import re
+    plain = re.sub(r"<[^>]+>", "", text)
+    return not re.search(r"(?<![\w<])/[а-яa-z]", plain, flags=re.I)
+
+
 def main():
     orig_db = config.DB_FILE
     tmpdir = tempfile.mkdtemp(prefix="threshold_selftest_")
@@ -73,7 +84,6 @@ def main():
             "city_asked INTEGER NOT NULL DEFAULT 0)")
         con.execute("INSERT INTO user_prefs(user_id, city, city_asked) "
                     "VALUES(1,'Казань',0)")
-        # старая таблица watches без колонки drop_pct
         con.execute(
             "CREATE TABLE watches(id INTEGER PRIMARY KEY AUTOINCREMENT, "
             "user_id INTEGER NOT NULL, nm INTEGER NOT NULL, "
@@ -93,7 +103,7 @@ def main():
         wcols = [r[1] for r in con.execute(
             "PRAGMA table_info(watches)").fetchall()]
         con.close()
-        check("миграция: добавлена колонка watch_drop_pct",
+        check("миграция: добавлена колонка user_prefs.watch_drop_pct",
               "watch_drop_pct" in cols, cols)
         check("миграция: в watches добавлена колонка drop_pct",
               "drop_pct" in wcols, wcols)
@@ -110,16 +120,20 @@ def main():
         check("миграция идемпотентна (повторный init_db без ошибок)", True)
         check("стандарт по умолчанию = 10%",
               float(config.WATCH_DROP_PCT) == 10.0, config.WATCH_DROP_PCT)
+        check("пресеты порога заданы и целые/в диапазоне",
+              len(config.WATCH_DROP_PCT_PRESETS) >= 2
+              and all(config.WATCH_DROP_PCT_MIN <= p <= config.WATCH_DROP_PCT_MAX
+                      for p in config.WATCH_DROP_PCT_PRESETS),
+              config.WATCH_DROP_PCT_PRESETS)
 
-        # --- 2. store: персональный порог ---
+        # --- 2. store: порог пользователя ---
         config.DB_FILE = Path(tmpdir) / "main.db"
         store.init_db()
         U1, U2, U3 = 424242, 424243, 424244
         check("новый пользователь: порог 10%",
               store.user_drop_pct_get(U1) == 10.0)
         store.user_drop_pct_set(U1, 15)
-        check("установка порога 15%",
-              store.user_drop_pct_get(U1) == 15.0)
+        check("установка порога 15%", store.user_drop_pct_get(U1) == 15.0)
         store.user_city_set(U1, "Москва")
         check("город не сбрасывает порог",
               store.user_drop_pct_get(U1) == 15.0
@@ -138,63 +152,80 @@ def main():
         check("сброс к стандарту (None)",
               store.user_drop_pct_get(U1) == 10.0)
 
-        # --- 3. Команда /порог ---
-        m = _Msg(U1)
-        run(bot.cmd_threshold(m, SimpleNamespace(args=None)))
-        check("/порог без аргумента: показан текущий 10%",
-              len(m.sent) == 1 and "10%" in m.sent[0][0]
-              and "сброс" in m.sent[0][0])
-        m = _Msg(U1)
-        run(bot.cmd_threshold(m, SimpleNamespace(args="")))
-        check("/порог с пустым args: показывает порог",
-              len(m.sent) == 1 and "10%" in m.sent[0][0])
-        m = _Msg(U1)
-        run(bot.cmd_threshold(m, SimpleNamespace(args="15")))
-        check("/порог 15: сохранён",
-              store.user_drop_pct_get(U1) == 15.0
-              and "15%" in m.sent[0][0])
-        m = _Msg(U1)
-        run(bot.cmd_threshold(m, SimpleNamespace(args="0")))
-        check("/порог 0: отказ, порог не изменён",
-              store.user_drop_pct_get(U1) == 15.0
-              and "от 1 до 90" in m.sent[0][0])
-        m = _Msg(U1)
-        run(bot.cmd_threshold(m, SimpleNamespace(args="91")))
-        check("/порог 91: отказ",
-              store.user_drop_pct_get(U1) == 15.0)
-        m = _Msg(U1)
-        run(bot.cmd_threshold(m, SimpleNamespace(args="abc")))
-        check("/порог abc: отказ",
-              store.user_drop_pct_get(U1) == 15.0)
-        m = _Msg(U1)
-        run(bot.cmd_threshold(m, SimpleNamespace(args="7.5")))
-        check("/порог 7.5: отказ (только целое)",
-              store.user_drop_pct_get(U1) == 15.0)
-        m = _Msg(U1)
-        run(bot.cmd_threshold(m, SimpleNamespace(args="-5")))
-        check("/порог -5: отказ",
-              store.user_drop_pct_get(U1) == 15.0)
-        m = _Msg(U1)
-        run(bot.cmd_threshold(m, SimpleNamespace(args="1")))
-        check("/порог 1: нижняя граница принята",
-              store.user_drop_pct_get(U1) == 1.0)
-        m = _Msg(U1)
-        run(bot.cmd_threshold(m, SimpleNamespace(args="90")))
-        check("/порог 90: верхняя граница принята",
-              store.user_drop_pct_get(U1) == 90.0)
-        m = _Msg(U1)
-        run(bot.cmd_threshold(m, SimpleNamespace(args="сброс")))
-        check("/порог сброс: стандарт 10%",
-              store.user_drop_pct_get(U1) == 10.0
-              and "10%" in m.sent[0][0])
+        # --- 3. Порог на конкретную подписку (store) ---
+        store.user_drop_pct_set(U1, 8)
+        store.watch_add(U1, 734458915, 100000)
+        store.ozon_watch_add(U1, 12345, 200000)
+        store.avito_watch_add(U1, 555, "https://avito.ru/1", 300000)
+        store.yandex_watch_add(U1, "777", "https://market.yandex.ru/1",
+                               400000)
+        store.watch_add(U2, 999, 50000)
+        check("watch_drop_pct_set WB: 5",
+              store.watch_drop_pct_set(U1, "wb", "734458915", 5) == 1
+              and [w for w in store.watch_list()
+                   if w["user_id"] == U1 and w["nm"] == 734458915][0][
+                       "drop_pct"] == 5.0)
+        check("watch_drop_pct_set Ozon: 20",
+              store.watch_drop_pct_set(U1, "ozon", "12345", 20) == 1
+              and [w for w in store.ozon_watch_list()
+                   if w["user_id"] == U1 and w["sku"] == 12345][0][
+                       "drop_pct"] == 20.0)
+        check("watch_drop_pct_set Авито: 15",
+              store.watch_drop_pct_set(U1, "avito", "555", 15) == 1
+              and store.avito_watch_get(U1, 555)["drop_pct"] == 15.0)
+        check("watch_drop_pct_set ЯМ: 25",
+              store.watch_drop_pct_set(U1, "yandex", "777", 25) == 1
+              and store.yandex_watch_get(U1, "777")["drop_pct"] == 25.0)
+        check("общий порог пользователя не изменился",
+              store.user_drop_pct_get(U1) == 8.0)
+        check("чужая подписка не меняется",
+              store.watch_drop_pct_set(U1, "wb", "999", 7) == 0
+              and [w for w in store.watch_list()
+                   if w["user_id"] == U2 and w["nm"] == 999][0][
+                       "drop_pct"] is None)
+        store.watch_add(U1, 734458915, 90000)
+        wb_row = [w for w in store.watch_list()
+                  if w["user_id"] == U1 and w["nm"] == 734458915][0]
+        check("повторная подписка сохраняет свой порог и обновляет базу",
+              wb_row["drop_pct"] == 5.0 and wb_row["base_price_u"] == 90000)
+        store.watch_drop_pct_set(U1, "wb", "734458915", None)
+        wb_row = [w for w in store.watch_list()
+                  if w["user_id"] == U1 and w["nm"] == 734458915][0]
+        check("сброс своего порога (None) → действует общий",
+              wb_row["drop_pct"] is None
+              and bot._sub_threshold_pct(U1, wb_row["drop_pct"]) == 8.0)
+        store.watch_drop_pct_set(U1, "wb", "734458915", 5)
 
-        # --- 4. Чистая функция проверки порога ---
+        # --- 4. Приоритет и fallback ---
+        check("_sub_threshold_pct: свой порог подписки приоритетнее общего",
+              bot._sub_threshold_pct(U1, 5.0) == 5.0
+              and bot._sub_threshold_pct(U1, None) == 8.0)
+        check("_watch_pct_info: свой порог WB = (5%, True)",
+              bot._watch_pct_info(U1, "wb", 734458915) == (5.0, True))
+        check("_watch_pct_info: общий порог Ozon = (20%, True)",
+              bot._watch_pct_info(U1, "ozon", 12345) == (20.0, True))
+        store.watch_drop_pct_set(U1, "ozon", "12345", None)
+        check("_watch_pct_info после сброса = (8%, False)",
+              bot._watch_pct_info(U1, "ozon", 12345) == (8.0, False))
+
+        def _boom(uid):
+            raise RuntimeError("db down")
+
+        orig_get = store.user_drop_pct_get
+        store.user_drop_pct_get = _boom
+        try:
+            check("сбой БД: _drop_threshold_pct отдаёт стандарт 10%",
+                  bot._drop_threshold_pct(U2) == 10.0)
+            check("сбой БД: _sub_threshold_pct со своим порогом не падает",
+                  bot._sub_threshold_pct(U2, 5.0) == 5.0)
+        finally:
+            store.user_drop_pct_get = orig_get
+
+        # --- 5. Границы _watch_should_notify ---
         check("граница 10%: 900 от 1000 → True",
               bot._watch_should_notify(900, 1000, 10) is True)
         check("10%: 901 от 1000 → False",
               bot._watch_should_notify(901, 1000, 10) is False)
-        check("10%: 850 от 1000 → True",
-              bot._watch_should_notify(850, 1000, 10) is True)
         check("5%: 950 от 1000 → True",
               bot._watch_should_notify(950, 1000, 5) is True)
         check("5%: 951 от 1000 → False",
@@ -207,33 +238,10 @@ def main():
               bot._watch_should_notify(100, 0, 10) is False)
         check("нулевая цена → False",
               bot._watch_should_notify(0, 1000, 10) is False)
-        store.user_drop_pct_set(U2, 8)
-        pct_u2 = bot._drop_threshold_pct(U2)
-        check("_drop_threshold_pct читает персональный порог",
-              pct_u2 == 8.0)
-        check("порог 8%: 920 от 1000 срабатывает (при 10% — нет)",
-              bot._watch_should_notify(920, 1000, pct_u2) is True
-              and bot._watch_should_notify(920, 1000, 10) is False)
-        check("порог 8%: 930 от 1000 не срабатывает",
-              bot._watch_should_notify(930, 1000, pct_u2) is False)
 
-        def _boom(uid):
-            raise RuntimeError("db down")
-
-        orig_get = store.user_drop_pct_get
-        store.user_drop_pct_get = _boom
-        try:
-            check("сбой БД: _drop_threshold_pct отдаёт стандарт 10%",
-                  bot._drop_threshold_pct(U2) == 10.0)
-        finally:
-            store.user_drop_pct_get = orig_get
-
-        # --- 5. Подтверждение /цена показывает порог ---
-        orig = {
-            "card": bot.wb_api.card, "pick": bot._pick_price,
-            "gate": bot._tariff_gate, "wadd": bot.store.watch_add,
-            "log": bot.store.event_log, "wkb": bot.buy_watch_kb,
-        }
+        # --- 6. Подтверждение /цена: действующий порог и кнопки ---
+        orig = {"card": bot.wb_api.card, "pick": bot._pick_price,
+                "gate": bot._tariff_gate}
 
         async def fake_card(nm):
             return {"name": "Тестовый товар"}, None
@@ -241,171 +249,51 @@ def main():
         bot.wb_api.card = fake_card
         bot._pick_price = lambda nm, cd: 100000
         bot._tariff_gate = lambda uid: (True, 0, 0)
-        bot.store.watch_add = lambda uid, nm, price_u: True
-        bot.store.event_log = lambda *a, **k: None
-        bot.buy_watch_kb = lambda nm, subscribed=False: None
         try:
             store.user_drop_pct_set(U1, 8)
+            store.watch_drop_pct_set(U1, "wb", "734458915", None)
             m = _Msg(U1)
             run(bot.cmd_price(m, SimpleNamespace(args="734458915")))
-            check("cmd_price: в подтверждении порог 8%",
-                  len(m.sent) == 1 and "8%" in m.sent[0][0]
-                  and "/порог" in m.sent[0][0], m.sent)
+            kb = m.sent[0][1].get("reply_markup")
+            cbs = [b.callback_data for row in kb.inline_keyboard for b in row]
+            check("cmd_price: в подтверждении общий порог 8% без команд",
+                  "8%" in m.sent[0][0]
+                  and no_commands(m.sent[0][0]), m.sent[0][0])
+            check("cmd_price: кнопки «Порог подписки» и «Главное меню»",
+                  cbs == ["s:sub:wb:734458915", "s:home"], cbs)
+            store.watch_drop_pct_set(U1, "wb", "734458915", 5)
+            m = _Msg(U1)
+            run(bot.cmd_price(m, SimpleNamespace(args="734458915")))
+            check("cmd_price: подтверждение показывает свой порог 5%",
+                  "5%" in m.sent[0][0] and "свой порог" in m.sent[0][0],
+                  m.sent[0][0])
         finally:
             bot.wb_api.card = orig["card"]
             bot._pick_price = orig["pick"]
             bot._tariff_gate = orig["gate"]
-            bot.store.watch_add = orig["wadd"]
-            bot.store.event_log = orig["log"]
-            bot.buy_watch_kb = orig["wkb"]
 
-        # --- 6. /мои_подписки показывает порог ---
-        m = _Msg(U1)
-        run(bot.cmd_mysubs(m))
-        check("cmd_mysubs: строка порога 8%",
-              len(m.sent) == 1
-              and "Порог снижения цены: 8%" in m.sent[0][0], m.sent)
+        # --- 7. Экраны без команд и с навигацией ---
+        txt, kb = bot._screen_subs(U1)
+        check("_screen_subs: без команд", no_commands(txt))
+        btns = [b for row in kb.inline_keyboard for b in row]
+        texts = " ".join(b.text for b in btns)
+        check("_screen_subs: подписи показывают свой и общий порог",
+              "5% (свой)" in texts and "8%" in texts, texts)
+        nav = [b.callback_data for b in kb.inline_keyboard[-1]]
+        check("_screen_subs: навигация назад в главное меню",
+              nav == ["s:home"], nav)
+        txt, kb = bot._screen_pctg(U1)
+        check("_screen_pctg: без команд, есть навигация [s:subs, s:home]",
+              no_commands(txt)
+              and [b.callback_data for b in kb.inline_keyboard[-1]]
+              == ["s:subs", "s:home"])
+        res = bot._screen_sub(U1, "avito", 555)
+        check("_screen_sub: экран подписки с навигацией",
+              res and no_commands(res[0])
+              and [b.callback_data for b in res[1].inline_keyboard[-1]]
+              == ["s:subs", "s:home"])
 
-        # --- 6b. Порог на конкретную подписку ---
-        check("_sub_threshold_pct: свой порог подписки приоритетнее общего",
-              bot._sub_threshold_pct(U1, 5.0) == 5.0
-              and bot._sub_threshold_pct(U1, None) == 8.0)
-        store.watch_add(U1, 734458915, 100000)
-        store.ozon_watch_add(U1, 12345, 200000)
-        store.avito_watch_add(U1, 555, "https://avito.ru/1", 300000)
-        store.yandex_watch_add(U1, "777", "https://market.yandex.ru/1",
-                               400000)
-        store.watch_add(U2, 999, 50000)
-        m = _Msg(U1)
-        run(bot.cmd_threshold(m, SimpleNamespace(args="5 734458915")))
-        wb_row = [w for w in store.watch_list()
-                  if w["user_id"] == U1 and w["nm"] == 734458915][0]
-        check("подписка WB: /порог 5 <артикул> → drop_pct=5",
-              wb_row["drop_pct"] == 5.0 and "5%" in m.sent[0][0], wb_row)
-        check("общий порог пользователя не изменился",
-              store.user_drop_pct_get(U1) == 8.0)
-        check("_sub_threshold_pct для подписки WB = 5",
-              bot._sub_threshold_pct(U1, wb_row["drop_pct"]) == 5.0)
-        check("_watch_pct_info: свой порог WB = (5%, True)",
-              bot._watch_pct_info(U1, "wb", 734458915) == (5.0, True))
-        m = _Msg(U1)
-        run(bot.cmd_threshold(m, SimpleNamespace(args="15 123 456")))
-        check("лишние слова (/порог 15 123 456): отказ",
-              "Слишком много слов" in m.sent[0][0]
-              and store.user_drop_pct_get(U1) == 8.0)
-        oz_row = [w for w in store.ozon_watch_list()
-                  if w["user_id"] == U1 and w["sku"] == 12345][0]
-        av_row = [w for w in store.avito_watch_list()
-                  if w["user_id"] == U1 and w["item_id"] == 555][0]
-        ym_row = [w for w in store.yandex_watch_list()
-                  if w["user_id"] == U1 and w["item_id"] == "777"][0]
-        check("другие подписки не затронуты (drop_pct NULL)",
-              oz_row["drop_pct"] is None and av_row["drop_pct"] is None
-              and ym_row["drop_pct"] is None)
-        m = _Msg(U1)
-        run(bot.cmd_threshold(m, SimpleNamespace(args="20 ozon:12345")))
-        oz_row = [w for w in store.ozon_watch_list()
-                  if w["user_id"] == U1 and w["sku"] == 12345][0]
-        check("подписка Ozon: /порог 20 ozon:12345 → drop_pct=20",
-              oz_row["drop_pct"] == 20.0, oz_row)
-        m = _Msg(U1)
-        run(bot.cmd_threshold(m, SimpleNamespace(args="15 avito:555")))
-        av_row = store.avito_watch_get(U1, 555)
-        check("подписка Авито: /порог 15 avito:555 → drop_pct=15",
-              av_row["drop_pct"] == 15.0, av_row)
-        m = _Msg(U1)
-        run(bot.cmd_threshold(m, SimpleNamespace(args="25 ym:777")))
-        ym_row = store.yandex_watch_get(U1, "777")
-        check("подписка ЯМ: /порог 25 ym:777 → drop_pct=25",
-              ym_row["drop_pct"] == 25.0, ym_row)
-        # смена общего порога не трогает индивидуальные
-        m = _Msg(U1)
-        run(bot.cmd_threshold(m, SimpleNamespace(args="12")))
-        wb_row = [w for w in store.watch_list()
-                  if w["user_id"] == U1 and w["nm"] == 734458915][0]
-        check("смена общего порога не сбрасывает индивидуальный",
-              wb_row["drop_pct"] == 5.0
-              and store.user_drop_pct_get(U1) == 12.0)
-        # без префикса по однозначному коду
-        m = _Msg(U1)
-        run(bot.cmd_threshold(m, SimpleNamespace(args="7 555")))
-        check("без префикса (код уникален): порог подписки Авито = 7",
-              store.avito_watch_get(U1, 555)["drop_pct"] == 7.0)
-        # несуществующая подписка
-        m = _Msg(U1)
-        run(bot.cmd_threshold(m, SimpleNamespace(args="7 000000")))
-        check("несуществующий код: отказ, порог не создан",
-              "Не нашёл подписку" in m.sent[0][0])
-        # чужая подписка недоступна
-        m = _Msg(U1)
-        run(bot.cmd_threshold(m, SimpleNamespace(args="7 999")))
-        u2_row = [w for w in store.watch_list()
-                  if w["user_id"] == U2 and w["nm"] == 999][0]
-        check("чужая подписка не найдена и не изменена",
-              "Не нашёл подписку" in m.sent[0][0]
-              and u2_row["drop_pct"] is None)
-        # неверный префикс площадки
-        m = _Msg(U1)
-        run(bot.cmd_threshold(m, SimpleNamespace(args="7 ebay:555")))
-        check("неизвестный префикс площадки: отказ",
-              "Не понял площадку" in m.sent[0][0])
-        # неверный диапазон при указании подписки
-        m = _Msg(U1)
-        run(bot.cmd_threshold(m, SimpleNamespace(args="0 734458915")))
-        wb_row = [w for w in store.watch_list()
-                  if w["user_id"] == U1 and w["nm"] == 734458915][0]
-        check("порог 0 для подписки: отказ, значение не изменено",
-              wb_row["drop_pct"] == 5.0 and "от 1 до 90" in m.sent[0][0])
-        # коллизия кода на двух площадках
-        store.watch_add(U1, 123, 10000)
-        store.ozon_watch_add(U1, 123, 20000)
-        m = _Msg(U1)
-        run(bot.cmd_threshold(m, SimpleNamespace(args="9 123")))
-        wb123 = [w for w in store.watch_list()
-                 if w["user_id"] == U1 and w["nm"] == 123][0]
-        oz123 = [w for w in store.ozon_watch_list()
-                 if w["user_id"] == U1 and w["sku"] == 123][0]
-        check("код на двух площадках: просьба уточнить префикс",
-              "нескольких площадках" in m.sent[0][0]
-              and wb123["drop_pct"] is None and oz123["drop_pct"] is None)
-        m = _Msg(U1)
-        run(bot.cmd_threshold(m, SimpleNamespace(args="9 wb:123")))
-        wb123 = [w for w in store.watch_list()
-                 if w["user_id"] == U1 and w["nm"] == 123][0]
-        oz123 = [w for w in store.ozon_watch_list()
-                 if w["user_id"] == U1 and w["sku"] == 123][0]
-        check("с префиксом wb:123 — изменена только WB",
-              wb123["drop_pct"] == 9.0 and oz123["drop_pct"] is None)
-        # повторная подписка (upsert) сохраняет индивидуальный порог
-        store.watch_add(U1, 734458915, 90000)
-        wb_row = [w for w in store.watch_list()
-                  if w["user_id"] == U1 and w["nm"] == 734458915][0]
-        check("повторная подписка сохраняет свой порог",
-              wb_row["drop_pct"] == 5.0 and wb_row["base_price_u"] == 90000)
-        # сброс индивидуального порога
-        m = _Msg(U1)
-        run(bot.cmd_threshold(m, SimpleNamespace(args="сброс 734458915")))
-        wb_row = [w for w in store.watch_list()
-                  if w["user_id"] == U1 and w["nm"] == 734458915][0]
-        check("/порог сброс <код>: drop_pct = NULL, действует общий 12%",
-              wb_row["drop_pct"] is None
-              and bot._sub_threshold_pct(U1, wb_row["drop_pct"]) == 12.0)
-        check("_watch_pct_info после сброса: (12%, False)",
-              bot._watch_pct_info(U1, "wb", 734458915) == (12.0, False))
-        # показ своих порогов в /порог без аргумента
-        m = _Msg(U1)
-        run(bot.cmd_threshold(m, SimpleNamespace(args=None)))
-        check("/порог без аргумента показывает свои пороги подписок",
-              "Свои пороги" in m.sent[0][0] and "20%" in m.sent[0][0]
-              and "12%" in m.sent[0][0])
-        # /мои_подписки показывает порог подписки и пометку «свой»
-        m = _Msg(U1)
-        run(bot.cmd_mysubs(m))
-        check("/мои_подписки: порог 20% (свой) и общий 12%",
-              "порог 20% (свой)" in m.sent[0][0]
-              and "порог 12%" in m.sent[0][0], m.sent[0][0])
-
-        # --- 7. Исходники и регистрация ---
+        # --- 8. Исходники и регистрация ---
         src = open(os.path.join(REPO, "bot.py"), encoding="utf-8").read()
         n_pct = src.count(
             'pct = _sub_threshold_pct(w["user_id"], w.get("drop_pct"))')
@@ -416,15 +304,13 @@ def main():
               n_notify == 4, n_notify)
         check("watch_loop: прямых сравнений с config.WATCH_DROP_PCT нет",
               "config.WATCH_DROP_PCT / 100" not in src)
-        check("регистрация /порог",
+        check("регистрация команды /порог (совместимость)",
               'dp.message.register(cmd_threshold, Command("порог", "threshold"))'
               in src)
-        check("BotCommand threshold",
-              'BotCommand(command="threshold"' in src)
-        check("/порог упомянут в стартовом блоке команд",
-              "/порог" in bot.START_TEXT)
-        check("порог упомянут в «Как это работает»",
-              "порог" in bot.START_HOW_TEXT and "10%" in bot.START_HOW_TEXT)
+        check("в стартовом экране нет команд",
+              "/порог" not in bot.START_TEXT
+              and "/порог" not in bot.START_HOW_TEXT
+              and "/порог" not in bot.START_EXAMPLES_TEXT)
     finally:
         config.DB_FILE = orig_db
         shutil.rmtree(tmpdir, ignore_errors=True)

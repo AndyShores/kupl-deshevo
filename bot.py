@@ -828,22 +828,10 @@ async def scenario_search(message: Message, query: str) -> None:
 
 # ---------------- команды ----------------
 
-# Стартовый экран (16.12.2026): короткое приветствие + разворачивающийся блок
-# (blockquote expandable) с командами + инлайн-кнопки с подробностями. Полный
-# текст не теряется — он разложен по кнопкам «Как это работает», «Примеры»,
-# «Команды», «Город» (on_start_cb).
+# Стартовый экран и меню (17.12.2026): только кнопки, без команд и без
+# дублирования. На каждом экране есть «Назад» (к предыдущему; на верхнем
+# уровне — в главное меню) и «Главное меню» (на вложенных экранах).
 _DEFAULT_PCT_TXT = "%g" % float(config.WATCH_DROP_PCT)
-
-_START_COMMANDS = (
-    "/сравнить &lt;название&gt; — сравнить товар на 4 площадках\n"
-    "/цена &lt;артикул&gt; — следить за ценой артикула WB\n"
-    f"/порог &lt;N&gt; [код] — порог снижения цены, % (по умолчанию {_DEFAULT_PCT_TXT})\n"
-    "/мои_подписки — что сейчас отслеживается\n"
-    "/отписаться — убрать подписку (артикул или все)\n"
-    "/city &lt;город&gt; — город для расчёта доставки\n"
-    "/тариф — тарифы отслеживания\n"
-    "/help — помощь"
-)
 
 START_TEXT = (
     "🛍 <b>Купи дешевле</b>\n"
@@ -852,9 +840,7 @@ START_TEXT = (
     "🔗 Пришли <b>ссылку или артикул</b> — сравню тот же товар на 4 площадках "
     "и дам вердикт.\n"
     "💬 Напиши, <b>что ищешь</b> («наушники до 3000») — подберу лучшее.\n\n"
-    "👇 Подробности — в кнопках, команды — в разворачивающемся блоке.\n\n"
-    "<blockquote expandable>📋 <b>Команды</b>\n" + _START_COMMANDS
-    + "</blockquote>"
+    "👇 Всё остальное — кнопками ниже."
 )
 
 START_HOW_TEXT = (
@@ -867,8 +853,10 @@ START_HOW_TEXT = (
     "4️⃣ Для объявлений Авито проверю продавца и признаки скама.\n\n"
     "💬 Можно и без ссылки: напиши, что ищешь, например «наушники до 3000», — "
     "соберу топ-5 по цене и топ-3 по рейтингу.\n\n"
-    f"🔔 Кнопка «Следить за ценой» или /цена &lt;артикул&gt; — сообщу, когда "
-    f"цена упадёт на выбранный порог (по умолчанию {_DEFAULT_PCT_TXT}%). Настроить: /порог (общий) или <code>/порог N код</code> (для одной подписки).\n"
+    f"🔔 Кнопка «Следить за ценой» под карточкой — сообщу, когда цена упадёт "
+    f"на выбранный порог (по умолчанию {_DEFAULT_PCT_TXT}%). Общий порог и "
+    "порог для конкретной подписки настраиваются кнопками в «🔔 Подписки и "
+    "пороги».\n"
     "⚙️ Вердикты считаю по живым ценам, отзывам и нашей истории наблюдений."
 )
 
@@ -884,28 +872,28 @@ START_EXAMPLES_TEXT = (
     "🔔 <b>Следить за ценой</b>\n"
     "Нажми кнопку под карточкой товара — напишу, когда цена упадёт на твой "
     f"порог (по умолчанию {_DEFAULT_PCT_TXT}%). Порог можно задать и для "
-    "конкретной подписки."
+    "конкретной подписки в «🔔 Подписки и пороги»."
 )
-
-START_COMMANDS_TEXT = "📋 <b>Команды</b>\n\n" + _START_COMMANDS
 
 
 def start_kb() -> InlineKeyboardMarkup:
-    """Кнопки стартового сообщения и /help."""
+    """Кнопки главного меню (стартовое сообщение и /help)."""
     return InlineKeyboardMarkup(inline_keyboard=[
         [InlineKeyboardButton(text="🔎 Как это работает", callback_data="s:how"),
          InlineKeyboardButton(text="💡 Примеры", callback_data="s:ex")],
-        [InlineKeyboardButton(text="📋 Команды", callback_data="s:cmd"),
+        [InlineKeyboardButton(text="🔔 Подписки и пороги", callback_data="s:subs"),
          InlineKeyboardButton(text="📍 Город", callback_data="s:city")],
-        [InlineKeyboardButton(text="🔔 Порог цены", callback_data="s:pct")],
+        [InlineKeyboardButton(text="💳 Тариф и оплата", callback_data="s:tariff")],
     ])
 
 
 async def cmd_start(message: Message) -> None:
+    uid = message.from_user.id
+    _PCT_INPUT.pop(uid, None)
+    _CITY_INPUT.pop(uid, None)
     await message.answer(START_TEXT, parse_mode=ParseMode.HTML,
                          reply_markup=start_kb(),
                          disable_web_page_preview=True)
-    uid = message.from_user.id
     store.event_log(uid, "start", city=store.user_city_get(uid))
     # Знакомство: спрашиваем город один раз (решение владельца 12.12.2026) —
     # он понадобится для сравнения доставки и сроков. Не пристаём повторно.
@@ -914,25 +902,25 @@ async def cmd_start(message: Message) -> None:
         await message.answer(
             "📍 И вопрос при знакомстве: в каком городе сравнивать доставку "
             "и сроки? Ответь просто названием города одним сообщением. "
-            f"Пока не знаю — буду считать «{config.DEFAULT_CITY}»; поменять: "
-            "/city Город.")
+            f"Пока не знаю — буду считать «{config.DEFAULT_CITY}»; поменять "
+            "можно кнопкой «📍 Город» в меню.")
 
 
 async def cmd_city(message: Message, command: CommandObject) -> None:
     arg = (command.args or "").strip()
     uid = message.from_user.id
     if not arg:
-        cur = store.user_city_get(uid) or config.DEFAULT_CITY
-        await message.answer(
-            f"📍 Текущий город: {esc(cur)}. Поменять: /city Казань")
+        text, kb = _screen_city(uid)
+        await message.answer(text, parse_mode=ParseMode.HTML, reply_markup=kb)
         return
     if not _looks_like_city(arg):
         await message.answer(
             "Похоже, это не название города — нужно короткое имя без ссылок "
-            "и цифр, например: /city Казань")
+            "и цифр, например: Казань")
         return
     store.user_city_set(uid, arg)
-    await message.answer(f"📍 Запомнил город: {esc(arg)}.")
+    await message.answer(f"📍 Запомнил город: {esc(arg)}.",
+                         reply_markup=_nav_kb("s:city"))
 
 
 async def cmd_help(message: Message) -> None:
@@ -941,180 +929,283 @@ async def cmd_help(message: Message) -> None:
                          disable_web_page_preview=True)
 
 
-# Площадки для /порог N <код>: префикс → внутренний ключ площадки.
-_PCT_PLATFORM_ALIASES = {
-    "wb": "wb", "ozon": "ozon", "oz": "ozon", "avito": "avito",
-    "av": "avito", "ym": "yandex", "yandex": "yandex", "яндекс": "yandex",
-}
+# Кнопочный UI подписок и порогов (17.12.2026): пользователь ничего не
+# вводит командами — общий порог, порог подписки, отписка, город и тариф
+# доступны кнопками. На вложенных экранах есть «Назад» и «Главное меню».
+_CB_PLAT = {"wb": "wb", "ozon": "oz", "avito": "av", "yandex": "ym"}
+_CB_PLAT_REV = {"wb": "wb", "oz": "ozon", "av": "avito", "ym": "yandex"}
 _PCT_PLATFORM_SHORT = {"wb": "WB", "ozon": "Ozon", "avito": "Авито",
                        "yandex": "Яндекс Маркет"}
-_PCT_RESET_WORDS = ("сброс", "reset", "стандарт", "default")
+# Ввод своего значения порога: uid -> {"platform": str|None, "id": str|None,
+# "ts": float}. Хранится только в памяти процесса до ввода/нажатия кнопки.
+_PCT_INPUT: dict[int, dict] = {}
+_PCT_INPUT_TTL = 600
+# Ожидание названия города после кнопки «✏️ Изменить город»: uid -> ts.
+_CITY_INPUT: dict[int, float] = {}
 
 
-def _user_watch_refs(uid: int) -> list[dict]:
-    """Подписки пользователя в едином виде для порога по подписке."""
-    out = []
-    for w in store.watch_list():
-        if w["user_id"] == uid:
-            out.append({"platform": "wb", "id": str(w["nm"]),
-                        "drop_pct": w.get("drop_pct")})
-    for w in store.ozon_watch_list():
-        if w["user_id"] == uid:
-            out.append({"platform": "ozon", "id": str(w["sku"]),
-                        "drop_pct": w.get("drop_pct")})
-    for w in store.avito_watch_list():
-        if w["user_id"] == uid:
-            out.append({"platform": "avito", "id": str(w["item_id"]),
-                        "drop_pct": w.get("drop_pct")})
-    for w in store.yandex_watch_list():
-        if w["user_id"] == uid:
-            out.append({"platform": "yandex", "id": str(w["item_id"]),
-                        "drop_pct": w.get("drop_pct")})
+def _sub_cb(platform: str, ident) -> str:
+    return f"s:sub:{_CB_PLAT[platform]}:{ident}"
+
+
+def _after_watch_kb(platform: str, ident) -> InlineKeyboardMarkup:
+    """Кнопки подтверждения подписки: порог подписки и главное меню."""
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="🎚 Порог подписки",
+                              callback_data=_sub_cb(platform, ident))],
+        [InlineKeyboardButton(text="🏠 Главное меню",
+                              callback_data="s:home")],
+    ])
+
+
+def _nav_row(back_cb: str) -> list[InlineKeyboardButton]:
+    """Ряд навигации: на верхнем уровне одна кнопка в главное меню, на
+    вложенных — «Назад» к предыдущему экрану и «Главное меню»."""
+    if back_cb == "s:home":
+        return [InlineKeyboardButton(text="⬅️ Назад в главное меню",
+                                    callback_data="s:home")]
+    return [InlineKeyboardButton(text="⬅️ Назад", callback_data=back_cb),
+            InlineKeyboardButton(text="🏠 Главное меню",
+                                 callback_data="s:home")]
+
+
+def _nav_kb(back_cb: str) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(inline_keyboard=[_nav_row(back_cb)])
+
+
+def _kb_with(rows: list[list[InlineKeyboardButton]],
+             back_cb: str) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        inline_keyboard=list(rows) + [_nav_row(back_cb)])
+
+
+def _pct_presets() -> list[int]:
+    lo = float(config.WATCH_DROP_PCT_MIN)
+    hi = float(config.WATCH_DROP_PCT_MAX)
+    out: list[int] = []
+    for p in config.WATCH_DROP_PCT_PRESETS:
+        if lo <= p <= hi and p not in out:
+            out.append(int(p))
     return out
 
 
-def _resolve_watch_ref(uid: int, ref: str) -> list[dict]:
-    """Найти подписку по коду: 'wb:123' или просто '123' по всем площадкам."""
-    low = ref.strip().lower()
-    plat = None
-    ident = low
-    if ":" in low:
-        p, _, rest = low.partition(":")
-        plat = _PCT_PLATFORM_ALIASES.get(p.strip())
-        if plat is None:
-            return []
-        ident = rest.strip()
-    if not ident:
-        return []
-    return [s for s in _user_watch_refs(uid)
-            if (plat is None or s["platform"] == plat)
-            and s["id"].lower() == ident]
+def _pct_preset_rows(prefix: str,
+                     current: float) -> list[list[InlineKeyboardButton]]:
+    btns = []
+    for p in _pct_presets():
+        mark = "✓ " if abs(float(p) - float(current)) < 1e-9 else ""
+        btns.append(InlineKeyboardButton(
+            text=f"{mark}{_fmt_pct(p)}%", callback_data=f"{prefix}:{p}"))
+    return [btns[i:i + 2] for i in range(0, len(btns), 2)]
+
+
+def _user_watch_refs(uid: int) -> list[dict]:
+    """Подписки пользователя в едином виде (все 4 площадки)."""
+    out: list[dict] = []
+
+    def add(platform: str, ident, w: dict) -> None:
+        out.append({"platform": platform, "id": str(ident),
+                    "drop_pct": w.get("drop_pct"),
+                    "base_price_u": w.get("base_price_u"),
+                    "last_price_u": w.get("last_price_u")})
+
+    for w in store.watch_list():
+        if w["user_id"] == uid:
+            add("wb", w["nm"], w)
+    for w in store.ozon_watch_list():
+        if w["user_id"] == uid:
+            add("ozon", w["sku"], w)
+    for w in store.avito_watch_list():
+        if w["user_id"] == uid:
+            add("avito", w["item_id"], w)
+    for w in store.yandex_watch_list():
+        if w["user_id"] == uid:
+            add("yandex", w["item_id"], w)
+    return out
+
+
+def _find_watch_ref(uid: int, platform: str, ident) -> dict | None:
+    key = str(ident)
+    for s in _user_watch_refs(uid):
+        if s["platform"] == platform and s["id"] == key:
+            return s
+    return None
+
+
+def _remove_watch_one(uid: int, platform: str, ident) -> int:
+    if platform == "wb":
+        return store.watch_remove(uid, int(ident))
+    if platform == "ozon":
+        return store.ozon_watch_remove(uid, int(ident))
+    if platform == "avito":
+        return store.avito_watch_remove(uid, int(ident))
+    if platform == "yandex":
+        return store.yandex_watch_remove(uid, str(ident))
+    return 0
+
+
+def _remove_all_watches(uid: int) -> int:
+    return (store.watch_remove(uid) + store.ozon_watch_remove(uid)
+            + store.avito_watch_remove(uid) + store.yandex_watch_remove(uid))
+
+
+def _screen_subs(uid: int, notice: str = "") -> tuple[str, InlineKeyboardMarkup]:
+    """Экран «Подписки и пороги»: общий порог + список подписок кнопками."""
+    refs = _user_watch_refs(uid)
+    cur = _drop_threshold_pct(uid)
+    lines: list[str] = []
+    if notice:
+        lines += [notice, ""]
+    lines += [
+        "🔔 <b>Подписки и пороги</b>",
+        "",
+        f"Общий порог снижения цены: <b>{esc(_fmt_pct(cur))}%</b> "
+        f"(стандарт {esc(_fmt_pct(config.WATCH_DROP_PCT))}%).",
+        "Напишу, когда цена упадёт минимум на этот процент от базовой.",
+        "",
+    ]
+    rows: list[list[InlineKeyboardButton]] = [[InlineKeyboardButton(
+        text=f"🎚 Общий порог: {_fmt_pct(cur)}%",
+        callback_data="s:pctg")]]
+    if refs:
+        lines.append("Выбери подписку, чтобы настроить её порог или отписаться:")
+        for s in refs:
+            eff = _sub_threshold_pct(uid, s["drop_pct"])
+            mark = " (свой)" if s["drop_pct"] is not None else ""
+            label = (f"{_PCT_PLATFORM_SHORT[s['platform']]} {s['id']} · "
+                     f"{_fmt_pct(eff)}%{mark}")
+            rows.append([InlineKeyboardButton(
+                text="🔔 " + label,
+                callback_data=_sub_cb(s["platform"], s["id"]))])
+        rows.append([InlineKeyboardButton(
+            text="🗑 Отписаться от всех", callback_data="s:unsuball")])
+    else:
+        lines.append("Подписок пока нет. Пришли ссылку на товар или артикул "
+                     "WB — добавлю.")
+    return "\n".join(lines), _kb_with(rows, "s:home")
+
+
+def _screen_pctg(uid: int) -> tuple[str, InlineKeyboardMarkup]:
+    """Экран настройки общего порога пользователя."""
+    cur = float(_drop_threshold_pct(uid))
+    default = float(config.WATCH_DROP_PCT)
+    lo = float(config.WATCH_DROP_PCT_MIN)
+    hi = float(config.WATCH_DROP_PCT_MAX)
+    text = (
+        "🎚 <b>Общий порог</b>\n\n"
+        f"Сейчас: <b>{esc(_fmt_pct(cur))}%</b> (стандарт "
+        f"{esc(_fmt_pct(default))}%).\n"
+        "Действует для подписок без своего порога. Диапазон "
+        f"{esc(_fmt_pct(lo))}–{esc(_fmt_pct(hi))}%.\n\n"
+        "Выбери значение кнопкой или нажми «✏️ Своё значение».")
+    rows = _pct_preset_rows("s:pctset:g", cur)
+    rows.append([InlineKeyboardButton(
+        text="✏️ Своё значение", callback_data="s:pctown:g")])
+    if abs(cur - default) > 1e-9:
+        rows.append([InlineKeyboardButton(
+            text=f"♻️ Сбросить к стандарту ({_fmt_pct(default)}%)",
+            callback_data="s:pctrst:g")])
+    return text, _kb_with(rows, "s:subs")
+
+
+def _screen_sub(uid: int, platform: str,
+                ident) -> tuple[str, InlineKeyboardMarkup] | None:
+    """Экран одной подписки: порог и отписка."""
+    s = _find_watch_ref(uid, platform, ident)
+    if not s:
+        return None
+    eff = _sub_threshold_pct(uid, s["drop_pct"])
+    own = s["drop_pct"] is not None
+    user_pct = _drop_threshold_pct(uid)
+    base = money(s.get("base_price_u")) if s.get("base_price_u") else "—"
+    last = money(s["last_price_u"]) if s.get("last_price_u") else "—"
+    note = "(свой)" if own else f"(общий, {_fmt_pct(user_pct)}%)"
+    text = (
+        f"🔔 <b>{_PCT_PLATFORM_SHORT[platform]} {esc(str(ident))}</b>\n\n"
+        f"База: {base}\n"
+        f"Последняя цена: {last}\n"
+        f"Порог: <b>{esc(_fmt_pct(eff))}%</b> {note}\n\n"
+        "Напишу, когда цена упадёт минимум на этот порог.")
+    cbp = _CB_PLAT[platform]
+    key = f"{cbp}:{ident}"
+    rows = _pct_preset_rows(f"s:pctset:{key}", eff)
+    rows.append([InlineKeyboardButton(
+        text="✏️ Своё значение", callback_data=f"s:pctown:{key}")])
+    if own:
+        rows.append([InlineKeyboardButton(
+            text=f"♻️ Снять свой порог (общий {_fmt_pct(user_pct)}%)",
+            callback_data=f"s:pctrst:{key}")])
+    rows.append([InlineKeyboardButton(
+        text="🗑 Отписаться", callback_data=f"s:unsub:{key}")])
+    return text, _kb_with(rows, "s:subs")
+
+
+def _screen_city(uid: int) -> tuple[str, InlineKeyboardMarkup]:
+    cur = store.user_city_get(uid) or config.DEFAULT_CITY
+    text = (f"📍 <b>Город</b>\n\nСейчас: <b>{esc(cur)}</b>\n"
+            "Учту его при сравнении доставки и сроков.")
+    rows = [[InlineKeyboardButton(text="✏️ Изменить город",
+                                  callback_data="s:cityedit")]]
+    return text, _kb_with(rows, "s:home")
+
+
+def _screen_unsuball(uid: int) -> tuple[str, InlineKeyboardMarkup]:
+    refs = _user_watch_refs(uid)
+    if not refs:
+        return _screen_subs(uid)
+    text = ("🗑 <b>Отписаться от всех</b>\n\n"
+            f"Убрать все подписки ({len(refs)})?")
+    rows = [[InlineKeyboardButton(text="🗑 Да, убрать все",
+                                  callback_data="s:unsuball_yes")]]
+    return text, _kb_with(rows, "s:subs")
+
+
+def _pct_prompt(target_label: str) -> str:
+    lo = float(config.WATCH_DROP_PCT_MIN)
+    hi = float(config.WATCH_DROP_PCT_MAX)
+    return (
+        "✏️ <b>Своё значение порога</b>\n\n"
+        f"{target_label}\n"
+        f"Пришли целое число от {esc(_fmt_pct(lo))} до "
+        f"{esc(_fmt_pct(hi))} — на сколько процентов должна упасть цена от "
+        "базовой.\nНапример: 12")
+
+
+async def _render_cb(query: CallbackQuery, text: str,
+                     kb: InlineKeyboardMarkup | None,
+                     toast: str = "") -> None:
+    """Ответить на callback и показать экран (редактируем сообщение меню)."""
+    try:
+        if toast:
+            await query.answer(toast)
+        else:
+            await query.answer()
+    except Exception:  # noqa: BLE001 — двойной ответ не должен ломать экран
+        pass
+    msg = query.message
+    if msg is None:
+        return
+    try:
+        if hasattr(msg, "edit_text"):
+            await msg.edit_text(text, parse_mode=ParseMode.HTML,
+                                reply_markup=kb,
+                                disable_web_page_preview=True)
+            return
+    except Exception as e:  # noqa: BLE001
+        if "message is not modified" in str(e):
+            return
+        log.warning("render cb edit: %s", e)
+    try:
+        await msg.answer(text, parse_mode=ParseMode.HTML, reply_markup=kb,
+                         disable_web_page_preview=True)
+    except Exception as e:  # noqa: BLE001
+        log.warning("render cb answer: %s", e)
 
 
 async def cmd_threshold(message: Message, command: CommandObject) -> None:
-    """/порог [N | сброс] — общий порог; /порог N|сброс <код> — для подписки."""
-    uid = message.from_user.id
-    arg = (command.args or "").strip()
-    parts = arg.split()
-    lo = float(config.WATCH_DROP_PCT_MIN)
-    hi = float(config.WATCH_DROP_PCT_MAX)
-    cur = _drop_threshold_pct(uid)
-    if not parts:
-        lines = [
-            f"🔔 Порог снижения цены: <b>{esc(_fmt_pct(cur))}%</b> (общий для "
-            "подписок).",
-            "Напишу, когда цена упадёт минимум на этот процент от базовой "
-            "(цены в момент подписки).",
-            "",
-            f"Общий порог: <code>/порог 15</code> (целое от "
-            f"{esc(_fmt_pct(lo))} до {esc(_fmt_pct(hi))}%).",
-            f"Вернуть стандартный ({esc(_fmt_pct(config.WATCH_DROP_PCT))}%): "
-            "<code>/порог сброс</code>.",
-            "Порог для одной подписки: <code>/порог 15 734458915</code> "
-            "(код — артикул WB, sku Ozon или id Авито/ЯМ; если номер "
-            "совпадает на разных площадках — с префиксом: "
-            "<code>wb:734458915</code>, <code>ozon:123</code>, "
-            "<code>avito:123</code>, <code>ym:123</code>).",
-            "Снять индивидуальный: <code>/порог сброс 734458915</code>.",
-        ]
-        own = [s for s in _user_watch_refs(uid) if s["drop_pct"] is not None]
-        if own:
-            lines.append("")
-            lines.append("<b>Свои пороги:</b>")
-            for s in own[:10]:
-                lines.append(
-                    f"• {_PCT_PLATFORM_SHORT[s['platform']]} "
-                    f"<code>{esc(s['id'])}</code> — "
-                    f"{esc(_fmt_pct(s['drop_pct']))}%")
-            if len(own) > 10:
-                lines.append(f"… и ещё {len(own) - 10}")
-        await message.answer("\n".join(lines), parse_mode=ParseMode.HTML)
-        return
-    first = parts[0].lower()
-    is_reset = first in _PCT_RESET_WORDS
-    pct = None
-    if not is_reset:
-        try:
-            pct = int(first)
-        except ValueError:
-            pct = None
-        if pct is None or not (lo <= pct <= hi):
-            await message.answer(
-                f"Нужно целое число от {esc(_fmt_pct(lo))} до "
-                f"{esc(_fmt_pct(hi))} %, например: <code>/порог 15</code>.\n"
-                f"Для одной подписки: <code>/порог 15 734458915</code>.\n"
-                f"Сейчас твой общий порог — {esc(_fmt_pct(cur))}%.",
-                parse_mode=ParseMode.HTML)
-            return
-    if len(parts) > 2:
-        await message.answer(
-            "Слишком много слов. Так: <code>/порог 15</code> — общий порог; "
-            "<code>/порог 15 734458915</code> — для одной подписки; "
-            "<code>/порог сброс 734458915</code> — снять индивидуальный.",
-            parse_mode=ParseMode.HTML)
-        return
-    if len(parts) == 1:
-        # общий порог пользователя
-        if is_reset:
-            store.user_drop_pct_set(uid, None)
-            await message.answer(
-                "🔔 Порог сброшен к стандартному: "
-                f"<b>{esc(_fmt_pct(config.WATCH_DROP_PCT))}%</b>.",
-                parse_mode=ParseMode.HTML)
-            return
-        store.user_drop_pct_set(uid, float(pct))
-        await message.answer(
-            f"✅ Готово: общий порог снижения цены — <b>{pct}%</b>.\n"
-            "Сообщу, когда цена упадёт минимум на столько от базы — по всем "
-            "подпискам без индивидуального порога (WB, Ozon, Авито, "
-            "Яндекс Маркет). Индивидуальный: <code>/порог N код</code>.",
-            parse_mode=ParseMode.HTML)
-        return
-    # порог для конкретной подписки: /порог N <код> или /порог сброс <код>
-    ref = parts[1]
-    matches = _resolve_watch_ref(uid, ref)
-    if not matches:
-        if ":" in ref and _PCT_PLATFORM_ALIASES.get(
-                ref.split(":", 1)[0].strip().lower()) is None:
-            await message.answer(
-                "Не понял площадку. Префиксы: <code>wb:</code>, "
-                "<code>ozon:</code>, <code>avito:</code>, <code>ym:</code>.",
-                parse_mode=ParseMode.HTML)
-            return
-        await message.answer(
-            f"Не нашёл подписку с кодом <code>{esc(ref)}</code>. Посмотреть "
-            "свои подписки: /мои_подписки.",
-            parse_mode=ParseMode.HTML)
-        return
-    if len(matches) > 1:
-        plats = ", ".join(_PCT_PLATFORM_SHORT[s["platform"]] for s in matches)
-        await message.answer(
-            f"Код <code>{esc(ref)}</code> есть на нескольких площадках "
-            f"({esc(plats)}). Уточни префиксом: <code>wb:{esc(ref)}</code>, "
-            f"<code>ozon:{esc(ref)}</code>, <code>avito:{esc(ref)}</code>, "
-            f"<code>ym:{esc(ref)}</code>.",
-            parse_mode=ParseMode.HTML)
-        return
-    sub = matches[0]
-    changed = store.watch_drop_pct_set(
-        uid, sub["platform"], sub["id"], None if is_reset else float(pct))
-    if not changed:
-        await message.answer(
-            "Подписка уже изменилась или удалена — попробуй ещё раз.")
-        return
-    label = (f"{_PCT_PLATFORM_SHORT[sub['platform']]} "
-             f"<code>{esc(sub['id'])}</code>")
-    if is_reset:
-        await message.answer(
-            f"🔔 Для {label} снят индивидуальный порог — действует общий: "
-            f"<b>{esc(_fmt_pct(cur))}%</b>.",
-            parse_mode=ParseMode.HTML)
-    else:
-        await message.answer(
-            f"✅ Готово: для {label} порог снижения цены — "
-            f"<b>{pct}%</b>.\nОстальные подписки — общий порог "
-            f"{esc(_fmt_pct(cur))}%.",
-            parse_mode=ParseMode.HTML)
+    """Старая команда: открывает кнопочный экран «Подписки и пороги»."""
+    text, kb = _screen_subs(message.from_user.id)
+    await message.answer(text, parse_mode=ParseMode.HTML, reply_markup=kb)
 
 
 def _fmt_pct(pct: float) -> str:
@@ -1142,11 +1233,10 @@ def _sub_threshold_pct(user_id: int, sub_pct) -> float:
 
 def _watch_pct_info(uid: int, platform: str, ident) -> tuple[float, bool]:
     """(действующий порог подписки, задан ли свой) для подтверждений."""
-    key = str(ident)
-    for s in _user_watch_refs(uid):
-        if s["platform"] == platform and s["id"] == key:
-            own = s["drop_pct"]
-            return _sub_threshold_pct(uid, own), own is not None
+    s = _find_watch_ref(uid, platform, ident)
+    if s:
+        own = s["drop_pct"]
+        return _sub_threshold_pct(uid, own), own is not None
     return _drop_threshold_pct(uid), False
 
 
@@ -1157,47 +1247,164 @@ def _watch_should_notify(price_u: int, base_price_u: int, pct: float) -> bool:
     return price_u <= base_price_u * (1 - pct / 100)
 
 
+def _parse_pct_arg(raw: str) -> int | None:
+    try:
+        val = int(str(raw).strip())
+    except (TypeError, ValueError):
+        return None
+    lo = float(config.WATCH_DROP_PCT_MIN)
+    hi = float(config.WATCH_DROP_PCT_MAX)
+    return val if lo <= val <= hi else None
+
+
 async def on_start_cb(query: CallbackQuery) -> None:
-    """Кнопки стартового сообщения: подробности, примеры, команды, город, порог."""
+    """Кнопки главного меню и всех вложенных экранов (префикс s:)."""
     data = query.data or ""
-    if data == "s:how":
-        text = START_HOW_TEXT
-    elif data == "s:ex":
-        text = START_EXAMPLES_TEXT
-    elif data == "s:cmd":
-        text = START_COMMANDS_TEXT
-    elif data == "s:city":
-        cur = store.user_city_get(query.from_user.id) or config.DEFAULT_CITY
-        text = (f"📍 <b>Город</b>\n\nСейчас: <b>{esc(cur)}</b>\n"
-                "Поменять: <code>/city Казань</code> — учту при сравнении "
-                "доставки и сроков.")
-    elif data == "s:pct":
-        cur = _drop_threshold_pct(query.from_user.id)
-        text = (f"🔔 <b>Порог снижения цены</b>\n\n"
-                f"Общий сейчас: <b>{esc(_fmt_pct(cur))}%</b>\n"
-                "Напишу, когда цена упадёт минимум на этот процент от "
-                "базовой.\n"
-                f"Изменить: <code>/порог 15</code> (от "
-                f"{esc(_fmt_pct(config.WATCH_DROP_PCT_MIN))} до "
-                f"{esc(_fmt_pct(config.WATCH_DROP_PCT_MAX))}%), "
-                "сбросить: <code>/порог сброс</code>.\n"
-                "Только для одной подписки: <code>/порог 15 734458915</code> "
-                "(код — артикул WB, sku Ozon или id Авито/ЯМ; можно с "
-                "префиксом <code>wb:</code>, <code>ozon:</code>, "
-                "<code>avito:</code>, <code>ym:</code>).")
-    else:
-        await query.answer()
-        return
-    await query.answer()
-    if query.message is not None:
-        await query.message.answer(text, parse_mode=ParseMode.HTML,
-                                   disable_web_page_preview=True)
+    uid = query.from_user.id
+    _PCT_INPUT.pop(uid, None)
+    _CITY_INPUT.pop(uid, None)
+    parts = data.split(":")
+    try:
+        if data == "s:home":
+            await _render_cb(query, START_TEXT, start_kb())
+        elif data == "s:cmd":
+            # кнопка «Команды» из старых сообщений: показываем главное меню
+            await _render_cb(query, START_TEXT, start_kb())
+        elif data == "s:how":
+            await _render_cb(query, START_HOW_TEXT, _nav_kb("s:home"))
+        elif data == "s:ex":
+            await _render_cb(query, START_EXAMPLES_TEXT, _nav_kb("s:home"))
+        elif data in ("s:subs", "s:pct"):
+            text, kb = _screen_subs(uid)
+            await _render_cb(query, text, kb)
+        elif data == "s:pctg":
+            text, kb = _screen_pctg(uid)
+            await _render_cb(query, text, kb)
+        elif data == "s:city":
+            text, kb = _screen_city(uid)
+            await _render_cb(query, text, kb)
+        elif data == "s:cityedit":
+            _CITY_INPUT[uid] = time.time()
+            await _render_cb(
+                query,
+                "📍 Пришли название города одним сообщением, например: "
+                "Казань.",
+                _nav_kb("s:city"))
+        elif data == "s:tariff":
+            await _render_cb(query, _tariff_text(uid),
+                             await _tariff_screen_kb(query.bot))
+        elif data == "s:unsuball":
+            text, kb = _screen_unsuball(uid)
+            await _render_cb(query, text, kb)
+        elif data == "s:unsuball_yes":
+            n = _remove_all_watches(uid)
+            text, kb = _screen_subs(uid, notice=f"🗑 Убрал подписок: {n}.")
+            await _render_cb(query, text, kb, toast="Готово")
+        elif len(parts) >= 4 and parts[1] == "pctset":
+            val = _parse_pct_arg(parts[-1])
+            target = parts[2]
+            lo = float(config.WATCH_DROP_PCT_MIN)
+            hi = float(config.WATCH_DROP_PCT_MAX)
+            if val is None:
+                await query.answer(
+                    f"Нужно целое от {_fmt_pct(lo)} до {_fmt_pct(hi)}%",
+                    show_alert=True)
+                return
+            if target == "g" and len(parts) == 4:
+                store.user_drop_pct_set(uid, float(val))
+                text, kb = _screen_pctg(uid)
+                await _render_cb(query, text, kb, toast=f"Готово: {val}%")
+            elif target in _CB_PLAT_REV and len(parts) == 5:
+                plat, ident = _CB_PLAT_REV[target], parts[3]
+                changed = store.watch_drop_pct_set(uid, plat, ident,
+                                                   float(val))
+                if not changed:
+                    text, kb = _screen_subs(uid,
+                                            notice="Подписка не найдена.")
+                    await _render_cb(query, text, kb,
+                                     toast="Подписка не найдена")
+                else:
+                    res = _screen_sub(uid, plat, ident) or _screen_subs(uid)
+                    await _render_cb(query, res[0], res[1],
+                                     toast=f"Готово: {val}%")
+            else:
+                await query.answer()
+        elif len(parts) >= 3 and parts[1] == "pctrst":
+            target = parts[2]
+            if target == "g" and len(parts) == 3:
+                store.user_drop_pct_set(uid, None)
+                text, kb = _screen_pctg(uid)
+                await _render_cb(
+                    query, text, kb,
+                    toast=f"Стандарт: {_fmt_pct(config.WATCH_DROP_PCT)}%")
+            elif target in _CB_PLAT_REV and len(parts) == 4:
+                plat, ident = _CB_PLAT_REV[target], parts[3]
+                store.watch_drop_pct_set(uid, plat, ident, None)
+                res = _screen_sub(uid, plat, ident) or _screen_subs(uid)
+                await _render_cb(query, res[0], res[1],
+                                 toast="Действует общий порог")
+            else:
+                await query.answer()
+        elif len(parts) >= 3 and parts[1] == "pctown":
+            target = parts[2]
+            if target == "g" and len(parts) == 3:
+                _PCT_INPUT[uid] = {"platform": None, "id": None,
+                                   "ts": time.time()}
+                await _render_cb(query, _pct_prompt("Общий порог"),
+                                 _nav_kb("s:pctg"))
+            elif target in _CB_PLAT_REV and len(parts) == 4:
+                plat, ident = _CB_PLAT_REV[target], parts[3]
+                _PCT_INPUT[uid] = {"platform": plat, "id": ident,
+                                   "ts": time.time()}
+                label = (f"Подписка {_PCT_PLATFORM_SHORT[plat]} "
+                         f"{esc(ident)}")
+                await _render_cb(query, _pct_prompt(label),
+                                 _nav_kb(_sub_cb(plat, ident)))
+            else:
+                await query.answer()
+        elif len(parts) == 4 and parts[1] == "unsub":
+            target = parts[2]
+            if target in _CB_PLAT_REV:
+                plat, ident = _CB_PLAT_REV[target], parts[3]
+                changed = _remove_watch_one(uid, plat, ident)
+                note = ("🗑 Подписка убрана." if changed
+                        else "Подписка не найдена.")
+                text, kb = _screen_subs(uid, notice=note)
+                await _render_cb(query, text, kb,
+                                 toast="Убрал подписку" if changed
+                                 else "Не найдено")
+            else:
+                await query.answer()
+        elif len(parts) == 4 and parts[1] == "sub":
+            target = parts[2]
+            if target in _CB_PLAT_REV:
+                plat, ident = _CB_PLAT_REV[target], parts[3]
+                res = _screen_sub(uid, plat, ident)
+                if res:
+                    await _render_cb(query, res[0], res[1])
+                else:
+                    text, kb = _screen_subs(uid,
+                                            notice="Подписка не найдена.")
+                    await _render_cb(query, text, kb, toast="Не найдено")
+            else:
+                await query.answer()
+        else:
+            await query.answer()
+    except Exception as e:  # noqa: BLE001 — кнопка не должна вешать бота
+        log.warning("on_start_cb %s: %s", data, e)
+        try:
+            await query.answer("Не получилось — попробуй ещё раз",
+                               show_alert=True)
+        except Exception:  # noqa: BLE001
+            pass
 
 
 async def cmd_price(message: Message, command: CommandObject) -> None:
     arg = (command.args or "").strip()
     if not arg.isdigit():
-        await message.answer("Так: /цена 734458915 — пришли артикул из карточки WB.")
+        await message.answer(
+            "Пришли артикул WB числом, например 734458915 — или ссылку на "
+            "товар.")
         return
     nm = int(arg)
     card_data, _ = None, None
@@ -1237,8 +1444,8 @@ async def cmd_price(message: Message, command: CommandObject) -> None:
         f"🔔 Подписал тебя на цену «{esc(name[:60])}». База: <b>{money(price_u)}</b>. "
         f"Проверяю каждые {config.WATCH_INTERVAL_SEC // 60} минут, напишу при "
         f"падении на {esc(_fmt_pct(pct))}%{' (свой порог)' if own else ''} и больше. "
-        f"Сменить порог: /порог (для этой подписки: /порог N {nm}).",
-        parse_mode=ParseMode.HTML, reply_markup=buy_watch_kb(nm, subscribed=True))
+        "Изменить порог можно кнопкой ниже.",
+        parse_mode=ParseMode.HTML, reply_markup=_after_watch_kb("wb", nm))
 
 
 async def on_watch_cb(query: CallbackQuery) -> None:
@@ -1277,8 +1484,8 @@ async def on_watch_cb(query: CallbackQuery) -> None:
     pct, own = _watch_pct_info(query.from_user.id, "wb", nm)
     await query.message.answer(  # отдельное подтверждение, чтоб кнопку не трогать
         f"🔔 Слежу за «{esc(title[:60])}», база {money(price_u)}, "
-        f"порог {esc(_fmt_pct(pct))}%{' (свой)' if own else ''} "
-        f"(сменить: /порог N {nm}).")
+        f"порог {esc(_fmt_pct(pct))}%{' (свой)' if own else ''}.",
+        parse_mode=ParseMode.HTML, reply_markup=_after_watch_kb("wb", nm))
 
 
 async def on_ozon_watch_cb(query: CallbackQuery) -> None:
@@ -1305,8 +1512,8 @@ async def on_ozon_watch_cb(query: CallbackQuery) -> None:
     pct, own = _watch_pct_info(query.from_user.id, "ozon", sku)
     await query.message.answer(
         f"🔔 Слежу за «{esc(title[:60])}» на Ozon, база {money(price_u)}, "
-        f"порог {esc(_fmt_pct(pct))}%{' (свой)' if own else ''} "
-        f"(сменить: /порог N {sku}).")
+        f"порог {esc(_fmt_pct(pct))}%{' (свой)' if own else ''}.",
+        parse_mode=ParseMode.HTML, reply_markup=_after_watch_kb("ozon", sku))
 
 
 async def on_avito_watch_cb(query: CallbackQuery) -> None:
@@ -1336,8 +1543,9 @@ async def on_avito_watch_cb(query: CallbackQuery) -> None:
     pct, own = _watch_pct_info(query.from_user.id, "avito", item_id)
     await query.message.answer(
         f"🔔 Слежу за «{esc(title[:60])}» на Авито, база {money(price_u)}, "
-        f"порог {esc(_fmt_pct(pct))}%{' (свой)' if own else ''} "
-        f"(сменить: /порог N {esc(str(item_id))}).")
+        f"порог {esc(_fmt_pct(pct))}%{' (свой)' if own else ''}.",
+        parse_mode=ParseMode.HTML,
+        reply_markup=_after_watch_kb("avito", item_id))
 
 
 async def on_yandex_watch_cb(query: CallbackQuery) -> None:
@@ -1367,8 +1575,9 @@ async def on_yandex_watch_cb(query: CallbackQuery) -> None:
     pct, own = _watch_pct_info(query.from_user.id, "yandex", item_id)
     await query.message.answer(
         f"🔔 Слежу за «{esc(title[:60])}» на Яндекс Маркете, база {money(price_u)}, "
-        f"порог {esc(_fmt_pct(pct))}%{' (свой)' if own else ''} "
-        f"(сменить: /порог N {esc(str(item_id))}).")
+        f"порог {esc(_fmt_pct(pct))}%{' (свой)' if own else ''}.",
+        parse_mode=ParseMode.HTML,
+        reply_markup=_after_watch_kb("yandex", item_id))
 
 
 # ---------------- кросс-платформенное сравнение ----------------
@@ -1628,7 +1837,9 @@ async def _auto_compare(message: Message, name: str, platform: str,
 async def cmd_compare(message: Message, command: CommandObject) -> None:
     arg = (command.args or "").strip()
     if not arg:
-        await message.answer("Так: /сравнить наушники AirPods Pro 3")
+        await message.answer(
+            "Пришли название товара, например: наушники AirPods Pro 3 — или "
+            "ссылку на товар.")
         return
     await _send_compare(message, arg[:120], echo_name=True)
 
@@ -1695,12 +1906,15 @@ def tariff_kb(urls: dict[str, str]) -> InlineKeyboardMarkup:
             text=(f"💳 {TARIFF_LABELS['unlim']} — "
                   f"{config.TARIFF_UNLIM_PRICE_K // 100} ₽ · Карта"),
             callback_data="tariff:card:unlim")])
-    rows.append([InlineKeyboardButton(
-        text=f"⭐ {TARIFF_LABELS['pro5']} — {config.TARIFF_PRO5_STARS}",
-        url=urls["pro5"])])
-    rows.append([InlineKeyboardButton(
-        text=f"⭐ {TARIFF_LABELS['unlim']} — {config.TARIFF_UNLIM_STARS}",
-        url=urls["unlim"])])
+    if urls.get("pro5"):
+        rows.append([InlineKeyboardButton(
+            text=f"⭐ {TARIFF_LABELS['pro5']} — {config.TARIFF_PRO5_STARS}",
+            url=urls["pro5"])])
+    if urls.get("unlim"):
+        rows.append([InlineKeyboardButton(
+            text=f"⭐ {TARIFF_LABELS['unlim']} — {config.TARIFF_UNLIM_STARS}",
+            url=urls["unlim"])])
+    rows.append(_nav_row("s:home"))
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
@@ -1721,13 +1935,11 @@ def _tariff_status_line(uid: int) -> str:
 
 
 def _threshold_status_line(uid: int) -> str:
-    """Строка порога снижения цены для /subs."""
-    return (f"🔔 Порог снижения цены: {_fmt_pct(_drop_threshold_pct(uid))}% "
-            "(изменить: /порог; для подписки: /порог N код)")
+    """Строка порога снижения цены (устаревший /subs; порог — кнопками)."""
+    return f"🔔 Порог снижения цены: {_fmt_pct(_drop_threshold_pct(uid))}%"
 
 
-async def cmd_tariff(message: Message) -> None:
-    urls = await _tariff_invoice_links(message.bot)
+def _tariff_text(uid: int) -> str:
     head = [
         "<b>Тарифы отслеживания цены</b>",
         f"• Бесплатно — {config.TARIFF_FREE_LIMIT} отслеживание",
@@ -1736,7 +1948,7 @@ async def cmd_tariff(message: Message) -> None:
         f"• {TARIFF_LABELS['unlim']} — {config.TARIFF_UNLIM_STARS} ⭐ "
         f"(≈ {config.TARIFF_UNLIM_PRICE_K // 100} ₽) на {config.TARIFF_DAYS} дней",
         "",
-        _tariff_status_line(message.from_user.id),
+        _tariff_status_line(uid),
         "",
         "Повторная оплата продлевает тариф ещё на "
         f"{config.TARIFF_DAYS} дней.",
@@ -1749,8 +1961,22 @@ async def cmd_tariff(message: Message) -> None:
         head.append("Оплата: звёзды Telegram или карта/СБП (счета ниже).")
     else:
         head.append("Оплата: звёзды Telegram, прямо в чате.")
-    await message.answer("\n".join(head), parse_mode=ParseMode.HTML,
-                         reply_markup=tariff_kb(urls))
+    return "\n".join(head)
+
+
+async def _tariff_screen_kb(bot: Bot) -> InlineKeyboardMarkup:
+    try:
+        urls = await _tariff_invoice_links(bot)
+    except Exception as e:  # noqa: BLE001 — экран тарифа не должен падать
+        log.warning("tariff invoice links: %s", e)
+        urls = {}
+    return tariff_kb(urls)
+
+
+async def cmd_tariff(message: Message) -> None:
+    kb = await _tariff_screen_kb(message.bot)
+    await message.answer(_tariff_text(message.from_user.id),
+                         parse_mode=ParseMode.HTML, reply_markup=kb)
     if config.YOOKASSA_PROVIDER_TOKEN:
         await _send_rub_invoices(message)
 
@@ -1855,7 +2081,8 @@ async def _tbank_activate(bot: Bot, payment_id: int, status: str,
             row["user_id"],
             f"✅ Оплата {row['amount_k'] // 100} ₽ получена — тариф "
             f"«{TARIFF_LABELS.get(row['plan'], row['plan'])}» активирован. "
-            "Чек 54-ФЗ пришлёт Т-Банк на указанный e-mail.")
+            "Чек 54-ФЗ пришлёт Т-Банк на указанный e-mail.",
+            reply_markup=_nav_kb("s:tariff"))
     except Exception as e:  # noqa: BLE001
         log.warning("tbank notify %s: %s", row["user_id"], e)
 
@@ -1888,7 +2115,8 @@ async def _start_sbp_payment(bot: Bot, chat_id: int, uid: int, plan: str,
                                  email=email)
     except tbank_api.TbankError as e:
         await bot.send_message(
-            chat_id, f"😕 Не смог выставить счёт: {esc(str(e)[:120])}")
+            chat_id, f"😕 Не смог выставить счёт: {esc(str(e)[:120])}",
+            reply_markup=_nav_kb("s:tariff"))
         return
     pid = int(r["PaymentId"])
     url = str(r.get("PaymentURL") or "")
@@ -1905,6 +2133,7 @@ async def _start_sbp_payment(bot: Bot, chat_id: int, uid: int, plan: str,
             [InlineKeyboardButton(text="✅ Я оплатил",
                                   callback_data=f"tariff:sbpcheck:{pid}")],
             [InlineKeyboardButton(text="💳 Перейти к оплате", url=url)],
+            _nav_row("s:tariff"),
         ])
         await bot.send_message(
             chat_id,
@@ -1919,6 +2148,7 @@ async def _start_sbp_payment(bot: Bot, chat_id: int, uid: int, plan: str,
     if url:
         kb_rows.append([InlineKeyboardButton(text="💳 Оплатить картой",
                                              url=url)])
+    kb_rows.append(_nav_row("s:tariff"))
     try:
         photo = BufferedInputFile(_qr_png(payload).read(),
                                   filename=f"sbp_{pid}.png")
@@ -1951,7 +2181,8 @@ async def on_tariff_sbp_cb(query: CallbackQuery) -> None:
         await query.answer()
         await query.message.answer(
             "📍 Для чека 54-ФЗ нужен e-mail — пришли его одним сообщением, "
-            "и я сразу покажу QR для оплаты через СБП.")
+            "и я сразу покажу QR для оплаты через СБП.",
+            reply_markup=_nav_kb("s:tariff"))
         return
     await query.answer("Готовлю QR СБП…")
     await _start_sbp_payment(query.bot, query.message.chat.id, uid, plan,
@@ -1969,7 +2200,8 @@ async def _start_card_payment(bot: Bot, chat_id: int, uid: int, plan: str,
                                  email=email)
     except tbank_api.TbankError as e:
         await bot.send_message(
-            chat_id, f"😕 Не смог выставить счёт: {esc(str(e)[:120])}")
+            chat_id, f"😕 Не смог выставить счёт: {esc(str(e)[:120])}",
+            reply_markup=_nav_kb("s:tariff"))
         return
     pid = int(r["PaymentId"])
     url = str(r.get("PaymentURL") or "")
@@ -1981,6 +2213,7 @@ async def _start_card_payment(bot: Bot, chat_id: int, uid: int, plan: str,
                                              url=url)])
     kb_rows.append([InlineKeyboardButton(
         text="✅ Я оплатил", callback_data=f"tariff:sbpcheck:{pid}:card")])
+    kb_rows.append(_nav_row("s:tariff"))
     await bot.send_message(
         chat_id,
         f"💳 Тариф «{label}» — {amount // 100} ₽\n"
@@ -2003,7 +2236,8 @@ async def on_tariff_card_cb(query: CallbackQuery) -> None:
         await query.answer()
         await query.message.answer(
             "📍 Для чека 54-ФЗ нужен e-mail — пришли его одним сообщением, "
-            "и я сразу дам ссылку на оплату картой.")
+            "и я сразу дам ссылку на оплату картой.",
+            reply_markup=_nav_kb("s:tariff"))
         return
     await query.answer("Готовлю ссылку на оплату картой…")
     await _start_card_payment(query.bot, query.message.chat.id, uid, plan,
@@ -2059,7 +2293,8 @@ async def on_successful_payment(message: Message) -> None:
         plan = "unlim"
     if not plan:
         await message.answer("Платёж получил, но тариф не распознал — "
-                             "напиши владельцу, разберёмся.")
+                             "напиши владельцу, разберёмся.",
+                             reply_markup=_nav_kb("s:home"))
         return
     row = store.tariff_apply(message.from_user.id, plan, pay.total_amount)
     store.event_log(message.from_user.id, "pay_ok", method="stars")
@@ -2067,70 +2302,25 @@ async def on_successful_payment(message: Message) -> None:
     till = datetime.fromtimestamp(row["expires_ts"]).strftime("%d.%m.%Y")
     await message.answer(
         f"✅ Тариф «{TARIFF_LABELS[plan]}» активирован до {till} "
-        f"({days} дн.) — теперь можно добавить ещё отслеживания.")
+        f"({days} дн.) — теперь можно добавить ещё отслеживания.",
+        reply_markup=_nav_kb("s:tariff"))
 
 
 async def cmd_mysubs(message: Message) -> None:
-    uid = message.from_user.id
-    wb_rows = [w for w in store.watch_list() if w["user_id"] == uid]
-    oz_rows = [w for w in store.ozon_watch_list() if w["user_id"] == uid]
-    av_rows = [w for w in store.avito_watch_list() if w["user_id"] == uid]
-    ym_rows = [w for w in store.yandex_watch_list() if w["user_id"] == uid]
-    if not wb_rows and not oz_rows and not av_rows and not ym_rows:
-        await message.answer(
-            _tariff_status_line(uid) + "\n" + _threshold_status_line(uid)
-            + "\n\nПодписок нет. Добавь: "
-            "/цена <артикул> или кнопкой на карточке.")
-        return
-    def _pct_tail(w: dict) -> str:
-        own = w.get("drop_pct")
-        pct = _sub_threshold_pct(uid, own)
-        return (f"порог {_fmt_pct(pct)}%"
-                + (" (свой)" if own is not None else ""))
-
-    lines = [_tariff_status_line(uid), _threshold_status_line(uid), "",
-             "<b>Мои подписки:</b>"]
-    for w in wb_rows:
-        base = money(w["base_price_u"])
-        last = money(w["last_price_u"]) if w["last_price_u"] else "—"
-        lines.append(f"• <a href=\"{catalog_url(w['nm'])}\"><code>{w['nm']}</code></a>: "
-                     f"база {base}, последняя {last}, {_pct_tail(w)}")
-    if oz_rows:
-        lines.append("\n<b>Ozon:</b>")
-        for w in oz_rows:
-            base = money(w["base_price_u"])
-            last = money(w["last_price_u"]) if w["last_price_u"] else "—"
-            lines.append(f"• <a href=\"{ozon_url(w['sku'])}\"><code>{w['sku']}</code></a>: "
-                         f"база {base}, последняя {last}, {_pct_tail(w)}")
-    if av_rows:
-        lines.append("\n<b>Авито:</b>")
-        for w in av_rows:
-            base = money(w["base_price_u"])
-            last = money(w["last_price_u"]) if w["last_price_u"] else "—"
-            lines.append(f"• <a href=\"{w['url']}\"><code>{w['item_id']}</code></a>: "
-                         f"база {base}, последняя {last}, {_pct_tail(w)}")
-    if ym_rows:
-        lines.append("\n<b>Яндекс Маркет:</b>")
-        for w in ym_rows:
-            base = money(w["base_price_u"])
-            last = money(w["last_price_u"]) if w["last_price_u"] else "—"
-            lines.append(f"• <a href=\"{w['url']}\"><code>{w['item_id']}</code></a>: "
-                         f"база {base}, последняя {last}, {_pct_tail(w)}")
-    lines.append("\nСвой порог для подписки: <code>/порог 15 код</code> "
-                 "(код — число в начале строки).")
-    await message.answer("\n".join(lines), parse_mode=ParseMode.HTML)
+    """Устаревшая команда: открывает кнопочный экран «Подписки и пороги»."""
+    text, kb = _screen_subs(message.from_user.id)
+    await message.answer(text, parse_mode=ParseMode.HTML, reply_markup=kb)
 
 
 async def cmd_unsub(message: Message, command: CommandObject) -> None:
+    """Устаревшая команда; основной путь — кнопки на экране подписок."""
     arg = (command.args or "").strip()
     if not arg:
-        await message.answer("Так: /отписаться 734458915 или /отписаться все")
+        text, kb = _screen_subs(message.from_user.id)
+        await message.answer(text, parse_mode=ParseMode.HTML, reply_markup=kb)
         return
     if arg.lower() in ("все", "all"):
-        n = (store.watch_remove(message.from_user.id)
-             + store.ozon_watch_remove(message.from_user.id)
-             + store.avito_watch_remove(message.from_user.id)
-             + store.yandex_watch_remove(message.from_user.id))
+        n = _remove_all_watches(message.from_user.id)
     elif arg.isdigit():
         nm = int(arg)
         n = (store.watch_remove(message.from_user.id, nm)
@@ -2138,9 +2328,11 @@ async def cmd_unsub(message: Message, command: CommandObject) -> None:
              + store.avito_watch_remove(message.from_user.id, nm)
              + store.yandex_watch_remove(message.from_user.id, str(nm)))
     else:
-        await message.answer("Нужен артикул или слово «все».")
+        text, kb = _screen_subs(message.from_user.id)
+        await message.answer(text, parse_mode=ParseMode.HTML, reply_markup=kb)
         return
-    await message.answer("Убрал подписок: " + str(n))
+    await message.answer("Убрал подписок: " + str(n),
+                         reply_markup=_nav_kb("s:subs"))
 
 
 _PLATFORM_LABELS = {"wb": "WB", "ozon": "Ozon", "avito": "Авито",
@@ -2207,15 +2399,60 @@ async def on_text(message: Message) -> None:
     if not text:
         return
     uid = message.from_user.id
+    st = _PCT_INPUT.pop(uid, None)
+    if st and time.time() - float(st.get("ts") or 0) <= _PCT_INPUT_TTL:
+        val = _parse_pct_arg(text)
+        back = ("s:pctg" if st.get("platform") is None
+                else _sub_cb(st["platform"], st["id"]))
+        if val is None:
+            lo = float(config.WATCH_DROP_PCT_MIN)
+            hi = float(config.WATCH_DROP_PCT_MAX)
+            await message.answer(
+                "Нужно целое число от "
+                f"{esc(_fmt_pct(lo))} до {esc(_fmt_pct(hi))}% — порог не "
+                "изменён. Нажми готовое значение кнопкой или выбери «✏️ Своё "
+                "значение» ещё раз.",
+                parse_mode=ParseMode.HTML, reply_markup=_nav_kb(back))
+            return
+        if st.get("platform") is None:
+            store.user_drop_pct_set(uid, float(val))
+            screen, kb = _screen_pctg(uid)
+            notice = f"✅ Готово: общий порог {val}%."
+        else:
+            plat, ident = st["platform"], st["id"]
+            changed = store.watch_drop_pct_set(uid, plat, ident, float(val))
+            if changed:
+                screen, kb = (_screen_sub(uid, plat, ident)
+                              or _screen_subs(uid))
+                notice = f"✅ Готово: порог подписки {val}%."
+            else:
+                screen, kb = _screen_subs(uid, notice="Подписка не найдена.")
+                notice = ""
+        out = (notice + "\n\n" + screen) if notice else screen
+        await message.answer(out, parse_mode=ParseMode.HTML, reply_markup=kb)
+        return
+    city_ts = _CITY_INPUT.pop(uid, None)
+    if city_ts is not None and time.time() - float(city_ts) <= _PCT_INPUT_TTL:
+        if _looks_like_city(text):
+            store.user_city_set(uid, text)
+            await message.answer(
+                f"📍 Принял, город — {esc(text)}. Учту при сравнении доставки "
+                "и сроков.", reply_markup=_nav_kb("s:home"))
+        else:
+            await message.answer(
+                "Похоже, это не название города — нужно короткое имя без "
+                "ссылок и цифр, например: Казань.",
+                reply_markup=_nav_kb("s:city"))
+        return
     if store.user_city_asked(uid):
-        # Вопрос о городе задан при /start: ответ съедаем, но ссылки,
+        # Вопрос о городе задан при первом /start: ответ съедаем, но ссылки,
         # артикулы и команды важнее — их обрабатываем как обычно.
         store.user_city_ask_clear(uid)
         if _looks_like_city(text):
             store.user_city_set(uid, text)
             await message.answer(
                 f"📍 Принял, город — {esc(text)}. Учту при сравнении доставки "
-                "и сроков. Поменять: /city Город.")
+                "и сроков.", reply_markup=_nav_kb("s:home"))
             return
     pp = store.pay_prefs_get(uid)
     if pp["pending_plan"] and not pp["email"] and _looks_like_email(text):
@@ -2563,16 +2800,10 @@ async def main() -> None:
                                F.data.startswith("tariff:sbp:"))
     dp.callback_query.register(on_tariff_card_cb,
                                F.data.startswith("tariff:card:"))
+    # 17.12.2026: всё меню — кнопками; в списке команд Telegram оставляем
+    # только «/start» (кнопка меню чата). Остальные команды не рекламируем.
     await bot.set_my_commands([
-        BotCommand(command="start", description="Начать"),
-        BotCommand(command="price", description="Следить за ценой артикула"),
-        BotCommand(command="threshold", description="Порог снижения цены, %"),
-        BotCommand(command="subs", description="Мои подписки"),
-        BotCommand(command="unsub", description="Отписаться (артикул или все)"),
-        BotCommand(command="compare", description="Сравнить цены на площадках"),
-        BotCommand(command="tariff", description="Тарифы отслеживания"),
-        BotCommand(command="city", description="Город для сравнения доставки"),
-        BotCommand(command="help", description="Помощь"),
+        BotCommand(command="start", description="Открыть меню"),
     ])
     task = asyncio.create_task(watch_loop(bot))
     try:

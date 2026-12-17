@@ -186,7 +186,7 @@ def risk_flags(brand, rating, feedbacks) -> list[str]:
     if suspicious_rating:
         # 17.12.2026: склонение + один флаг вместо дубля «рейтинг 5.0 при
         # всего 3 отзывах» и «мало отзывов (3)» (было в каждом сравнении).
-        flags.append(f"подозрительно: рейтинг {rt} при всего {fb} "
+        flags.append(f"подозрительно: рейтинг {rt} при {fb} "
                      f"{_plural(fb, 'отзыве', 'отзывах', 'отзывах')}")
     if fb < 10 and not suspicious_rating:
         flags.append(f"мало отзывов ({fb}) — риск непредсказуемого качества")
@@ -448,10 +448,12 @@ async def scenario_item(message: Message, nm: int) -> None:
     head = ([] if has_photo else [f"🛍 <b>{esc(name)}</b>"])
     if rating:
         rt_txt = f"⭐ {esc(rating)}, отзывов {esc(feedbacks or 0)}"
+    elif feedbacks is not None:
+        rt_txt = f"отзывов {esc(feedbacks)}"
     else:
-        rt_txt = f"отзывов {esc(feedbacks or 0)}"
-    head += [f"Артикул: <code>{nm}</code> · бренд: {esc(brand or '—')} · "
-             f"{rt_txt}"]
+        rt_txt = ""
+    head += [f"Артикул: <code>{nm}</code> · бренд: {esc(brand or '—')}"
+             + (f" · {rt_txt}" if rt_txt else "")]
     wallet_u = _wallet_price(price_u)
     if price_u and min_price_u and min_price_u < price_u:
         diff = round((1 - min_price_u / price_u) * 100)
@@ -575,10 +577,12 @@ async def scenario_ozon_item(message: Message, sku: int) -> None:
     head = ([] if has_photo else [f"🛍 <b>{esc(name)}</b>"])
     if rating:
         rt_txt = f"⭐ {esc(rating)}, отзывов {esc(feedbacks or 0)}"
+    elif feedbacks is not None:
+        rt_txt = f"отзывов {esc(feedbacks)}"
     else:
-        rt_txt = f"отзывов {esc(feedbacks or 0)}"
-    head += [f"Ozon · артикул <code>{sku}</code> · бренд: {esc(brand or '—')} · "
-             f"{rt_txt}"]
+        rt_txt = ""
+    head += [f"Ozon · артикул <code>{sku}</code> · бренд: {esc(brand or '—')}"
+             + (f" · {rt_txt}" if rt_txt else "")]
     if price_u:
         line = f"💰 Цена сейчас: <b>{money(price_u)}</b>"
         if card_price and card_price < price_u:
@@ -1923,8 +1927,9 @@ async def _send_compare(message, name: str,
                         "platform": src_key or "", "price_u": int(own_p),
                         "url": source_url or "", "own_dup": True}
         head.append("Где дешевле (топ по похожим; 🏆 — лучший без флага):")
+        av_small = verdict.avito_small_saving(best, source_price_u)
         for o in offers:
-            mark = (" 🏆" if (o is best
+            mark = (" 🏆" if (o is best and not av_small
                               and not (eff_best or {}).get("own_dup")) else "")
             src = ""
             if o.get("is_source"):

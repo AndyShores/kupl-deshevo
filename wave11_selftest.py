@@ -111,6 +111,15 @@ off_av = [{"platform": "avito", "label": "Авито", "price_u": 4020000,
            "suspicious": False}]
 l_small = "\n".join(verdict.compare_summary("iQOO 16s 8/256", off_av, 4058900))
 check("C: Авито −1% — не «брать можно»", "брать можно" in l_small, False)
+check("K: Авито −1% — без 🏆 в итоге", "🏆" in l_small, False)
+check("K: Авито −1% — без «дешевле на 40 200»",
+      "на Авито дешевле на" in l_small, False)
+check("K: Авито −1% — сказано «На Авито встречается дешевле»",
+      "На Авито встречается дешевле" in l_small, True)
+check("K: avito_small_saving True на −1%",
+      verdict.avito_small_saving({"platform": "avito", "price_u": 4020000}, 4058900), True)
+check("K: avito_small_saving False на −76%",
+      verdict.avito_small_saving({"platform": "avito", "price_u": 1000000}, 4213000), False)
 off_av2 = [{"platform": "avito", "label": "Авито", "price_u": 1000000,
             "suspicious": False}]
 l_big = "\n".join(verdict.compare_summary("ASUS Vivobook 16 X1652DA", off_av2, 4213000))
@@ -131,11 +140,19 @@ l_ok2 = "\n".join(verdict.compare_summary(
     "Кроссовки Nike Wildhorse 10", [{"platform": "wb", "label": "Wildberries",
                                      "price_u": 1604100, "match_ok": True}], 1790700))
 check("B: подтверждённая проверка — «сверены»", "сверены" in l_ok2, True)
+l_nomodel = "\n".join(verdict.compare_summary(
+    "Наушники беспроводные TOFURA", [{"platform": "wb", "label": "Wildberries",
+                                       "price_u": 95400, "match_ok": True}], 107400))
+check("K: без модели в карточке — не «модель … сверены»",
+      "модель и" in l_nomodel, False)
+check("K: без модели — «название и характеристики сверены»",
+      "название и" in l_nomodel, True)
 
 # --- H. risk_flags: без дубля, склонение ---
 fl = bot.risk_flags("Honor", 5.0, 3)
 check("H: дубль предупреждений убран", len([f for f in fl if "отзыв" in f]), 1)
 check("H: склонение «при 3 отзывах»", "3 отзывах" in fl[0], True)
+check("K: risk_flags без «при всего»", "всего" in fl[0], False)
 fl1 = bot.risk_flags("Honor", 5.0, 1)
 check("H: склонение «при 1 отзыве»", "1 отзыве" in fl1[0], True)
 check("H: _short с многоточием", bot._short("Кроссовки спортивные в сетку дышащие летние", 24).endswith("…"), True)

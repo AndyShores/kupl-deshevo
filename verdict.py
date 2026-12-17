@@ -329,6 +329,18 @@ async def match_check(name: str, candidates: list[dict],
 
 # ---------------- итог сравнения (детерминированный, без второй LLM) ----------------
 
+def avito_small_saving(best: dict | None, source_price_u: int | None) -> bool:
+    """Лучший оффер — б/у Авито, а выгода против своей карточки мала:
+    не даём ему 🏆 и не рекомендуем (порог AVITO_MIN_SAVING_RATIO)."""
+    if not best or best.get("is_source") or best.get("platform") != "avito":
+        return False
+    p = best.get("price_u")
+    if not source_price_u or p is None or p >= source_price_u:
+        return False
+    save_ratio = (source_price_u - p) / float(source_price_u)
+    return save_ratio < float(getattr(config, "AVITO_MIN_SAVING_RATIO", 0.15))
+
+
 def compare_summary(name: str, offers: list[dict],
                     source_price_u: int | None = None,
                     own_dup: dict | None = None,
@@ -370,12 +382,7 @@ def compare_summary(name: str, offers: list[dict],
                     "who": own_dup.get("who") or ""}
             own_is_best = True
     # Б/у Авито не рекомендуем, если выгода против своей карточки мала.
-    avito_small = False
-    if best and best.get("platform") == "avito" and not best.get("is_source") \
-            and source_price_u and best["price_u"] < source_price_u:
-        save_ratio = (source_price_u - best["price_u"]) / float(source_price_u)
-        if save_ratio < float(getattr(config, "AVITO_MIN_SAVING_RATIO", 0.15)):
-            avito_small = True
+    avito_small = avito_small_saving(best, source_price_u)
     lines: list[str] = []
     if best:
         if best.get("is_source"):
@@ -391,8 +398,12 @@ def compare_summary(name: str, offers: list[dict],
                              f"({money(source_price_u)}) экономия "
                              f"{money(save)} (−{pct}%).")
         else:
-            lines.append(f"🏆 Лучший вариант без предупреждений: "
-                         f"{best['label']} — {money(best['price_u'])}.")
+            if avito_small:
+                lines.append(f"🔎 На Авито встречается дешевле — "
+                             f"{money(best['price_u'])}.")
+            else:
+                lines.append(f"🏆 Лучший вариант без предупреждений: "
+                             f"{best['label']} — {money(best['price_u'])}.")
             if best["platform"] == "avito":
                 lines.append("ℹ️ Авито — в основном частые и б/у объявления: "
                              "низкая цена может означать б/у состояние, "
@@ -439,9 +450,9 @@ def compare_summary(name: str, offers: list[dict],
         bl, bp = best["label"], money(best["price_u"])
         if best.get("platform") == "avito":
             if avito_small:
-                lines.append(f"📋 Итог: на Авито дешевле на {price_label(best['price_u'])} "
-                             "— но это чаще б/у и выгода небольшая: надёжнее "
-                             "взять новый товар на своей карточке.")
+                lines.append(f"📋 Итог: дешевле на Авито — {bp}, но это чаще "
+                             "б/у и выгода небольшая: надёжнее взять новый "
+                             "товар на своей карточке.")
             else:
                 lines.append(f"📋 Итог: дешевле на Авито — {bp}; но это чаще "
                              "б/у — проверь лот и продавца перед покупкой.")
@@ -453,8 +464,13 @@ def compare_summary(name: str, offers: list[dict],
             lines.append(f"📋 Итог: брать можно — {bl} {bp} (другой продавец); "
                          "сверь продавца и комплектацию перед оплатой.")
         elif best.get("match_ok"):
-            lines.append(f"📋 Итог: брать можно — {bl} {bp}; модель и "
-                         "характеристики сверены.")
+            if cross.model_tokens(name):
+                lines.append(f"📋 Итог: брать можно — {bl} {bp}; модель и "
+                             "характеристики сверены.")
+            else:
+                lines.append(f"📋 Итог: брать можно — {bl} {bp}; название и "
+                             "характеристики сверены моделью — сверь фото "
+                             "вручную.")
         elif cross.model_tokens(name):
             lines.append(f"📋 Итог: брать можно — {bl} {bp}; модель совпала "
                          "по названию — сверь характеристики и фото.")

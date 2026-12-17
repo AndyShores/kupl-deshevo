@@ -169,7 +169,7 @@ check("suspicious: реально ниже медианы → медиана",
 # --- 18.12.2026: ретест 206: стандартные термины не артефакты ---
 check("art: no-name/Android/iOS/ABS/TPE разрешены",
       verdict._has_artifacts(
-          "Товар no-name, поддержка Android и iOS, ABS-пластик, TPE, Ethernet, LAN.",
+          "Товар no-name, поддержка Android и iOS, ABS-пластик, TPE, Ethernet, LAN, 1600 dpi.",
           "Смартфон"), False)
 check("art: Type-C и USB-C из входа разрешены",
       verdict._has_artifacts("Кабель USB-C, разъём Type-C.", "Кабель USB-C, Type-C"), False)
@@ -189,6 +189,19 @@ check("semantic prompt: A2-аксессуары остались аксессу�
       ("чехол, стекло, плёнка" in _sem._CARD_SYSTEM_RULES
        and "зарядное устройство/адаптер" in _sem._CARD_SYSTEM_RULES
        and "держатель" in _sem._CARD_SYSTEM_RULES), True)
+
+# --- 18.12.2026: ретест2: кавычки/апострофы в тексте не превращаются в сущности ---
+_esc = bot.esc("O'STIN \"Q'bit\" <b>&")
+check("html: esc не кодирует апостроф/кавычки, но экранирует < > &",
+      ("&#x27;" in _esc, "&quot;" in _esc, "O'STIN" in _esc, "Q'bit" in _esc,
+       "&lt;b&gt;" in _esc, "&amp;" in _esc),
+      (False, False, True, True, True, True))
+_ms = bot.md_safe("Бренд O'STIN и коляска Q'bit — **жирный** текст")
+check("html: md_safe сохраняет апострофы и разметку **",
+      ("&#x27;" in _ms, "O'STIN" in _ms, "Q'bit" in _ms, "<b>жирный</b>" in _ms),
+      (False, True, True, True))
+check("html: md_safe экранирует угловые скобки",
+      "&lt;script&gt;" in bot.md_safe("x <script> y"), True)
 
 print("FAILS=%d" % fails)
 sys.exit(0 if fails == 0 else 1)

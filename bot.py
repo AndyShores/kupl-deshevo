@@ -72,7 +72,7 @@ def md_safe(text: str) -> str:
     """Текст LLM -> безопасный HTML для Telegram: пары ** и * превращаем в
     теги, битые/одиночные звёздочки вычищаем полностью (они не должны быть
     видны пользователю)."""
-    out = html.escape(text or "")
+    out = html.escape(text or "", quote=False)
     out = out.replace("***", "")                       # тройные — в корзину сразу
     out = re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", out, flags=re.S)
     out = re.sub(r"(?<!\*)\*([^*\s][^*\n]*?)\*(?!\*)", r"<i>\1</i>", out)
@@ -85,7 +85,9 @@ def md_safe(text: str) -> str:
 
 
 def esc(s) -> str:
-    return html.escape(str(s or ""))
+    # Только <, >, &: кавычки в тексте Telegram HTML не требуют экранирования,
+    # иначе апострофы брендов (O'STIN, Q'bit) приходят как &#x27;.
+    return html.escape(str(s or ""), quote=False)
 
 
 def catalog_url(nm) -> str:

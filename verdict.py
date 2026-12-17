@@ -83,7 +83,7 @@ _ARTIFACT_ALLOW = frozenset({
     # стандартные термины/обозначения, обычные в русских описаниях товаров
     "no-name", "android", "ios", "macos", "ethernet", "lan", "abs", "tpe",
     "pvc", "anc", "torx", "pentalobe", "isbn", "eac", "xxl", "alu",
-    "hardtail", "touch", "power", "delivery", "glonass", "wi-fi",
+    "hardtail", "touch", "power", "delivery", "glonass", "wi-fi", "dpi",
 })
 
 

@@ -228,7 +228,7 @@ SLOTS_API_KEY = os.getenv("SLOTS_API_KEY", "local")
 LLM_REVIEW = os.getenv("LLM_REVIEW", "1").strip().lower() not in ("0", "false", "no", "off")
 LLM_REVIEW_TIMEOUT = float(os.getenv("LLM_REVIEW_TIMEOUT", "60"))
 LLM_REVIEW_QUEUE_WAIT = float(os.getenv("LLM_REVIEW_QUEUE_WAIT", "5"))
-LLM_REVIEW_MAX_TOKENS = int(os.getenv("LLM_REVIEW_MAX_TOKENS", "700"))
+LLM_REVIEW_MAX_TOKENS = int(os.getenv("LLM_REVIEW_MAX_TOKENS", "900"))
 
 LLM_ENDPOINTS = {
     "fevm": {

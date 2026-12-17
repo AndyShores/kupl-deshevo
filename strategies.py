@@ -132,10 +132,57 @@ _GLOBAL_ACCESSORY = (
     "жк экран", "оболочка корпуса", "детали корпуса", "экран для",
 )
 
+# 17.12.2026 (живой прогон 300 товаров, разные категории): «аксессуар» не должен
+# отсекать полноценные товары (клавиатура, вентилятор, книга, решётка, коврик).
+# Корни из этого набора считаются товаром, пока в названии нет явной связи с
+# другим устройством («для ноутбука», «… ноутбука», «на iPhone» и т.п.).
+_SOFT_STANDALONE_CORES = frozenset({
+    "клавиатура", "вентилятор", "книга", "решетка", "коврик", "чехол",
+    "сумка", "кабель", "стекло", "держатель", "крепление", "щетка", "щётка",
+    "насадка",
+})
+# Полноценные устройства-периферия: «клавиатура игровая для компьютера» и
+# «вентилятор напольный» — товар, а не запчасть; деталью считаем только при
+# явных маркерах запчасти/охлаждения/конкретной модели ноутбука.
+_PERIPHERAL_PRODUCT_CORES = frozenset({"клавиатура", "вентилятор"})
+_PART_CONTEXT_RE = re.compile(
+    r"(?i)топкейс|запчаст|детал|замен|ремонт|совмест|набор\s+клавиш|"
+    r"охлажден|процессор|видеокарт|материнск|\bcpu\b|\bgpu\b|термопаст|термопрокладк"
+)
+
+# Слова-устройства (по основам, с флексиями) — родитель/объект для аксессуара.
+# Отдельно: бренды-объекты («чехол на iPhone/для Samsung»), но НЕ бренды в роли
+# самостоятельного товара («Клавиатура HP …» не должна считаться аксессуаром
+# ноутбука только из-за HP).
+_DEVICE_NOUN_RE = re.compile(
+    r"(?i)(?:ноутбук|нетбук|ультрабук|компьютер|системн|монитор|дисплей|"
+    r"телевизор|тв\b|экран|проектор|планшет|телефон|смартфон|айфон|iphone|"
+    r"ipad|ipod|айпад|макбук|macbook|imac|смарт-?час|умные\s+час|часы|"
+    r"наушник|гарнитур|колонк|акустик|саундбар|микрофон|плеер|"
+    r"пылесос|робот-пылесос|стиральн|посудомоечн|холодильник|морозильн|"
+    r"микроволнов|свч|духовк|плит|варочн|мультиварк|кофемашин|кофеварк|"
+    r"чайник|блендер|миксер|мясорубк|фритюрниц|аэрогрил|тостер|соковыжималк|"
+    r"электроплит|обогреват|конвектор|увлажнител|осушител|"
+    r"принтер|сканер|мфу|роутер|модем|коммутатор|"
+    r"камер|фотоаппарат|объектив|видеокамер|регистратор|"
+    r"консол|playstation|xbox|nintendo|steam\s*deck|джойстик|геймпад|"
+    r"мыш|клавиатур|процессор|видеокарт|материнск|кулер|"
+    r"аккумулятор|батаре|powerbank|повербанк|зарядк|"
+    r"lcd|oled|led|матриц|touchpad)"
+)
+_DEVICE_OBJ_RE = re.compile(
+    _DEVICE_NOUN_RE.pattern[:-1]
+    + r"|samsung|galaxy|xiaomi|redmi|poco|honor|huawei|realme|oneplus|oppo|vivo|"
+    r"tecno|infinix|nokia|motorola|lenovo|asus|acer|hp\b|dell|msi|"
+    r"bosch|philips|dyson|roborock|dreame|lg\b|sony|jbl|apple|аipad|айфон)"
+)
+_PREP_WORDS = frozenset({"для", "на", "под", "for", "к", "от"})
+
 _cache: dict[str, dict] | None = None
 _categories: list[str] = []
 _accessory_patterns: tuple[str, ...] = _GLOBAL_ACCESSORY
 _accessory_cores: tuple[str, ...] = ()
+_accessory_specs: tuple[tuple[tuple[str, ...], bool, str], ...] = ()
 _schema_types: dict[str, str] | None = None
 
 
@@ -262,13 +309,23 @@ def load() -> dict[str, dict]:
     if not _cache:
         log.warning("strategies: категорийных YAML нет в %s — только глобальные правила",
                     directory)
+    global _accessory_specs
     _accessory_patterns = tuple(sorted(acc))
     cores = set()
+    specs = []
     for p in _accessory_patterns:
         c = _accessory_core(p)
-        if c:
-            cores.add(c)
+        if not c:
+            continue
+        cores.add(c)
+        cw = tuple(_title_words(c))
+        if not cw:
+            continue
+        pl = p.strip().lower()
+        needs_prep = any(pl.endswith(s) for s in (" для", " на", " for"))
+        specs.append((cw, needs_prep, pl))
     _accessory_cores = tuple(sorted(cores))
+    _accessory_specs = tuple(specs)
     return _cache
 
 
@@ -461,22 +518,67 @@ def is_accessory(title: str) -> bool:
                 break
         if prod_idx is not None:
             break
-    core_word_lists = [cw for cw in (_title_words(c) for c in _accessory_cores) if cw]
+    specs = [(cw, needs_prep, pat) for (cw, needs_prep, pat) in _accessory_specs if cw]
+    if not specs:
+        specs = [((cw), False, "") for cw in ()]
+
+    def has_device_relation(pos: int) -> bool:
+        # предлог «для/на/под/…» + устройство в следующих словах
+        for j in range(pos, min(len(words), pos + 5)):
+            if words[j] in _PREP_WORDS:
+                for k in range(j + 1, min(len(words), j + 3)):
+                    if _DEVICE_OBJ_RE.match(words[k]):
+                        return True
+        return False
+
+    def has_parent_device(span_start: int, span_len: int) -> bool:
+        for idx, w in enumerate(words):
+            if span_start <= idx < span_start + span_len:
+                continue
+            if _DEVICE_NOUN_RE.match(w):
+                return True
+        return False
+
+    def hit(i: int, cw: tuple[str, ...], needs_prep: bool) -> bool:
+        if not _acc_core_matches(words[i:], cw):
+            return False
+        soft = cw[0] in _SOFT_STANDALONE_CORES
+        pos = i + len(cw)
+        if cw[0] in _PERIPHERAL_PRODUCT_CORES:
+            txt_all = " ".join(words)
+            if _PART_CONTEXT_RE.search(txt_all):
+                return True
+            # «Клавиатура HP 15s-eq2045ur ноутбука» — деталь конкретного ноутбука
+            if has_parent_device(i, len(cw)) and re.search(
+                    r"(?i)ноутбук|лэптоп|laptop|нетбук", txt_all) \
+                    and re.search(r"[a-z]{2,}[-\s]?\d|\d[-\s]?[a-z]{2,}", txt_all):
+                return True
+            return False
+        if needs_prep:
+            # «чехол для …, коврик для …»: нужен предлог + устройство-объект;
+            # «коврик для йоги», «решётка для вентиляции» — самостоятельный товар
+            return has_device_relation(pos)
+        if soft:
+            # клавиатура/вентилятор/книга/чехол без связи с другим устройством —
+            # это сам товар (17.12.2026: гибкость под разные категории)
+            return has_device_relation(pos) or has_parent_device(i, len(cw))
+        return True
+
     if prod_idx is not None:
         # аксессуарный корень в начале (до товарного слова) — всё же аксессуар
         for i in range(start, prod_idx):
-            for cw in core_word_lists:
-                if _acc_core_matches(words[i:], cw):
+            for cw, needs_prep, _pat in specs:
+                if hit(i, cw, needs_prep):
                     return True
         return False
     head = words[start:]
-    for cw in core_word_lists:
-        if _acc_core_matches(head, cw):
+    for cw, needs_prep, _pat in specs:
+        if _acc_core_matches(head, cw) and hit(start, cw, needs_prep):
             return True
     # позиционно-независимый поиск: аксессуар может стоять в середине тайтла
     for i in range(1, len(words)):
-        for cw in core_word_lists:
-            if not _acc_core_matches(words[i:], cw):
+        for cw, needs_prep, _pat in specs:
+            if not hit(i, cw, needs_prep):
                 continue
             if words[i - 1] in ("с", "со"):
                 continue  # «с чехлом/насадками» — комплект, не аксессуар

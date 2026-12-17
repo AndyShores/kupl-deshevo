@@ -15,8 +15,10 @@ import strategies
 
 log = logging.getLogger("verdict")
 
-SYS_PROMPT = ("ты аналитик цен на маркетплейсах (Wildberries, Ozon, Авито, Яндекс Маркет), отвечай по-русски, "
-              "до 900 символов, без воды, давай конкретные рекомендации по цифрам. "
+SYS_PROMPT = ("ты аналитик цен на маркетплейсах (Wildberries, Ozon, Авито, Яндекс Маркет), отвечай СТРОГО на русском "
+              "языке, до 900 символов, без воды, давай конкретные рекомендации по цифрам. "
+              "Пиши только по-русски: никаких иероглифов и вставок на других языках; латиницей — только "
+              "названия брендов, модели, артикулы и единицы измерения из входных данных. "
               "Не выдумывай цены, площадки и статистику, которых нет во входных данных: "
               "если сравнения нет — так и скажи. "
               "Отвечай только обычным текстом без markdown-разметки "
@@ -70,6 +72,62 @@ def _mark_fevm_busy() -> None:
                             + float(getattr(config, "LLM_FEVM_COOLDOWN", 25)))
     except RuntimeError:
         pass
+
+
+_FOREIGN_SCRIPT_RE = re.compile(r"[\u0600-\u06ff\u0750-\u077f\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af]")
+_LATIN_WORD_RE = re.compile(r"[A-Za-z]{3,}")
+_ARTIFACT_ALLOW = frozenset({
+    "usb", "type", "wifi", "wi", "fi", "bluetooth", "nfc", "gps", "lte",
+    "oled", "amoled", "ips", "led", "fhd", "uhd", "hd", "ru", "gb", "tb",
+    "ml", "mah", "pro", "max", "plus", "mini", "ultra", "lite", "new",
+})
+
+
+def _has_artifacts(text: str, allowed_text: str = "") -> bool:
+    """Есть ли в ответе иероглифы/иностранные вставки (латиница, которой не
+    было во входных данных, кроме брендов/моделей/единиц)."""
+    if not text:
+        return False
+    if _FOREIGN_SCRIPT_RE.search(text):
+        return True
+    low_allowed = (allowed_text or "").lower() + " " + SYS_PROMPT.lower()
+    for w in _LATIN_WORD_RE.findall(text):
+        wl = w.lower()
+        if wl in _ARTIFACT_ALLOW:
+            continue
+        if wl not in low_allowed:
+            return True
+    return False
+
+
+def _strip_foreign(text: str) -> str:
+    """Последний рубеж: убрать иероглифы/иностранные алфавиты и мусорные
+    пробелы, если и review, и повтор не помогли."""
+    t = _FOREIGN_SCRIPT_RE.sub("", text or "")
+    t = re.sub(r"[ \t]{2,}", " ", t)
+    t = re.sub(r" +\n", "\n", t)
+    return t.strip()
+
+
+def _trim_clean(text: str, limit: int = 1800) -> str:
+    """Не обрывать ответ посреди слова/предложения: режем по границе фразы."""
+    t = (text or "").strip()
+    if not t:
+        return ""
+    def _ends_ok(s: str) -> bool:
+        return bool(re.search(r'[.!?…)\]"»]\s*$', s))
+    if len(t) <= limit and _ends_ok(t):
+        return t
+    cut = t[:limit]
+    ends = [m.end() for m in re.finditer(r'[.!?…](?=\s|$)', cut)]
+    if ends and (len(t) > limit or ends[-1] >= len(cut) * 0.35):
+        out = cut[:ends[-1]].rstrip()
+        return out + ("…" if len(t) > ends[-1] else "")
+    if len(t) > limit:
+        sp = cut.rfind(" ")
+        out = cut[:sp].rstrip() if sp > 0 else cut
+        return out.rstrip(" ,;:-") + "…"
+    return t
 
 
 async def _ep_ready(ep: dict) -> bool:
@@ -126,7 +184,7 @@ def _clean_llm_text(content: str) -> str:
     # gpt-oss иногда оборачивает в служебные теги — чистим
     for tag in ("<|end|>", "<|channel|>analysis<|message|>"):
         content = content.replace(tag, "")
-    return content[:1600] or ""
+    return _trim_clean(content, limit=1800) or ""
 
 
 async def _stream_chat(ep: dict, prompt: str, system_prompt: str = SYS_PROMPT,
@@ -209,14 +267,17 @@ async def _stream_chat(ep: dict, prompt: str, system_prompt: str = SYS_PROMPT,
         return None
 
 
-async def _review_with_fevm(text: str) -> str | None:
-    """Проверка и правка ответа qwen4 моделью fevm (best-effort, если свободна)."""
+async def _review_with_fevm(text: str, allowed_text: str = "",
+                            force: bool = False) -> str | None:
+    """Проверка и правка ответа qwen4 моделью fevm (best-effort, если свободна).
+    force=True — не смотреть на cooldown (нужно, когда в ответе уже есть
+    иероглифы/англ. вставки и надо попытаться их исправить)."""
     if not getattr(config, "LLM_REVIEW", True):
         return None
     ep = (getattr(config, "LLM_ENDPOINTS", {}) or {}).get("fevm")
     if not ep or not ep.get("api_key"):
         return None
-    if _fevm_cooling():
+    if not force and _fevm_cooling():
         return None
     if not await _ep_ready(ep):
         return None
@@ -225,8 +286,8 @@ async def _review_with_fevm(text: str) -> str | None:
         "Проверь его на артефакты и верни только исправленный русский текст по правилам:\n"
         "<<<ТЕКСТ\n" + text + "\nТЕКСТ>>>"
     )
-    mt = max(300, min(int(getattr(config, "LLM_REVIEW_MAX_TOKENS", 700)),
-                      len(text) // 2 + 160))
+    mt = max(300, min(int(getattr(config, "LLM_REVIEW_MAX_TOKENS", 900)),
+                      len(text) // 2 + 200))
     res = await _stream_chat(
         ep, prompt, system_prompt=REVIEW_SYS_PROMPT, temperature=0.1,
         max_tokens=mt,
@@ -237,6 +298,9 @@ async def _review_with_fevm(text: str) -> str | None:
         return None
     res = res.strip().strip('"«»').strip()
     if len(res) < 10:
+        return None
+    if _has_artifacts(res, allowed_text=allowed_text):
+        # ревьюер не убрал артефакты — не принимаем его правку
         return None
     return res
 
@@ -282,13 +346,47 @@ async def llm_chat(prompt: str, temperature: float = 0.4,
                 first_wait=(float(ep.get("queue_wait") or 0) or None),
             )
             if text:
+                allowed = prompt + " " + SYS_PROMPT
+                artifacts = _has_artifacts(text, allowed_text=allowed)
                 if review and name != "fevm" and getattr(config, "LLM_REVIEW", True):
-                    fixed = await _review_with_fevm(text)
+                    fixed = await _review_with_fevm(
+                        text, allowed_text=allowed, force=artifacts)
                     if fixed:
                         log.info("LLM: ответ %s проверен и исправлен fevm", name)
                         text = fixed
+                        artifacts = False
                     else:
                         log.info("LLM: ответ %s без проверки fevm", name)
+                if artifacts:
+                    # не отдаём пользователю иероглифы/англ. вставки: одна
+                    # перегенерация с жёстким требованием русского языка
+                    log.warning("LLM %s: артефакты в ответе — перегенерация", name)
+                    strict_prompt = (
+                        prompt + "\n\nВАЖНО: предыдущий ответ содержал иероглифы или "
+                        "английские слова. Напиши ответ заново СТРОГО на русском "
+                        "языке: только кириллица; латиницей — только бренды, модели "
+                        "и артикулы из входных данных."
+                    )
+                    rem2 = max(5.0, deadline - loop.time())
+                    text2 = await _stream_chat(
+                        ep, strict_prompt,
+                        temperature=min(float(temperature), 0.3),
+                        max_tokens=max_tokens,
+                        total_timeout=min(float(config.LLM_TIMEOUT), rem2),
+                        first_wait=(float(ep.get("queue_wait") or 0) or None),
+                    )
+                    if text2:
+                        art2 = _has_artifacts(text2, allowed_text=allowed)
+                        if art2 and review and name != "fevm" \
+                                and getattr(config, "LLM_REVIEW", True):
+                            fixed2 = await _review_with_fevm(
+                                text2, allowed_text=allowed, force=True)
+                            if fixed2:
+                                text2 = fixed2
+                                art2 = False
+                        text = _strip_foreign(text2) if art2 else text2
+                    else:
+                        text = _strip_foreign(text)
                 return text
             if name == "fevm":
                 _mark_fevm_busy()
@@ -329,7 +427,10 @@ def build_item_prompt(name: str, brand: str, rating, feedbacks,
     parts.append("Опиши товар по фактам: качество из отзывов, история цены, "
                  "риски (мало отзывов, no-name бренд, признаки копии). "
                  "Рекомендацию «покупать или нет» НЕ давай — она будет "
-                 "отдельно, после сравнения цен на площадках.")
+                 "отдельно, после сравнения цен на площадках. "
+                 "Не пиши, что сравнения цен нет или не хватает данных о "
+                 "площадках: сравнение придёт отдельным сообщением сразу после "
+                 "этого текста.")
     return " ".join(parts)
 
 
@@ -369,7 +470,7 @@ async def item_verdict(name, brand, rating, feedbacks, price_u, min_price_u,
     reviews_txt = " / ".join(r.get("text", "") for r in (reviews_list or [])[:4])
     prompt = build_item_prompt(name, brand, rating, feedbacks, price_u,
                                min_price_u, history, reviews_txt, params_text)
-    text = await llm_chat(prompt, max_tokens=420)
+    text = await llm_chat(prompt, max_tokens=480)
     if text:
         return text
     return fallback_item_verdict(name, brand, rating, feedbacks, price_u,
@@ -433,7 +534,8 @@ def build_avito_prompt(title: str, price_u, median_u, min_u, cnt: int,
                  "оно относительно похожих лотов, что обязательно проверить "
                  "у продавца до оплаты. Рекомендацию «покупать или нет» НЕ "
                  "давай — она будет отдельно, после сравнения цен. "
-                 "Не упоминай другие маркетплейсы и не выдумывай цифры.")
+                 "Не упоминай другие маркетплейсы, не пиши, что сравнения цен "
+                 "нет, и не выдумывай цифры.")
     return " ".join(parts)
 
 
@@ -579,9 +681,20 @@ def compare_summary(name: str, offers: list[dict],
     if not offers and not own_dup:
         return ["Похожих предложений на других площадках не нашлось — "
                 "возможно, товар там называется иначе. Проверь вручную."]
-    susp = [o for o in offers if o.get("suspicious")]
-    mism = [o for o in offers if o.get("mismatch")]
-    unv = [o for o in offers if o.get("unverified") and not o.get("mismatch")]
+    own_p0 = (own_dup or {}).get("price_u")
+    own_plat0 = (own_dup or {}).get("platform") or ""
+
+    def _is_own_offer(o: dict) -> bool:
+        return bool(own_p0 is not None and o.get("price_u") is not None
+                    and int(o["price_u"]) == int(own_p0)
+                    and (not own_plat0 or o.get("platform") == own_plat0))
+
+    # Дубликат из карточки подтверждён самой карточкой: не показываем его
+    # одновременно как «подозрительно/не подтверждён/другой товар».
+    susp = [o for o in offers if o.get("suspicious") and not _is_own_offer(o)]
+    mism = [o for o in offers if o.get("mismatch") and not _is_own_offer(o)]
+    unv = [o for o in offers if o.get("unverified") and not o.get("mismatch")
+           and not _is_own_offer(o)]
     safe = [o for o in offers if not o.get("suspicious")
             and not o.get("mismatch") and not o.get("unverified")]
     # Площадка без цены (все офферы с price_u=None) не может быть «лучшим».

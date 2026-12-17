@@ -266,6 +266,16 @@ _GLUED_SPACED = re.compile(
     r"(?![0-9A-Za-zА-Яа-яЁё])")
 
 
+# 17.12.2026: буквенно-цифровые коды без 3+ цифр: «MCLG-X» → mclgx,
+# «D 16»/«D16» → d16 (ноутбуки Huawei MateBook D 16 — один и тот же код).
+_GLUED_ALPHA_DASH = re.compile(
+    r"(?<![0-9A-Za-zА-Яа-яЁё])([A-Z]{2,6})-([A-Z]{1,3})(?![0-9A-Za-zА-Яа-яЁё])")
+_GLUED_SINGLE = re.compile(
+    r"(?<![0-9A-Za-zА-Яа-яЁё])([A-Z])\s?(\d{1,2})(?![0-9A-Za-zА-Яа-яЁё])")
+_GLUED_STOP = frozenset({"usbc", "typec", "wifi", "hdmi", "nfc", "ipv", "sim",
+                         "led", "oled", "lcd", "rgb", "vga", "dvi", "gpu", "cpu"})
+
+
 def _glued_codes(text: str) -> set[str]:
     """Коды моделей, записанные по-разному: «TWK8611P»/«TWK 8611P» → twk8611p."""
     out: set[str] = set()
@@ -274,6 +284,14 @@ def _glued_codes(text: str) -> set[str]:
         for m in rx.finditer(t):
             code = (m.group(1).lower().translate(_LAT_HOMO) + m.group(2)
                     + (m.group(3) or "").lower())
+            out.add(code)
+    for m in _GLUED_ALPHA_DASH.finditer(t):
+        code = (m.group(1) + m.group(2)).lower()
+        if code not in _GLUED_STOP:
+            out.add(code)
+    for m in _GLUED_SINGLE.finditer(t):
+        code = (m.group(1) + m.group(2)).lower()
+        if code not in _GLUED_STOP:
             out.add(code)
     return out
 # Волна 6B (16.12.2026): у Honor \d{1,2} обрезало трёхзначные номера («Honor 600
@@ -291,6 +309,29 @@ _LINE_RE = re.compile(
     re.I)
 
 
+_MODEL_SPEC_PHRASES_RE = [
+    # 17.12.2026 (300 товаров): тех-характеристики не модель товара
+    re.compile(r"(?i)\b(?:intel\s+)?(?:core\s+)?i[3579](?:[-\s]?\d{3,5}[a-z]{0,3})?\b"),
+    re.compile(r"(?i)\b(?:amd\s+)?ryzen\s*\d(?:\s+[a-z0-9]{3,6})?\b"),
+    re.compile(r"(?i)\b(?:unisoc|snapdragon|dimensity|exynos|kirin|helio|tiger)\s*[a-z]?\d{2,5}[a-z0-9]*\b"),
+    re.compile(r"(?i)\b(?:geforce\s+)?(?:rtx|gtx)\s?\d{3,4}(?:\s?ti)?\b"),
+    re.compile(r"(?i)\bradeon\s+[a-z0-9]{2,8}\b"),
+    re.compile(r"(?i)\b(?:fhd|qhd|uhd|4k|8k|2k)\s?\d{3,4}[a-z]?\b"),
+    re.compile(r"(?i)\b(?:oled|amoled)\s?\d{2,4}(?!\w)"),
+    re.compile(r"(?i)\bhdr\s?\d{2,4}\b"),
+    re.compile(r"(?i)\b\d{1,3}\s?ms\b"),
+    re.compile(r"(?i)\b(?:windows|win|android|ios|usb|hdmi|wi-?fi|bluetooth|nfc)\s?[-]?[a-z0-9]*\b"),
+]
+_MODEL_PHRASES_SPLIT_RE = re.compile(r"[\s,;()\[\]]+")
+
+
+def _strip_spec_phrases(text: str) -> str:
+    t = text or ""
+    for rx in _MODEL_SPEC_PHRASES_RE:
+        t = rx.sub(" ", t)
+    return t
+
+
 def model_tokens(text: str) -> set[str]:
     """Токены модели из названия: числовые (a11, s24, x130, 75h8gux,
     iphone17promax…) + ИМЕНОВАННЫЕ модели без цифр из YAML
@@ -306,7 +347,8 @@ def model_tokens(text: str) -> set[str]:
                 break
     for m in _LINE_RE.finditer(text or ""):
         out.add(re.sub(r"\s+", "", m.group(1)).lower())
-    for m in _MODEL_TOKEN_RE.finditer(text or ""):
+    ct = _strip_spec_phrases(text or "")
+    for m in _MODEL_TOKEN_RE.finditer(ct):
         tok = m.group(1).lower()
         if not re.search(r"[a-z]", tok) or not re.search(r"\d", tok):
             continue
@@ -316,13 +358,22 @@ def model_tokens(text: str) -> set[str]:
             continue  # разрешение экрана (3840x2160, 1080p) — не модель
         if _CPU_TOKEN_RE.fullmatch(tok):
             continue  # мобильный чип Intel/AMD (120u, 3200u, 12500h) — не модель
+        if re.fullmatch(r"(?:rtx|gtx|gpu|hdr|fhd|qhd|uhd|win|windows|android|ios|usb|hdmi|type|bluetooth|wifi|bt|ssd|hdd|nvme|ram|ddr)\d+[a-z0-9]*", tok):
+            continue
+        if re.fullmatch(r"\d+(?:ms|mm|cm|in|hz|khz|mhz|mah|вт|vt|v|w)", tok):
+            continue
+        # вариант модели через пробел: «vivo X300 FE» → x300fe
+        tail = ct[m.end():m.end() + 10].lower()
+        mm = re.match(r"\s+([a-z]{2,4})(?![a-z0-9])", tail)
+        if mm and mm.group(1) in ("fe", "se", "pro", "max", "plus", "lite", "ultra", "mini"):
+            tok = tok + mm.group(1)
         out.add(tok)
     # Волна 7: площадки пишут один и тот же код по-разному — WB «TWK8611P»,
     # Ozon «TWK 8611P»; кириллица и латиница смешиваются («КТ-1102-3» ↔
     # «KT-1102-3»). Без склейки у кандидата модельного токена не остаётся
     # вообще («8611P» отбрасывается как код мобильного чипа), и честная пара
     # получала отказ.
-    out |= _glued_codes(text or "")
+    out |= _glued_codes(ct)
     # 17.12.2026 (живые тесты): объёмы/характеристики/коды чипов не модель.
     # Раньше «SSD 256» (_glued_codes) и «2TБ»/«Win11Pro»/«660M»/«6500Y»
     # попадали в модель → ложное «модель сошлась» (ASUS Vivobook R543 A-9 ≡
@@ -335,6 +386,7 @@ def model_tokens(text: str) -> set[str]:
         or re.fullmatch(r"(oled|amoled)\d{1,3}", t)
         or re.fullmatch(r"(win|windows|android|ios|usb|hdmi|type|bluetooth|wifi|bt)\d+[a-z0-9]*", t)
         or re.fullmatch(r"\d{3,4}[a-z]", t)  # 660m (Radeon), 6500y (Pentium)
+        or re.fullmatch(r"i[3579]", t)
     )}
     return out - _nonmodel
 
@@ -1952,6 +2004,81 @@ def _similar(title: str, cand: str, cand_brand: str = "",
     return True
 
 
+def _mem_unit(u: str | None) -> str:
+    u = (u or "gb").lower().replace("ё", "е")
+    if u in ("tb", "тб", "t", "т"):
+        return "ТБ"
+    return "ГБ"
+
+
+def _mem_line(txt: str) -> str:
+    """Строка «память …» для шапки: RAM/накопитель подписаны и не путаются,
+    ТБ не превращается в «2 ГБ», видеопамять GPU не считается памятью товара."""
+    t = txt or ""
+    # выкинуть видеопамять GPU: «RTX 5090 для ноутбуков (24 Гб)»
+    def _drop_gpu(m):
+        s = m.group(0)
+        pre = t[max(0, m.start() - 80):m.start()].lower()
+        if re.search(r"rtx|gtx|geforce|radeon|видеокарт|видеопамят|vram|\bgpu\b", pre):
+            return " "
+        return s
+    t = re.sub(r"(?i)\(\s*\d{1,2}\s*(?:gb|гб|g|г)\s*\)", _drop_gpu, t)
+    def _fmt_mem(n: str, u: str) -> str:
+        try:
+            iv = int(n)
+        except ValueError:
+            return f"{n} {u}"
+        if u == "ГБ" and iv >= 1024 and iv % 1024 == 0:
+            return f"{iv // 1024} ТБ"
+        return f"{iv} {u}"
+
+    ram = sto = None
+    for rx in (
+        re.compile(r"(?i)(\d{1,3})\s*(gb|гб|g|г)?\s*(?:ram|озу|оперативн\w*)\b"),
+        re.compile(r"(?i)\b(?:ram|озу|оперативн\w*)\b[^0-9]{0,12}(\d{1,3})\s*(gb|гб|g|г)?"),
+    ):
+        m = rx.search(t)
+        if m:
+            ram = (m.group(1), _mem_unit(m.group(2)))
+            break
+    for rx in (
+        re.compile(r"(?i)(\d{1,4})\s*(gb|гб|tb|тб)\s*(?:ssd|hdd|emmc|накопител\w*|rom)\b"),
+        re.compile(r"(?i)\b(?:ssd|hdd|emmc|накопител\w*|пзу|rom)\b[^0-9]{0,12}(\d{1,4})\s*(gb|гб|tb|тб)?"),
+        re.compile(r"(?i)встроенн\w*\s+памят\w*[^0-9]{0,12}(\d{1,4})\s*(gb|гб|tb|тб)?"),
+    ):
+        m = rx.search(t)
+        if m:
+            sto = (m.group(1), _mem_unit(m.group(2)))
+            break
+    if not ram and not sto:
+        m = re.search(r"(?i)(\d{1,3})\s*[/+]\s*(\d{1,4})\s*(gb|гб|tb|тб)?", t)
+        if m:
+            u = _mem_unit(m.group(3))
+            return f"память {m.group(1)} {u} (RAM) + {m.group(2)} {u} (накопитель)"
+        vals = []
+        for m in re.finditer(r"(?i)(\d{1,4})\s*(gb|гб|tb|тб)", t):
+            n = int(m.group(1))
+            u = _mem_unit(m.group(2))
+            norm = n * 1024 if u == "ТБ" else n
+            if 1 <= norm <= 4096:
+                vals.append((norm, n, u))
+        if len(vals) == 1:
+            _norm, n, u = vals[0]
+            return f"память {_fmt_mem(str(n), u)}"
+        if len(vals) >= 2:
+            vals.sort()
+            ram = (str(vals[0][1]), vals[0][2])
+            sto = (str(vals[-1][1]), vals[-1][2])
+    if ram and sto:
+        return (f"память {_fmt_mem(*ram)} (RAM) + "
+                f"{_fmt_mem(*sto)} (накопитель)")
+    if ram:
+        return f"память {_fmt_mem(*ram)} (RAM)"
+    if sto:
+        return f"память {_fmt_mem(*sto)} (накопитель)"
+    return ""
+
+
 def spec_line(title: str, extra: str = "", warnings: list[str] | None = None) -> str:
     """Одна строка «что понял из карточки» для шапки сравнения.
 
@@ -1961,19 +2088,14 @@ def spec_line(title: str, extra: str = "", warnings: list[str] | None = None) ->
     txt = " ".join(x for x in (title, extra) if x)
     mt = model_tokens(title)
     st = size_tokens(title)
-    mem = mem_tokens(txt)
+    mem_line = _mem_line(txt)
     parts: list[str] = []
     if mt:
         parts.append("модель " + ", ".join(sorted(mt)))
     if st:
         parts.append("диагональ " + ", ".join(sorted(st, key=int)) + "″")
-    if mem:
-        # 17.12.2026: «память 256/8 ГБ» путала накопитель и ОЗУ — подписываем.
-        nums = sorted({int(x) for x in mem if str(x).isdigit()})
-        if len(nums) == 2:
-            parts.append(f"память {nums[0]} ГБ (RAM) + {nums[1]} ГБ (накопитель)")
-        else:
-            parts.append("память " + "/".join(sorted(mem)) + " ГБ")
+    if mem_line:
+        parts.append(mem_line)
     if parts:
         line = "Сравнение по: " + " · ".join(parts)
     else:
@@ -2165,12 +2287,19 @@ def _is_source(item: dict, source: dict | None, platform: str) -> bool:
 
 def _mark_source(item: dict | None, source: dict | None,
                  platform: str) -> dict | None:
-    """Пометить is_source на уровне площадки и на каждом предложении топа."""
+    """Пометить is_source на уровне площадки и на каждом предложении топа.
+    Исходная карточка (цена пользователя) не может быть «подозрительно
+    дешевой»/фейком — флаг suspicious на ней снимаем (17.12.2026: свой
+    товар помечался «возможно копия» из-за медианы чужих лотов)."""
     if not item:
         return None
     item["is_source"] = _is_source(item, source, platform)
+    if item["is_source"]:
+        item["suspicious"] = False
     for t in item.get("top") or []:
         t["is_source"] = _is_source(t, source, platform)
+        if t["is_source"]:
+            t["suspicious"] = False
     return item
 
 

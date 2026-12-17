@@ -505,7 +505,16 @@ async def scenario_item(message: Message, nm: int) -> None:
             wb_params_parts.append(v)
     w = card_data.get("weight")
     if w:
-        wb_params_parts.append(f"вес {w} г")
+        # WB отдаёт weight в килограммах (0.456, 2.4, 11) — переводим в г/кг,
+        # иначе LLM видит «0,456 г» и пишет в отзыве про ошибку веса карточки.
+        try:
+            wf = float(str(w).replace(",", "."))
+            if wf < 1:
+                wb_params_parts.append(f"вес {round(wf * 1000)} г")
+            else:
+                wb_params_parts.append(f"вес {wf:g} кг".replace(".", ","))
+        except (TypeError, ValueError):
+            wb_params_parts.append(f"вес {w}")
     wb_params = " ".join(p for p in wb_params_parts if p)
     await message.answer("\n".join(head), parse_mode=ParseMode.HTML,
                          reply_markup=None if config.AUTO_COMPARE
@@ -1916,6 +1925,25 @@ async def _send_compare(message, name: str,
                 o["unverified"] = True
             if top and top[0].get("match_ok"):
                 o["match_ok"] = True
+        # 17.12.2026 (прогон 300): дубликат из карточки («дешевле у другого
+        # продавца» той же площадки) — подтверждённый факт из карточки;
+        # соответствующий оффер поиска не должен одновременно висеть в
+        # «подозрительно дешево / не подтверждён / другой товар».
+        if own_dup and own_dup.get("price_u"):
+            _op = int(own_dup["price_u"])
+            _opl = own_dup.get("platform") or ""
+            for o in offers:
+                if o.get("platform") != _opl:
+                    continue
+                if o.get("price_u") == _op:
+                    for f in ("suspicious", "mismatch", "unverified"):
+                        o[f] = False
+                    o["own_dup"] = True
+                for t in o.get("top") or []:
+                    if t.get("price_u") == _op:
+                        for f in ("suspicious", "mismatch", "unverified"):
+                            t[f] = False
+                        t["match_ok"] = True
         best = next((o for o in offers
                      if not o.get("suspicious") and not o.get("mismatch")
                      and not o.get("unverified")), None)

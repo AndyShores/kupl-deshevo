@@ -238,6 +238,16 @@ def main():
               bot._watch_should_notify(100, 0, 10) is False)
         check("нулевая цена → False",
               bot._watch_should_notify(0, 1000, 10) is False)
+        check("дробный порог 5.5%: 945000 от 1000000 → True",
+              bot._watch_should_notify(945000, 1000000, 5.5) is True)
+        check("дробный порог 5.5%: 945002 от 1000000 → False",
+              bot._watch_should_notify(945002, 1000000, 5.5) is False)
+        check("_parse_pct_arg: 5.5 и 5,5 → 5.5, мусор/вне границ → None",
+              bot._parse_pct_arg("5.5") == 5.5
+              and bot._parse_pct_arg("5,5") == 5.5
+              and bot._parse_pct_arg("0.5") is None
+              and bot._parse_pct_arg("90.5") is None
+              and bot._parse_pct_arg("abc") is None)
 
         # --- 6. Подтверждение /цена: действующий порог и кнопки ---
         orig = {"card": bot.wb_api.card, "pick": bot._pick_price,

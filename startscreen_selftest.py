@@ -339,7 +339,8 @@ def main():
         q = cb("s:pctown:g")
         txt, kw = q.message.edited[-1]
         check("s:pctown:g: запрос числа с навигацией",
-              "целое число" in txt and "Например: 12" in txt)
+              "Пришли число от" in txt and "Например: 12" in txt
+              and "5,5" in txt and "дробное" in txt)
         kb_ok("s:pctown:g", kw["reply_markup"], "s:pctg")
         m = _Msg(U)
         m.text = "12"
@@ -363,8 +364,42 @@ def main():
         run(bot.on_text(m))
         check("нечисловое своё значение: отказ, порог не изменён",
               store.user_drop_pct_get(U) == 12.0
-              and "целое число" in m.sent[0][0]
+              and "Нужно число от" in m.sent[0][0]
+              and "5,5" in m.sent[0][0]
               and m.sent[0][1].get("reply_markup") is not None)
+        check("после отказа ожидание числа сохранено (можно повторить)",
+              U in bot._PCT_INPUT)
+        m = _Msg(U)
+        m.text = "5,5"
+        run(bot.on_text(m))
+        check("повтор без кнопки: «5,5» → общий порог 5.5%",
+              store.user_drop_pct_get(U) == 5.5
+              and "5.5%" in m.sent[0][0] and "Готово" in m.sent[0][0]
+              and U not in bot._PCT_INPUT, m.sent)
+        q = cb("s:pctown:wb:734458915")
+        m = _Msg(U)
+        m.text = "7.5"
+        run(bot.on_text(m))
+        rows = [w for w in store.watch_list() if w["nm"] == 734458915]
+        check("подписка: дробное «7.5» (точка) → свой порог 7.5%",
+              rows[0]["drop_pct"] == 7.5 and "7.5%" in m.sent[0][0]
+              and "свой" in m.sent[0][0], m.sent)
+        check("_parse_pct_arg: дроби с точкой и запятой",
+              bot._parse_pct_arg("5.5") == 5.5
+              and bot._parse_pct_arg("5,5") == 5.5
+              and bot._parse_pct_arg("12") == 12.0
+              and bot._parse_pct_arg("1") == 1.0
+              and bot._parse_pct_arg("0.5") is None
+              and bot._parse_pct_arg("90.5") is None
+              and bot._parse_pct_arg("5.555") is None
+              and bot._parse_pct_arg("5.") is None
+              and bot._parse_pct_arg("abc") is None)
+        check("_looks_like_product_input: ссылка/артикул vs число",
+              bot._looks_like_product_input(
+                  "https://www.wildberries.ru/catalog/734458915/detail.aspx")
+              and bot._looks_like_product_input("734458915")
+              and not bot._looks_like_product_input("5.5")
+              and not bot._looks_like_product_input("abc"))
 
         # отписка одной подписки (Авито)
         q = cb("s:unsub:av:555")
@@ -473,6 +508,8 @@ def main():
           and 'BotCommand(command="price"' not in src)
     check("main: старый длинный START_TEXT удалён",
           "твой помощник, который не даёт переплачивать" not in src)
+    check("в bot.py нет упоминаний 54-ФЗ (пользователю не показываем)",
+          "54-ФЗ" not in src and "54-фз" not in src)
 
     print("CHECKS=%d FAILS=%d" % (CHECKS, len(FAILS)))
     return 1 if FAILS else 0

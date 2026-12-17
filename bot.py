@@ -1166,9 +1166,9 @@ def _pct_prompt(target_label: str) -> str:
     return (
         "✏️ <b>Своё значение порога</b>\n\n"
         f"{target_label}\n"
-        f"Пришли целое число от {esc(_fmt_pct(lo))} до "
-        f"{esc(_fmt_pct(hi))} — на сколько процентов должна упасть цена от "
-        "базовой.\nНапример: 12")
+        f"Пришли число от {esc(_fmt_pct(lo))} до {esc(_fmt_pct(hi))} — "
+        "на сколько процентов должна упасть цена от базовой. Можно "
+        "дробное: 5.5 или 5,5.\nНапример: 12")
 
 
 async def _render_cb(query: CallbackQuery, text: str,
@@ -1247,14 +1247,29 @@ def _watch_should_notify(price_u: int, base_price_u: int, pct: float) -> bool:
     return price_u <= base_price_u * (1 - pct / 100)
 
 
-def _parse_pct_arg(raw: str) -> int | None:
+_PCT_ARG_RE = re.compile(r"^\d{1,2}(?:[.,]\d{1,2})?$")
+
+
+def _parse_pct_arg(raw) -> float | None:
+    """Порог из текста или кнопки: число 1..90, можно дробное (5.5 или 5,5)."""
+    s = str(raw if raw is not None else "").strip()
+    if not _PCT_ARG_RE.match(s):
+        return None
     try:
-        val = int(str(raw).strip())
-    except (TypeError, ValueError):
+        val = round(float(s.replace(",", ".")), 2)
+    except ValueError:
         return None
     lo = float(config.WATCH_DROP_PCT_MIN)
     hi = float(config.WATCH_DROP_PCT_MAX)
     return val if lo <= val <= hi else None
+
+
+def _looks_like_product_input(text: str) -> bool:
+    """Текст похож на ссылку/артикул товара, а не на число порога."""
+    s = (text or "").strip()
+    return bool(NM_RE.search(s) or ART_RE.match(s) or OZON_RE.search(s)
+                or OZON_SHORT_RE.search(s) or AVITO_RE.search(s)
+                or YANDEX_RE.search(s) or URL_RE.search(s))
 
 
 async def on_start_cb(query: CallbackQuery) -> None:
@@ -1307,13 +1322,14 @@ async def on_start_cb(query: CallbackQuery) -> None:
             hi = float(config.WATCH_DROP_PCT_MAX)
             if val is None:
                 await query.answer(
-                    f"Нужно целое от {_fmt_pct(lo)} до {_fmt_pct(hi)}%",
+                    f"Нужно число от {_fmt_pct(lo)} до {_fmt_pct(hi)}%",
                     show_alert=True)
                 return
             if target == "g" and len(parts) == 4:
                 store.user_drop_pct_set(uid, float(val))
                 text, kb = _screen_pctg(uid)
-                await _render_cb(query, text, kb, toast=f"Готово: {val}%")
+                await _render_cb(query, text, kb,
+                                 toast=f"Готово: {_fmt_pct(val)}%")
             elif target in _CB_PLAT_REV and len(parts) == 5:
                 plat, ident = _CB_PLAT_REV[target], parts[3]
                 changed = store.watch_drop_pct_set(uid, plat, ident,
@@ -1326,7 +1342,7 @@ async def on_start_cb(query: CallbackQuery) -> None:
                 else:
                     res = _screen_sub(uid, plat, ident) or _screen_subs(uid)
                     await _render_cb(query, res[0], res[1],
-                                     toast=f"Готово: {val}%")
+                                     toast=f"Готово: {_fmt_pct(val)}%")
             else:
                 await query.answer()
         elif len(parts) >= 3 and parts[1] == "pctrst":
@@ -1955,8 +1971,7 @@ def _tariff_text(uid: int) -> str:
     ]
     if tbank_api.enabled():
         head.append("Оплата: СБП — QR прямо в чате, карта — на странице "
-                    "банка (обе через боевой терминал Т-Банка, чек 54-ФЗ), "
-                    "или звёзды Telegram.")
+                    "банка, или звёзды Telegram.")
     elif config.YOOKASSA_PROVIDER_TOKEN:
         head.append("Оплата: звёзды Telegram или карта/СБП (счета ниже).")
     else:
@@ -2081,7 +2096,7 @@ async def _tbank_activate(bot: Bot, payment_id: int, status: str,
             row["user_id"],
             f"✅ Оплата {row['amount_k'] // 100} ₽ получена — тариф "
             f"«{TARIFF_LABELS.get(row['plan'], row['plan'])}» активирован. "
-            "Чек 54-ФЗ пришлёт Т-Банк на указанный e-mail.",
+            "Чек пришлёт Т-Банк на указанный e-mail.",
             reply_markup=_nav_kb("s:tariff"))
     except Exception as e:  # noqa: BLE001
         log.warning("tbank notify %s: %s", row["user_id"], e)
@@ -2138,7 +2153,7 @@ async def _start_sbp_payment(bot: Bot, chat_id: int, uid: int, plan: str,
         await bot.send_message(
             chat_id,
             f"💳 Тариф «{label}» — {amount // 100} ₽\n"
-            "Оплати картой или через СБП на странице банка. Чек 54-ФЗ "
+            "Оплати картой или через СБП на странице банка. Чек "
             f"Т-Банк пришлёт на {email}.\nПосле оплаты нажми «✅ Я оплатил».",
             reply_markup=kb)
         asyncio.create_task(_poll_tbank(bot, pid))
@@ -2156,7 +2171,7 @@ async def _start_sbp_payment(bot: Bot, chat_id: int, uid: int, plan: str,
             chat_id, photo,
             caption=(f"💳 Тариф «{label}» — {amount // 100} ₽\n"
                      "Открой приложение банка → «Оплата по QR» (СБП) и "
-                     "отсканируй код. Чек 54-ФЗ Т-Банк пришлёт на "
+                     "отсканируй код. Чек Т-Банк пришлёт на "
                      f"{email}.\nПосле оплаты нажми «✅ Я оплатил»."),
             reply_markup=InlineKeyboardMarkup(inline_keyboard=kb_rows))
     except Exception as e:  # noqa: BLE001
@@ -2180,7 +2195,7 @@ async def on_tariff_sbp_cb(query: CallbackQuery) -> None:
         store.pay_pending_set(uid, plan)
         await query.answer()
         await query.message.answer(
-            "📍 Для чека 54-ФЗ нужен e-mail — пришли его одним сообщением, "
+            "📍 Для чека нужен e-mail — пришли его одним сообщением, "
             "и я сразу покажу QR для оплаты через СБП.",
             reply_markup=_nav_kb("s:tariff"))
         return
@@ -2217,7 +2232,7 @@ async def _start_card_payment(bot: Bot, chat_id: int, uid: int, plan: str,
     await bot.send_message(
         chat_id,
         f"💳 Тариф «{label}» — {amount // 100} ₽\n"
-        "Оплати картой на защищённой странице Т-Банка. Чек 54-ФЗ придёт на "
+        "Оплати картой на защищённой странице Т-Банка. Чек придёт на "
         f"{email}.\nПосле оплаты нажми «✅ Я оплатил».",
         reply_markup=InlineKeyboardMarkup(inline_keyboard=kb_rows))
     asyncio.create_task(_poll_tbank(bot, pid, "card"))
@@ -2235,7 +2250,7 @@ async def on_tariff_card_cb(query: CallbackQuery) -> None:
         store.pay_pending_set(uid, plan, "card")
         await query.answer()
         await query.message.answer(
-            "📍 Для чека 54-ФЗ нужен e-mail — пришли его одним сообщением, "
+            "📍 Для чека нужен e-mail — пришли его одним сообщением, "
             "и я сразу дам ссылку на оплату картой.",
             reply_markup=_nav_kb("s:tariff"))
         return
@@ -2403,38 +2418,46 @@ async def on_text(message: Message) -> None:
     st = _PCT_INPUT.pop(uid, None)
     if st and time.time() - float(st.get("ts") or 0) <= _PCT_INPUT_TTL:
         val = _parse_pct_arg(text)
-        back = ("s:pctg" if st.get("platform") is None
-                else _sub_cb(st["platform"], st["id"]))
-        if val is None:
+        if val is not None:
+            if st.get("platform") is None:
+                store.user_drop_pct_set(uid, float(val))
+                screen, kb = _screen_pctg(uid)
+                notice = f"✅ Готово: общий порог {_fmt_pct(val)}%."
+            else:
+                plat, ident = st["platform"], st["id"]
+                changed = store.watch_drop_pct_set(uid, plat, ident,
+                                                   float(val))
+                if changed:
+                    screen, kb = (_screen_sub(uid, plat, ident)
+                                  or _screen_subs(uid))
+                    notice = f"✅ Готово: порог подписки {_fmt_pct(val)}%."
+                else:
+                    screen, kb = _screen_subs(uid,
+                                              notice="Подписка не найдена.")
+                    notice = ""
+            out = (notice + "\n\n" + screen) if notice else screen
+            await message.answer(out, parse_mode=ParseMode.HTML,
+                                 reply_markup=kb)
+            return
+        if not _looks_like_product_input(text):
             lo = float(config.WATCH_DROP_PCT_MIN)
             hi = float(config.WATCH_DROP_PCT_MAX)
+            back = ("s:pctg" if st.get("platform") is None
+                    else _sub_cb(st["platform"], st["id"]))
+            # Ждём число дальше: можно сразу повторить (5.5 → 5,5),
+            # не нажимая «✏️ Своё значение» заново.
+            _PCT_INPUT[uid] = {"platform": st.get("platform"),
+                               "id": st.get("id"), "ts": time.time()}
             await message.answer(
-                "Нужно целое число от "
-                f"{esc(_fmt_pct(lo))} до {esc(_fmt_pct(hi))}% — порог не "
-                "изменён. Нажми готовое значение кнопкой или выбери «✏️ Своё "
-                "значение» ещё раз.",
+                f"Нужно число от {esc(_fmt_pct(lo))} до "
+                f"{esc(_fmt_pct(hi))}% (можно дробное, например 5,5) — "
+                "порог не изменён. Пришли ещё раз или нажми готовое "
+                "значение кнопкой.",
                 parse_mode=ParseMode.HTML, reply_markup=_nav_kb(back))
             return
-        if st.get("platform") is None:
-            store.user_drop_pct_set(uid, float(val))
-            screen, kb = _screen_pctg(uid)
-            notice = f"✅ Готово: общий порог {val}%."
-        else:
-            plat, ident = st["platform"], st["id"]
-            changed = store.watch_drop_pct_set(uid, plat, ident, float(val))
-            if changed:
-                screen, kb = (_screen_sub(uid, plat, ident)
-                              or _screen_subs(uid))
-                notice = f"✅ Готово: порог подписки {val}%."
-            else:
-                screen, kb = _screen_subs(uid, notice="Подписка не найдена.")
-                notice = ""
-        out = (notice + "\n\n" + screen) if notice else screen
-        await message.answer(out, parse_mode=ParseMode.HTML, reply_markup=kb)
-        return
     pp = store.pay_prefs_get(uid)
     if pp["pending_plan"] and not pp["email"] and _looks_like_email(text):
-        # E-mail для чека 54-ФЗ — явное ожидание после кнопки тарифа: оно
+        # E-mail для чека — явное ожидание после кнопки тарифа: оно
         # важнее вопроса о городе, иначе адрес уходил бы в «Принял, город»
         # (баг из боя 17.12.2026, Shoreslvr@gmail.com).
         _CITY_INPUT.pop(uid, None)

@@ -185,15 +185,93 @@ DAEMON_CHECK_INTERVAL = int(os.getenv("DAEMON_CHECK_INTERVAL", "30"))
 DAEMON_REFRESH_INTERVAL = int(os.getenv("DAEMON_REFRESH_INTERVAL", "720"))
 
 # --- LLM (OpenAI-совместимая, прямой HTTP без прокси) ---
-# 17.12.2026 (решение владельца): модель бота — Qwen4-35B-A3B по алиасу роутера
-# 8081 «qwen4-bel-scout» (RTX 4070, ctx 81920). Всё переопределяется через .env.
+# 17.12.2026 (владелец): цепочка моделей бота — сначала fevm2 (Qwen3.8-Flash-Next),
+# если занята — scout (Qwen4-35B-A3B на RTX 4070), если занята — tesla (V100×2,
+# qwen4-bel-iq3), и так по кругу до общего дедлайна. Ответы qwen4 по возможности
+# проверяет и правит fevm. Всё переопределяется через .env.
 LLM_BASE_URL = os.getenv("LLM_BASE_URL", "http://192.168.1.74:8081/v1")
 LLM_MODEL = os.getenv("LLM_MODEL", "qwen4-bel-scout")
 GPT_API_KEY = os.getenv("GPT_API_KEY", "")
-LLM_TIMEOUT = float(os.getenv("LLM_TIMEOUT", "90"))
+LLM_TIMEOUT = float(os.getenv("LLM_TIMEOUT", "120"))
+# Общий дедлайн цепочки (секунды): после него — шаблонный фолбэк.
+LLM_TOTAL_TIMEOUT = float(os.getenv("LLM_TOTAL_TIMEOUT", "150"))
+# Ожидание первого чанка от fevm: если слот занят чужим запросом, запрос
+# встаёт в очередь — не ждём дольше этого и уходим к scout/tesla.
+LLM_QUEUE_WAIT = float(os.getenv("LLM_QUEUE_WAIT", "10"))
+# После таймаута fevm не долбим её каждым кругом (запрос встаёт в очередь
+# и может остаться «призраком»), пауза до следующей пробы.
+LLM_FEVM_COOLDOWN = float(os.getenv("LLM_FEVM_COOLDOWN", "25"))
 # Режим размышлений модели: "off" (по умолчанию — быстрые короткие вердикты
 # без reasoning-токенов), "low"/"high" и т.п. Пустая строка — не передавать.
 LLM_REASONING_EFFORT = os.getenv("LLM_REASONING_EFFORT", "off")
+
+# fevm2 (Qwen3.8-Flash-Next, 192.168.1.150:8080): ключ отдельный от роутера 8081.
+FEVM_BASE_URL = os.getenv("FEVM_BASE_URL", "http://192.168.1.150:8080/v1")
+FEVM_MODEL = os.getenv("FEVM_MODEL", "qwen3.8-flash-next-ud-q4-k-xl-mtp")
+FEVM_API_KEY = os.getenv("FEVM_API_KEY", "")
+FEVM_REASONING_EFFORT = os.getenv("FEVM_REASONING_EFFORT", "off")
+FEVM_MODELS_URL = os.getenv("FEVM_MODELS_URL",
+                            FEVM_BASE_URL.rstrip("/") + "/models")
+
+# tesla (роутер 8081): scout = 4070 (8097), tesla = пара V100 (8095/8096).
+TESLA_MODEL = os.getenv("TESLA_MODEL", "qwen4-bel-iq3")
+TESLA_REASONING_EFFORT = os.getenv("TESLA_REASONING_EFFORT", "off")
+SCOUT_SLOTS_URL = os.getenv("SCOUT_SLOTS_URL", "http://192.168.1.74:8097/slots")
+TESLA_SLOTS_URLS = [u.strip() for u in os.getenv(
+    "TESLA_SLOTS_URLS",
+    "http://192.168.1.74:8095/slots,http://192.168.1.74:8096/slots"
+).split(",") if u.strip()]
+# Ключ bel-server для /slots (--api-key local; не секрет роутера 8081).
+SLOTS_API_KEY = os.getenv("SLOTS_API_KEY", "local")
+
+# Проверка/правка ответов qwen4 моделью fevm (когда fevm свободна).
+LLM_REVIEW = os.getenv("LLM_REVIEW", "1").strip().lower() not in ("0", "false", "no", "off")
+LLM_REVIEW_TIMEOUT = float(os.getenv("LLM_REVIEW_TIMEOUT", "60"))
+LLM_REVIEW_QUEUE_WAIT = float(os.getenv("LLM_REVIEW_QUEUE_WAIT", "5"))
+LLM_REVIEW_MAX_TOKENS = int(os.getenv("LLM_REVIEW_MAX_TOKENS", "700"))
+
+LLM_ENDPOINTS = {
+    "fevm": {
+        "name": "fevm",
+        "base_url": FEVM_BASE_URL,
+        "model": FEVM_MODEL,
+        "api_key": FEVM_API_KEY,
+        "effort": FEVM_REASONING_EFFORT,
+        "status_url": FEVM_MODELS_URL,
+        "slots_urls": [],
+        "busy_when": "any",
+        "queue_wait": LLM_QUEUE_WAIT,
+    },
+    "scout": {
+        "name": "scout",
+        "base_url": LLM_BASE_URL,
+        "model": LLM_MODEL,
+        "api_key": GPT_API_KEY,
+        "effort": LLM_REASONING_EFFORT,
+        "status_url": "",
+        "slots_urls": [SCOUT_SLOTS_URL] if SCOUT_SLOTS_URL else [],
+        "busy_when": "any",
+        "queue_wait": 0.0,
+    },
+    "tesla": {
+        "name": "tesla",
+        "base_url": LLM_BASE_URL,
+        "model": TESLA_MODEL,
+        "api_key": GPT_API_KEY,
+        "effort": TESLA_REASONING_EFFORT,
+        "status_url": "",
+        "slots_urls": TESLA_SLOTS_URLS,
+        "busy_when": "all",
+        "queue_wait": 0.0,
+    },
+}
+LLM_CHAIN = [x.strip() for x in os.getenv("LLM_CHAIN", "fevm,scout,tesla").split(",")
+             if x.strip() in LLM_ENDPOINTS] or ["scout"]
+
+
+def llm_enabled() -> bool:
+    """Есть ли хоть один настроенный (с ключом) endpoint в цепочке."""
+    return any(LLM_ENDPOINTS[n].get("api_key") for n in LLM_CHAIN)
 # Порог «подозрительно дёшево относительно своей карточки»: оффер дешевле
 # source_price * SUSPICIOUS_VS_SOURCE_RATIO исключается из 🏆 и помечается
 # предупреждением (защита от фейк-лотов и аксессуаров).

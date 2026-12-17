@@ -12,6 +12,7 @@ import sys, io
 
 sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8", errors="replace")
 sys.path.insert(0, r"C:\Users\Andy\AppData\Local\Temp\opencode\kupl-dev")
+import config  # noqa
 import cross  # noqa
 import strategies  # noqa
 import verdict  # noqa
@@ -26,6 +27,20 @@ def check(name, got, want):
     if not ok:
         fails += 1
     print("%-4s %s (got=%r want=%r)" % ("OK" if ok else "FAIL", name, got, want))
+
+
+# --- 17.12.2026: цепочка LLM fevm -> scout -> tesla ---
+check("LLM: цепочка по умолчанию fevm,scout,tesla",
+      config.LLM_CHAIN, ["fevm", "scout", "tesla"])
+check("LLM: endpoint fevm ведёт на qwen3.8",
+      config.LLM_ENDPOINTS["fevm"]["model"].startswith("qwen3.8"), True)
+check("LLM: scout/tesla — алиасы роутера 8081",
+      (config.LLM_ENDPOINTS["scout"]["model"], config.LLM_ENDPOINTS["tesla"]["model"]),
+      ("qwen4-bel-scout", "qwen4-bel-iq3"))
+check("LLM: fevm-проверка включена и просит убрать иероглифы",
+      ("иероглифы" in verdict.REVIEW_SYS_PROMPT), True)
+check("LLM: служебные теги чистятся",
+      verdict._clean_llm_text("<|end|>текст"), "текст")
 
 
 # --- A. is_accessory ---

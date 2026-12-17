@@ -143,5 +143,19 @@ check("prompt: просит не писать про отсутствие сра
       "сравнение придёт" in verdict.build_item_prompt(
           "Товар", "Бренд", 4.5, 10, 100000, None, [], "", ""), True)
 
+check("model: ревизия MS215HQ-v1 не отдельный токен",
+      cross.model_tokens('Монитор Abr W View 21 MS215HQ-v1 21.5" черный'), {"ms215hq"})
+check("model: Dreame V10 через пробел сохранён",
+      "v10" in cross.model_tokens("Вертикальный пылесос Dreame V10"), True)
+
+# --- «подозрительно дешево» без противоречивой медианы ---
+import bot  # noqa: E402
+n = bot._suspicious_note({"price_u": 134900, "median_u": 134900})
+check("suspicious: медиана == цене → без «медиана»",
+      ("медиана" in n, "твоей карточки" in n), (False, True))
+n = bot._suspicious_note({"price_u": 165800, "median_u": 439300})
+check("suspicious: реально ниже медианы → медиана",
+      "медиана" in n, True)
+
 print("FAILS=%d" % fails)
 sys.exit(0 if fails == 0 else 1)

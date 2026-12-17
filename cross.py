@@ -360,6 +360,9 @@ def model_tokens(text: str) -> set[str]:
         tok = m.group(1).lower()
         if not re.search(r"[a-z]", tok) or not re.search(r"\d", tok):
             continue
+        if re.fullmatch(r"v\d{1,2}", tok) and m.start() > 0 \
+                and ct[m.start() - 1] in "-_":
+            continue  # ревизия через дефис (MS215HQ-v1) — не отдельная модель
         if tok in _MODEL_STOP or _UNIT_TOKEN_RE.fullmatch(tok):
             continue
         if re.fullmatch(r"\d+x\d+", tok) or re.fullmatch(r"\d+p", tok):

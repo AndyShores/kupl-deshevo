@@ -162,6 +162,18 @@ def _plural(n, one: str, few: str, many: str) -> str:
     return many
 
 
+def _suspicious_note(o: dict) -> str:
+    """Пояснение к флагу suspicious у площадки: медиана — только если причина
+    в ней (цена < половины медианы), иначе сравнение с ценой исходной
+    карточки (17.12.2026: «подозрительно дешево (медиана 1 349 ₽)» при цене
+    1 349 ₽ выглядело противоречиво)."""
+    med = o.get("median_u")
+    p = o.get("price_u")
+    if med and p is not None and p * 2 < med:
+        return f" ⚠️ подозрительно дешево (медиана {money(med)})"
+    return " ⚠️ подозрительно дешево (вдвое дешевле цены твоей карточки)"
+
+
 def _short(text: str, limit: int) -> str:
     """Обрезка названия по границе слова с многоточием (17.12.2026: раньше
     резали ровно 40 символов без «…» — «…дышащие лет»)."""
@@ -1964,9 +1976,7 @@ async def _send_compare(message, name: str,
                 src = " · исходная карточка"
             extra = ""
             if o.get("suspicious"):
-                med = o.get("median_u")
-                extra = (" ⚠️ подозрительно дешево"
-                         + (f" (медиана {money(med)})" if med else ""))
+                extra = _suspicious_note(o)
             elif o.get("median_u") and o["median_u"] != o["price_u"]:
                 extra = f" (медиана {money(o['median_u'])})"
             if o.get("mismatch"):

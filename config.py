@@ -285,13 +285,15 @@ AVITO_MIN_SAVING_RATIO = float(os.getenv("AVITO_MIN_SAVING_RATIO", "0.15"))
 SEMANTIC_ENABLED = os.getenv("SEMANTIC_ENABLED", "1").strip().lower() not in (
     "0", "false", "no", "off")
 # Дедлайн одного вызова семантики (секунды); не блокируем сравнение надолго.
-SEMANTIC_TIMEOUT = float(os.getenv("SEMANTIC_TIMEOUT", "14"))
+# 17.12.2026: замер на проде — 4 названия ≈ 9–13 с (медленный слот), поэтому
+# батч 4 и запас 25 с; один товар укладывается в 3–6 с.
+SEMANTIC_TIMEOUT = float(os.getenv("SEMANTIC_TIMEOUT", "25"))
 SEMANTIC_CARD_TTL_DAYS = int(os.getenv("SEMANTIC_CARD_TTL_DAYS", "120"))
 SEMANTIC_DECISION_TTL_DAYS = int(os.getenv("SEMANTIC_DECISION_TTL_DAYS", "180"))
 # Максимум названий в одном запросе извлечения карточек.
-SEMANTIC_BATCH_MAX = int(os.getenv("SEMANTIC_BATCH_MAX", "8"))
-# Порог уверенности, при котором семантика снимает/ставит отказ «не сам товар».
-SEMANTIC_ACC_REMOVE_MIN = float(os.getenv("SEMANTIC_ACC_REMOVE_MIN", "0.6"))
+SEMANTIC_BATCH_MAX = int(os.getenv("SEMANTIC_BATCH_MAX", "4"))
+# Порог уверенности, при котором семантика дополнительно ставит отказ
+# «не сам товар» (отказ правил семантика не отменяет — политика A2).
 SEMANTIC_ACC_ADD_MIN = float(os.getenv("SEMANTIC_ACC_ADD_MIN", "0.85"))
 # Ценовая аномалия по своей истории цен: минимум наблюдений и окно (дни).
 PRICE_HIST_MIN_N = int(os.getenv("PRICE_HIST_MIN_N", "5"))

@@ -1832,9 +1832,11 @@ async def _send_compare(message, name: str,
     src_key = CMP_PLATFORMS.get(source_platform or "", source_platform)
     # 17.12.2026: семантика (LLM-карточка товара, кэш в БД) уточняет, что это —
     # самостоятельный товар, аксессуар/деталь или реплика. При недоступности
-    # LLM работают прежние детерминированные правила. Семантика снимает ложный
-    # отказ правил (kind=product), а добавляет отказ только при высокой
-    # уверенности (SEMANTIC_ACC_ADD_MIN).
+    # LLM работают прежние детерминированные правила. Семантика ДОБАВЛЯЕТ
+    # отказ для новых аксессуаров/реплик (при высокой уверенности), но не
+    # отменяет отказ правил: политика A2 по чехлам/стёклам/держателям/
+    # зарядкам (решение владельца) остаётся в силе, даже если LLM считает
+    # зарядное устройство самостоятельным товаром.
     sem = None
     if getattr(config, "SEMANTIC_ENABLED", True):
         try:
@@ -1844,10 +1846,7 @@ async def _send_compare(message, name: str,
     sem_k = (sem or {}).get("kind")
     sem_c = float((sem or {}).get("conf") or 0.0)
     is_acc = cross.is_accessory(name)
-    if sem_k == "product" and sem_c >= float(
-            getattr(config, "SEMANTIC_ACC_REMOVE_MIN", 0.6)):
-        is_acc = False
-    elif sem_k == "accessory" and sem_c >= float(
+    if sem_k == "accessory" and sem_c >= float(
             getattr(config, "SEMANTIC_ACC_ADD_MIN", 0.85)):
         is_acc = True
     is_rep = cross.is_replica(name) or (sem_k == "replica" and sem_c >= 0.7)

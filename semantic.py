@@ -44,7 +44,8 @@ _CARD_SYSTEM_RULES = (
     "d заполняй только для k=a: для какого устройства аксессуар, иначе пусто.\n"
     "t — общее название вида товара в именительном падеже, 1–2 слова "
     "(«клавиатура», «пылесос», «платье»), без цвета и бренда.\n"
-    "b — бренд из названия или пусто; m — код/модель из названия или пусто.\n"
+    "b — бренд из названия или пусто; m — только код/номер модели без "
+    "памяти, размера и цвета (например P4, а не P4 6; K380; X300 FE) или пусто.\n"
     "s — до 4 ключевых характеристик, ключи: ram, storage, size, diag, power, "
     "weight, volume, qty; значения с единицами («16 ГБ», «256 ГБ», «55 дюйм»).\n"
     "c — твоя уверенность в k от 0 до 1."
@@ -222,11 +223,11 @@ async def _extract_chunk(titles: list[str]) -> list[dict | None]:
     if not getattr(config, "SEMANTIC_ENABLED", True) or not verdict.llm_enabled():
         return out
     prompt = _build_prompt(titles)
-    mt = max(120, min(900, 90 + 55 * len(titles)))
+    mt = max(140, min(900, 80 + 55 * len(titles)))
     try:
         txt = await verdict.llm_chat(
             prompt, temperature=0.0, max_tokens=mt, review=False,
-            total_timeout=float(getattr(config, "SEMANTIC_TIMEOUT", 14)))
+            total_timeout=float(getattr(config, "SEMANTIC_TIMEOUT", 25)))
     except Exception as e:  # noqa: BLE001
         log.info("semantic: LLM ошибка (%s)", type(e).__name__)
         return out

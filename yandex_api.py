@@ -35,6 +35,7 @@ ITEM_JS = r"""(function(){
   var body=document.body?document.body.innerText:'';
   var cap=/не робот/i.test(document.title||'') ||
           /Подтвердите, что запросы отправляли вы/i.test(body.slice(0,1500));
+  var age=/Подтвердите возраст|исполнилось 18/i.test(body.slice(0,1500));
   var rateMeta=q('meta[itemprop="ratingValue"]');
   var id=null, m=location.pathname.match(/\/(\d{6,20})(?:\/|$)/);
   if(m) id=m[1];
@@ -48,6 +49,7 @@ ITEM_JS = r"""(function(){
   var ogi=q('meta[property="og:image"]');
   return JSON.stringify({
     captcha: cap,
+    age_gate: age,
     id: id,
     title: (q('h1')||{}).innerText || null,
     photo: ogi ? (ogi.getAttribute('content')||null) : null,
@@ -314,6 +316,8 @@ async def item(url: str, force: bool = False) -> dict:
         raise YandexError("страница не распознана") from e
     if raw.get("captcha"):
         raise YandexError("капча SmartCaptcha")
+    if raw.get("age_gate"):
+        raise YandexError("карточка 18+ — Маркет просит подтвердить возраст")
     title = html.unescape((raw.get("title") or "").strip())
     if not title:
         raise YandexError("карточка не распознана (возможно, снята)")

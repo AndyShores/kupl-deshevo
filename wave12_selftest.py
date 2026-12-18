@@ -303,6 +303,31 @@ check("ozon: редирект в поиск по товару — недосту
 check("ozon: обычная карточка — не заглушка",
       _ozon_api._unavailable_page({"pageInfo": {"pageType": "pdp"}}, {"webPrice-1": {}}), False)
 
+# --- 18.12.2026: карточка ЯМ 18+ (возрастная заглушка) — понятная ошибка ---
+import json as _json  # noqa: E402
+import yandex_api as _ya_api  # noqa: E402
+_orig_ya_relay = _ya_api._relay_dom
+
+
+async def _age_relay(url, js, wait_ms=9000):
+    return _json.dumps({"captcha": False, "age_gate": True, "title": None})
+
+
+_ya_api._relay_dom = _age_relay
+try:
+    _age_err = ""
+    try:
+        _asyncio.run(_ya_api.item(
+            "https://market.yandex.ru/card/test-card/1234567890", force=True))
+    except _ya_api.YandexError as _e:
+        _age_err = str(_e)
+finally:
+    _ya_api._relay_dom = _orig_ya_relay
+check("yandex: детектор 18+ в ITEM_JS",
+      ("age_gate" in _ya_api.ITEM_JS
+       and "Подтвердите возраст" in _ya_api.ITEM_JS), True)
+check("yandex: карточка 18+ даёт понятную ошибку", "18+" in _age_err, True)
+
 # --- 18.12.2026: подпись к фото — HTML-режим, имя экранируется ---
 class _FakeMsg:
     def __init__(self):

@@ -246,5 +246,86 @@ finally:
 check("alert: по умолчанию только лог, Telegram не вызывается", _alert_ok, True)
 check("alert: флаг выключен по умолчанию", _old_flag, False)
 
+# --- 18.12.2026 (прогон 999): аксессуары — хвостовые характеристики и
+# самостоятельные товары (кабели, ремешки, штативы, автозапчасти) не отказ ---
+for t in ("Тапочки домашние меховые темно-бежевые на войлочной подошве",
+          "Валенки детские на подошве",
+          "Мобильный кондиционер до 20 м² Midea MPPHAS-07CHN7G1, пульт ДУ, охлаждение",
+          "Очиститель воздуха для дома от пыли и шерсти, HEPA H13",
+          "Карта памяти Perfeo, Class10, microSD, 16ГБ, UHS-1, адаптер на SD",
+          "Сумка клатч TH ICON WRISTLET POUCH MONO",
+          "Герметик-прокладка черный высокотемпературный водостойкий",
+          "Запонки мужские Квадрат, классический аксессуар",
+          "Аккумулятор автомобильный 60Ач 12v прямая полярность, ELITIUM + зарядное устройство в подарок"):
+    check("не аксессуар (хвост/товар): " + t[:38], strategies.is_accessory(t), False)
+for t in ("Быстрое зарядное устройство COMMO 65W Multi Charger Dual USB-C + USB-A",
+          "Силиконовый чехол COMMO Shield Case для iPhone 14 с беспроводной зарядкой",
+          "Защитное стекло с аппликатором COMMO Clear Glass для Apple iPhone 13",
+          "Держатель для телефона в машину",
+          "Фильтры (2 шт) для пылесоса Роборок Q5 Q7 Q8"):
+    check("аксессуар (A2/связь): " + t[:38], strategies.is_accessory(t), True)
+for t in ("Кабель type-c usb-a 1 метр для быстрой зарядки телефона",
+          "кабель usb type c 6A 120W быстрая зарядка / шнур для зарядки телефона type c",
+          "USB-C кабель для iPhone 15"):
+    check("источник-кабель — товар: " + t[:38],
+          strategies.is_source_accessory(t), False)
+check("semantic prompt: самостоятельные товары-аксессуары категорий",
+      ("штатив" in _sem._CARD_SYSTEM_RULES
+       and "ремешок для часов" in _sem._CARD_SYSTEM_RULES
+       and "тормозные колодки" in _sem._CARD_SYSTEM_RULES
+       and "чехол на руль" in _sem._CARD_SYSTEM_RULES), True)
+check("semantic cache keys: версия промпта входит в ключ",
+      _sem.card_key("Кабель type-c") != "card:" + _sem._h(_sem.norm_title("Кабель type-c"))
+      and _sem.kind_key("Кабель type-c") != "kind:" + _sem._h(_sem.norm_title("Кабель type-c")), True)
+
+# --- 18.12.2026: подпись к фото — HTML-режим, имя экранируется ---
+class _FakeMsg:
+    def __init__(self):
+        self.kw = None
+
+    async def answer_photo(self, **kw):
+        self.kw = kw
+        return True
+
+_fm = _FakeMsg()
+_ph_ok = _asyncio.run(bot._answer_card_photo(_fm, "http://example/p.jpg",
+                                            "Штатив K&F Concept MS08"))
+check("photo caption: HTML-режим и & экранирован",
+      bool(_ph_ok and _fm.kw and "K&amp;F" in (_fm.kw.get("caption") or "")
+           and _fm.kw.get("parse_mode") == bot.ParseMode.HTML), True)
+
+# --- 18.12.2026: токен WB — ожидание демона и compare-and-invalidate ---
+import tempfile as _tempfile  # noqa: E402
+import pathlib as _pathlib  # noqa: E402
+import store as _store  # noqa: E402
+import wb_api as _wb_api  # noqa: E402
+_old_tf, _old_nf = _config.TOKEN_FILE, _config.NEED_REFRESH_FLAG
+_td = _pathlib.Path(_tempfile.mkdtemp(prefix="kupl_toktest_"))
+_config.TOKEN_FILE = _td / "token.json"
+_config.NEED_REFRESH_FLAG = _td / "need_refresh.flag"
+try:
+    _store.save_token("UA1", "uid1", "tok1")
+    _store.invalidate_token(stale={"wbauid": "uid1", "x_wbaas_token": "tok1"})
+    _gone1 = not _config.TOKEN_FILE.exists()
+    _store.save_token("UA2", "uid2", "tok2")
+    _store.invalidate_token(stale={"wbauid": "uid1", "x_wbaas_token": "tok1"})
+    _cur = _store.fresh_token() or {}
+    _kept = _cur.get("x_wbaas_token") == "tok2"
+    _tmo = _asyncio.run(_wb_api._fresh_token_wait(0.05))
+    _fresh_ok = bool(_tmo and _tmo.get("x_wbaas_token") == "tok2")
+    _store.invalidate_token(stale={"wbauid": "uid2", "x_wbaas_token": "tok2"})
+    _gone2 = not _config.TOKEN_FILE.exists()
+    _old_wait = _config.WB_TOKEN_WAIT_SEC
+    _config.WB_TOKEN_WAIT_SEC = 0.05
+    _tmo2 = _asyncio.run(_wb_api._fresh_token_wait(0.05))
+    _config.WB_TOKEN_WAIT_SEC = _old_wait
+finally:
+    _config.TOKEN_FILE, _config.NEED_REFRESH_FLAG = _old_tf, _old_nf
+check("token: stale-инвалидация удаляет свою пару", _gone1, True)
+check("token: stale-инвалидация не стирает свежий токен", _kept, True)
+check("token: ожидание видит свежий токен", _fresh_ok, True)
+check("token: без токена ожидание завершается None", _tmo2, None)
+check("token: сравнение пары удаляет совпавший stale", _gone2, True)
+
 print("FAILS=%d" % fails)
 sys.exit(0 if fails == 0 else 1)

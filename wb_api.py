@@ -107,15 +107,12 @@ async def _api_get(path_and_query: str) -> dict:
     last_err: Exception = TokenDead("нет куки-токена")
     for attempt in (1, 2):
         tok = store.fresh_token()
+        if not tok and attempt == 1:
+            # демон работает в другом процессе: ждём, пока он положит пару
+            tok = await _fresh_token_wait()
         if not tok:
-            store.signal_refresh()
-            if attempt == 1:
-                # даём демону шанс (он работает в другом процессе) — подождём один раз
-                await asyncio.sleep(3)
-                tok = store.fresh_token()
-            if not tok:
-                last_err = TokenDead("нет свежего куки-токена (демон не отдал пару)")
-                continue
+            last_err = TokenDead("нет свежего куки-токена (демон не отдал пару)")
+            continue
         cookies = {
             "_wbauid": tok["wbauid"],
             "x_wbaas_token": tok["x_wbaas_token"],
@@ -128,14 +125,41 @@ async def _api_get(path_and_query: str) -> dict:
         if status == 200 and isinstance(data, dict):
             return data
         if status in DEAD_TOKEN_STATUSES:
-            store.invalidate_token()
+            store.invalidate_token(stale=tok)
             last_err = TokenDead(f"токен мёртв (HTTP {status})")
             log.warning("attempt %d: HTTP %s — токен инвалидирован", attempt, status)
             if attempt == 1:
-                await asyncio.sleep(2)
+                # даём демону снять новый токен и повторяем с ним (не 2 с)
+                tok2 = await _fresh_token_wait()
+                if not tok2:
+                    last_err = TokenDead(
+                        "нет свежего куки-токена (демон не отдал пару)")
             continue
         raise WbError(f"HTTP {status}")
     raise last_err
+
+
+async def _fresh_token_wait(wait_sec: float | None = None) -> dict | None:
+    """Дождаться свежего токена от демона (флаг refresh уже выставлен).
+
+    18.12.2026 (прогон 999): демон проверяет флаг раз в 30 с и тратит ~8 с на
+    навигацию Edge, поэтому 3-секундного ожидания не хватало — все параллельные
+    запросы в окне обновления падали с «демон не отдал пару». Ждём до
+    config.WB_TOKEN_WAIT_SEC (по умолчанию 45 с), опрос раз в секунду.
+    """
+    tok = store.fresh_token()
+    if tok:
+        return tok
+    store.signal_refresh()
+    wait = float(getattr(config, "WB_TOKEN_WAIT_SEC", 45.0)) \
+        if wait_sec is None else float(wait_sec)
+    deadline = time.monotonic() + max(0.0, wait)
+    while time.monotonic() < deadline:
+        await asyncio.sleep(1.0)
+        tok = store.fresh_token()
+        if tok:
+            return tok
+    return None
 
 
 def _q(extra: str = "") -> str:

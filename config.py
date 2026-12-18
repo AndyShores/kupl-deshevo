@@ -183,6 +183,9 @@ TOKEN_TTL_SEC = int(os.getenv("TOKEN_TTL_SEC", "1200"))
 # Как часто демон переснимает/продлевает куки
 DAEMON_CHECK_INTERVAL = int(os.getenv("DAEMON_CHECK_INTERVAL", "30"))
 DAEMON_REFRESH_INTERVAL = int(os.getenv("DAEMON_REFRESH_INTERVAL", "720"))
+# 18.12.2026 (прогон 999): сколько ждать демон, если токен инвалидирован/протух
+# (демон проверяет флаг раз в 30 с + 8 с навигация Edge).
+WB_TOKEN_WAIT_SEC = float(os.getenv("WB_TOKEN_WAIT_SEC", "45"))
 
 # --- LLM (OpenAI-совместимая, прямой HTTP без прокси) ---
 # 17.12.2026 (владелец): цепочка моделей бота — сначала fevm2 (Qwen3.8-Flash-Next),

@@ -287,10 +287,13 @@ async def _answer_card_photo(message, photo_url: str | None, name: str,
     """
     if not photo_url:
         return False
-    caption = f"🛍 {str(name or '')[:180]}"
+    # 18.12.2026 (прогон 999): подпись к фото — HTML-режим, поэтому имя
+    # товара экранируем (иначе «K&F», «Mum&Baby», «LYNK & CO» — сырой &).
+    caption = f"🛍 {esc(str(name or '')[:180])}"
     if not download_first:
         try:
-            await message.answer_photo(photo=photo_url, caption=caption)
+            await message.answer_photo(photo=photo_url, caption=caption,
+                                       parse_mode=ParseMode.HTML)
             return True
         except Exception as e:  # noqa: BLE001
             log.info("фото по URL не прошло (%s): %s — пробую файлом",
@@ -302,7 +305,7 @@ async def _answer_card_photo(message, photo_url: str | None, name: str,
     try:
         await message.answer_photo(
             photo=BufferedInputFile(data, filename=f"photo{ext}"),
-            caption=caption)
+            caption=caption, parse_mode=ParseMode.HTML)
         return True
     except Exception as e:  # noqa: BLE001
         log.info("фото файлом не отправлено (%s): %s",
@@ -1887,7 +1890,7 @@ async def _send_compare(message, name: str,
             sem = None
     sem_k = (sem or {}).get("kind")
     sem_c = float((sem or {}).get("conf") or 0.0)
-    is_acc = cross.is_accessory(name)
+    is_acc = cross.is_source_accessory(name)
     if sem_k == "accessory" and sem_c >= float(
             getattr(config, "SEMANTIC_ACC_ADD_MIN", 0.85)):
         is_acc = True

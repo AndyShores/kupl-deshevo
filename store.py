@@ -337,9 +337,26 @@ def fresh_token() -> dict | None:
     return tok
 
 
-def invalidate_token() -> None:
-    """Удалить token.json и выставить флаг — демон снимет свежие куки."""
+def invalidate_token(stale=None) -> None:
+    """Удалить token.json и выставить флаг — демон снимет свежие куки.
+
+    18.12.2026 (прогон 999): если передан stale (словарь токена или пара
+    (wbauid, x_wbaas_token)), удаляем только когда в файле всё ещё эта пара:
+    параллельные запросы со старым токеном не стирают уже обновлённый
+    демоном свежий токен.
+    """
     with _lock:
+        if stale is not None:
+            try:
+                cur = json.loads(config.TOKEN_FILE.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                cur = None
+            if isinstance(stale, dict):
+                exp = (stale.get("wbauid"), stale.get("x_wbaas_token"))
+            else:
+                exp = tuple(stale)
+            if not cur or (cur.get("wbauid"), cur.get("x_wbaas_token")) != exp:
+                return
         try:
             config.TOKEN_FILE.unlink()
         except OSError:

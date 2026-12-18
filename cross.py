@@ -157,6 +157,10 @@ def classify_product(title: str = "", subject_id=None,
     return strategies.classify(subject_id, subject_parent_id, title)
 
 
+def is_source_accessory(title: str) -> bool:
+    return strategies.is_source_accessory(title)
+
+
 def is_accessory(title: str) -> bool:
     """ИСТОЧНИК — аксессуар/запчасть → сравнение не выполняется (A2, честный отказ)."""
     return strategies.is_accessory(title)

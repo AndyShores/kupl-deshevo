@@ -560,6 +560,11 @@ async def scenario_ozon_item(message: Message, sku: int) -> None:
     try:
         card_data = await ozon_api.card(sku)
     except ozon_api.OzonError as first_err:
+        if "недоступен" in str(first_err).lower() or "снят с продажи" in str(first_err).lower():
+            await message.answer(
+                "😕 Этот товар сейчас недоступен на Ozon — снят с продажи или нет в наличии. "
+                "Сравнивать не с чем.")
+            return
         # Транзиент: релей мог перезапускать Edge (тяжёлая страница/зависший
         # рендерер). Даём ему 4 секунды и пробуем ещё раз — обычно проходит.
         await asyncio.sleep(4)

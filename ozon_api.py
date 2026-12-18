@@ -175,6 +175,14 @@ def _rich_text(node) -> str:
     return str(node)
 
 
+def _unavailable_page(page: dict, widgets: dict) -> bool:
+    """Ozon отдал не карточку, а заглушку «нет в наличии»/поиск по товару."""
+    if any(str(k).startswith("webOutOfStock") for k in (widgets or {})):
+        return True
+    pi = page.get("pageInfo") or {}
+    return str(pi.get("pageType") or "").lower() == "search"
+
+
 def _jsonld(page: dict) -> dict:
     for s in ((page.get("seo") or {}).get("script") or []):
         if (s.get("type") or "").lower() != "application/ld+json":
@@ -210,6 +218,8 @@ async def card(sku: int, force: bool = False) -> dict:
 
     name = html.unescape(str(heading.get("title") or ld.get("name") or ""))
     if not name:
+        if _unavailable_page(page, w):
+            raise OzonError("товар недоступен или снят с продажи")
         raise OzonError("карточка не распознана")
 
     price_u = _price_to_u(price_w.get("price"))

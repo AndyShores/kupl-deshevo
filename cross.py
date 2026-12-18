@@ -166,15 +166,22 @@ def is_accessory(title: str) -> bool:
     return strategies.is_accessory(title)
 
 
+_OFFICE_COPY_RE = re.compile(r"(?i)(принтер|мфу|сканер|копир|печат[а-я]*)")
+
+
 def is_replica(title: str) -> bool:
     """ИСТОЧНИК — реплика/«по мотивам» → сравнение с оригиналом не выполняем (A2).
 
     Волна 6A (grow3): «Духи Эрос EDT (по мотивам Versace Eros)» повторяет бренд
     и модель дословно, поэтому без этого правила бот выдавал бы оригинал как
     «тот же товар» — для покупателя это другой товар и другая цена.
+    «Копия» в строке функций принтера/МФУ («печать, копия, сканер») — не
+    признак подделки (прогон 999: ozon/printer).
     """
     n = _norm_words(title)
-    return any(_trap_hit(n, p) for p in _REPLICA_PATTERNS)
+    if any(_trap_hit(n, p) for p in _REPLICA_PATTERNS if p != "копия"):
+        return True
+    return _trap_hit(n, "копия") and not _OFFICE_COPY_RE.search(title or "")
 
 
 # Брендовый фильтр: латинские слова 4+ букв из названия считаем брендовыми

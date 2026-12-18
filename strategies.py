@@ -462,7 +462,7 @@ _ACC_SUFFIXES = frozenset({
     "ок", "ная", "ное", "ные", "ный",
 })
 
-_RN_WORD_RE = re.compile(r"[a-zа-яё0-9]+")
+_RN_WORD_RE = re.compile(r"[a-zа-яё0-9+]+")
 _VOWELS = frozenset("аеёиоуыэюя")
 
 
@@ -632,8 +632,8 @@ def is_accessory(title: str) -> bool:
         for cw, needs_prep, _pat in specs:
             if not hit(i, cw, needs_prep):
                 continue
-            if words[i - 1] in ("с", "со"):
-                continue  # «с чехлом/насадками» — комплект, не аксессуар
+            if words[i - 1] in ("с", "со", "+"):
+                continue  # «с чехлом/насадками» или «+ зарядное устройство» — комплект/бонус, не аксессуар
             # «кастрюля … крышка в комплекте» — перечисление комплектации
             _nxt = words[i + len(cw): i + len(cw) + 2]
             if len(_nxt) == 2 and _nxt[0] == "в" and _nxt[1] in (

@@ -256,8 +256,19 @@ for t in ("Тапочки домашние меховые темно-бежев�
           "Сумка клатч TH ICON WRISTLET POUCH MONO",
           "Герметик-прокладка черный высокотемпературный водостойкий",
           "Запонки мужские Квадрат, классический аксессуар",
+          "Аккумулятор автомобильный 60Ач 12v прямая полярность, ELITIUM + зарядное устройство",
           "Аккумулятор автомобильный 60Ач 12v прямая полярность, ELITIUM + зарядное устройство в подарок"):
     check("не аксессуар (хвост/товар): " + t[:38], strategies.is_accessory(t), False)
+check("источник-аккумулятор с бонусом — товар",
+      strategies.is_source_accessory("Аккумулятор автомобильный 60Ач 12v прямая полярность, "
+                                     "пусковой ток 500A, ELITIUM + зарядное устройство"), False)
+check("принтер: «печать, копия, сканер» — не реплика",
+      cross.is_replica("МФУ Canon PIXMA TS3640 струйный, цветной принтер А4, печать, "
+                       "копия, сканер, фотопечать, Wi-Fi, ЖК-экран"), False)
+check("реплика: «по мотивам» по-прежнему реплика",
+      cross.is_replica("Духи ручной работы по мотивам 'Boss Nuit Pour Femme'"), True)
+check("реплика: «Наушники копия» — реплика",
+      cross.is_replica("Наушники беспроводные копия"), True)
 for t in ("Быстрое зарядное устройство COMMO 65W Multi Charger Dual USB-C + USB-A",
           "Силиконовый чехол COMMO Shield Case для iPhone 14 с беспроводной зарядкой",
           "Защитное стекло с аппликатором COMMO Clear Glass для Apple iPhone 13",
@@ -273,10 +284,24 @@ check("semantic prompt: самостоятельные товары-аксесс
       ("штатив" in _sem._CARD_SYSTEM_RULES
        and "ремешок для часов" in _sem._CARD_SYSTEM_RULES
        and "тормозные колодки" in _sem._CARD_SYSTEM_RULES
-       and "чехол на руль" in _sem._CARD_SYSTEM_RULES), True)
+       and "чехол на руль" in _sem._CARD_SYSTEM_RULES
+       and "рюкзак/сумка (в т.ч. для ноутбука)" in _sem._CARD_SYSTEM_RULES
+       and "аккумулятор автомобильный" in _sem._CARD_SYSTEM_RULES
+       and "сумка или рюкзак для ноутбука" not in _sem._CARD_SYSTEM_RULES), True)
+check("semantic prompt: версия обновлена после правки рюкзаков/АКБ",
+      _sem._PROMPT_VERSION, "2026-12-18-2")
 check("semantic cache keys: версия промпта входит в ключ",
       _sem.card_key("Кабель type-c") != "card:" + _sem._h(_sem.norm_title("Кабель type-c"))
       and _sem.kind_key("Кабель type-c") != "kind:" + _sem._h(_sem.norm_title("Кабель type-c")), True)
+
+# --- 18.12.2026: Ozon отдал заглушку «нет в наличии»/поиск вместо карточки ---
+import ozon_api as _ozon_api  # noqa: E402
+check("ozon: заглушка webOutOfStock распознаётся как недоступность",
+      _ozon_api._unavailable_page({}, {"webOutOfStock-1-default-1": {}}), True)
+check("ozon: редирект в поиск по товару — недоступность",
+      _ozon_api._unavailable_page({"pageInfo": {"pageType": "search"}}, {}), True)
+check("ozon: обычная карточка — не заглушка",
+      _ozon_api._unavailable_page({"pageInfo": {"pageType": "pdp"}}, {"webPrice-1": {}}), False)
 
 # --- 18.12.2026: подпись к фото — HTML-режим, имя экранируется ---
 class _FakeMsg:

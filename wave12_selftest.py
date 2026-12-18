@@ -303,7 +303,7 @@ check("ozon: редирект в поиск по товару — недосту
 check("ozon: обычная карточка — не заглушка",
       _ozon_api._unavailable_page({"pageInfo": {"pageType": "pdp"}}, {"webPrice-1": {}}), False)
 
-# --- 18.12.2026: карточка ЯМ 18+ (возрастная заглушка) — понятная ошибка ---
+# --- 18.12.2026: карточка ЯМ снята/18+ (заглушки страницы) — понятные ошибки ---
 import json as _json  # noqa: E402
 import yandex_api as _ya_api  # noqa: E402
 _orig_ya_relay = _ya_api._relay_dom
@@ -313,19 +313,33 @@ async def _age_relay(url, js, wait_ms=9000):
     return _json.dumps({"captcha": False, "age_gate": True, "title": None})
 
 
-_ya_api._relay_dom = _age_relay
-try:
-    _age_err = ""
+async def _gone_relay(url, js, wait_ms=9000):
+    return _json.dumps({"captcha": False, "not_found": True,
+                        "age_gate": True, "title": None})
+
+
+def _ya_item_err(relay):
+    _ya_api._relay_dom = relay
     try:
-        _asyncio.run(_ya_api.item(
-            "https://market.yandex.ru/card/test-card/1234567890", force=True))
-    except _ya_api.YandexError as _e:
-        _age_err = str(_e)
-finally:
-    _ya_api._relay_dom = _orig_ya_relay
-check("yandex: детектор 18+ в ITEM_JS",
-      ("age_gate" in _ya_api.ITEM_JS
-       and "Подтвердите возраст" in _ya_api.ITEM_JS), True)
+        try:
+            _asyncio.run(_ya_api.item(
+                "https://market.yandex.ru/card/test-card/1234567890",
+                force=True))
+            return ""
+        except _ya_api.YandexError as _e:
+            return str(_e)
+    finally:
+        _ya_api._relay_dom = _orig_ya_relay
+
+
+_age_err = _ya_item_err(_age_relay)
+_gone_err = _ya_item_err(_gone_relay)
+check("yandex: детектор снятой карточки и 18+ в ITEM_JS",
+      ("not_found" in _ya_api.ITEM_JS
+       and "Такого товара у нас нет" in _ya_api.ITEM_JS
+       and "age_gate" in _ya_api.ITEM_JS), True)
+check("yandex: снятая карточка (снята важнее 18+) — понятная ошибка",
+      "снят с продажи" in _gone_err, True)
 check("yandex: карточка 18+ даёт понятную ошибку", "18+" in _age_err, True)
 
 # --- 18.12.2026: подпись к фото — HTML-режим, имя экранируется ---

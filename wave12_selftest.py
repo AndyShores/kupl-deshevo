@@ -302,6 +302,10 @@ check("ozon: редирект в поиск по товару — недосту
       _ozon_api._unavailable_page({"pageInfo": {"pageType": "search"}}, {}), True)
 check("ozon: обычная карточка — не заглушка",
       _ozon_api._unavailable_page({"pageInfo": {"pageType": "pdp"}}, {"webPrice-1": {}}), False)
+check("ozon: «релей недоступен» — техническая ошибка, не снятый товар",
+      _ozon_api.is_unavailable_error(_ozon_api.OzonError("релей недоступен (TimeoutError)")), False)
+check("ozon: «товар недоступен» — снятый товар",
+      _ozon_api.is_unavailable_error(_ozon_api.OzonError("товар недоступен или снят с продажи")), True)
 
 # --- 18.12.2026: карточка ЯМ снята/18+ (заглушки страницы) — понятные ошибки ---
 import json as _json  # noqa: E402

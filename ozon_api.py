@@ -183,6 +183,16 @@ def _unavailable_page(page: dict, widgets: dict) -> bool:
     return str(pi.get("pageType") or "").lower() == "search"
 
 
+def is_unavailable_error(err) -> bool:
+    """Семантическая недоступность товара, а НЕ техническая ошибка релея.
+
+    «релей недоступен (TimeoutError)» содержит подстроку «недоступен» —
+    раньше из-за этого сбой релея показывался как «товар снят с продажи».
+    """
+    s = str(err or "").lower()
+    return "товар недоступен" in s or "снят с продажи" in s
+
+
 def _jsonld(page: dict) -> dict:
     for s in ((page.get("seo") or {}).get("script") or []):
         if (s.get("type") or "").lower() != "application/ld+json":

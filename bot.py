@@ -560,7 +560,7 @@ async def scenario_ozon_item(message: Message, sku: int) -> None:
     try:
         card_data = await ozon_api.card(sku)
     except ozon_api.OzonError as first_err:
-        if "недоступен" in str(first_err).lower() or "снят с продажи" in str(first_err).lower():
+        if ozon_api.is_unavailable_error(first_err):
             await message.answer(
                 "😕 Этот товар сейчас недоступен на Ozon — снят с продажи или нет в наличии. "
                 "Сравнивать не с чем.")

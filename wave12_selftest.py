@@ -395,5 +395,127 @@ check("token: ожидание видит свежий токен", _fresh_ok, T
 check("token: без токена ожидание завершается None", _tmo2, None)
 check("token: сравнение пары удаляет совпавший stale", _gone2, True)
 
+# --- 20.12.2026 (прогон g, 999): None/error в промпте, опечатка «ни-name» ---
+_p_none = verdict.build_item_prompt(
+    "Умный замок PS-Link", "", None, None, 1049900, None, [], "",
+    "бренд CHUMKO вес error")
+check("item prompt: нет None/error при пустых рейтинге/параметрах",
+      ("None" not in _p_none and "error" not in _p_none
+       and "Рейтинга и отзывов пока нет" in _p_none), True)
+_p_zero = verdict.build_item_prompt(
+    "Пижама", "Emporio Armani", None, 0, 1339000, None, [], "", "")
+check("item prompt: рейтинг None + отзывов 0 без заглушек",
+      ("None" not in _p_zero and "отзывов 0" in _p_zero), True)
+check("llm text: «ни-name» → «no-name»",
+      "no-name" in verdict._clean_llm_text("Бренд ни-name, бюджетный."), True)
+
+# --- 20.12.2026: WB {"products": []} — товар снят, не сбой кук ---
+_orig_wb_get = _wb_api._api_get
+
+
+async def _wb_empty_get(path_and_query):
+    return {"products": []}
+
+
+_wb_api._api_get = _wb_empty_get
+try:
+    try:
+        _asyncio.run(_wb_api.card(301392582, force=True))
+        _nf_ok = False
+    except _wb_api.WbNotFound:
+        _nf_ok = True
+finally:
+    _wb_api._api_get = _orig_wb_get
+check("wb: пустой products → WbNotFound", _nf_ok, True)
+
+
+class _FakeMsgSent:
+    def __init__(self):
+        self.sent = []
+
+    async def answer(self, text, **kw):
+        self.sent.append(text)
+
+
+_orig_wb_card = _wb_api.card
+
+
+async def _wb_nf_card(nm, force=False):
+    raise _wb_api.WbNotFound("товар не найден на Wildberries")
+
+
+_wb_api.card = _wb_nf_card
+try:
+    _nf_msg = _FakeMsgSent()
+    _asyncio.run(bot.scenario_item(_nf_msg, 301392582))
+finally:
+    _wb_api.card = _orig_wb_card
+check("wb: снятый товар — понятное сообщение, не про куки",
+      (any("не найден на Wildberries" in s for s in _nf_msg.sent)
+       and not any("Демон обновляет" in s for s in _nf_msg.sent)), True)
+
+# --- 20.12.2026: ЯМ — ожидание поздних блоков SPA и один повтор ---
+check("yandex ITEM_JS: async-ожидание блоков и признак «распродан»",
+      ("async function" in _ya_api.ITEM_JS
+       and "await new Promise" in _ya_api.ITEM_JS
+       and "Товар распродан" in _ya_api.ITEM_JS
+       and "sold_out" in _ya_api.ITEM_JS), True)
+
+_orig_ya_relay2 = _ya_api._relay_dom
+_orig_ya_cache_set = _ya_api.store.cache_set
+_ya_calls = {"n": 0}
+
+
+async def _ya_partial_then_full(url, js, wait_ms=9000):
+    _ya_calls["n"] += 1
+    if _ya_calls["n"] == 1:
+        return _json.dumps({
+            "captcha": False, "not_found": False, "age_gate": False,
+            "sold_out": False, "ready": False, "title": "Проектор",
+            "price": "6 722 ₽", "buy_now": False, "seller": "",
+            "rating": None, "rating_count": None})
+    return _json.dumps({
+        "captcha": False, "not_found": False, "age_gate": False,
+        "sold_out": False, "ready": True, "title": "Проектор",
+        "price": "7 705 ₽", "buy_now": True, "seller": "Всё Электро Плюс",
+        "rating": "5.0", "rating_count": "5 оценок"})
+
+
+_ya_api._relay_dom = _ya_partial_then_full
+_ya_api.store.cache_set = lambda *a, **k: None
+try:
+    _ya_it = _asyncio.run(_ya_api.item(
+        "https://market.yandex.ru/card/test-projector/258642966279639040",
+        force=True))
+finally:
+    _ya_api._relay_dom = _orig_ya_relay2
+    _ya_api.store.cache_set = _orig_ya_cache_set
+check("yandex: частичная карточка перезапрашивается один раз",
+      (_ya_calls["n"] == 2 and _ya_it.get("seller") == "Всё Электро Плюс"
+       and _ya_it.get("buy_now") is True), True)
+
+_ya_calls2 = {"n": 0}
+
+
+async def _ya_soldout(url, js, wait_ms=9000):
+    _ya_calls2["n"] += 1
+    return _json.dumps({
+        "captcha": False, "not_found": False, "age_gate": False,
+        "sold_out": True, "ready": False, "title": "Зарядка",
+        "price": "2 111 ₽", "buy_now": False, "seller": "",
+        "rating": None, "rating_count": None})
+
+
+_ya_api._relay_dom = _ya_soldout
+_ya_api.store.cache_set = lambda *a, **k: None
+try:
+    _ya_it2 = _asyncio.run(_ya_api.item(
+        "https://market.yandex.ru/card/test-charger/4757679162", force=True))
+finally:
+    _ya_api._relay_dom = _orig_ya_relay2
+    _ya_api.store.cache_set = _orig_ya_cache_set
+check("yandex: распроданная карточка не перезапрашивается",
+      (_ya_calls2["n"] == 1 and _ya_it2.get("price_u") == 211100), True)
+
 print("FAILS=%d" % fails)
 sys.exit(0 if fails == 0 else 1)

@@ -211,7 +211,30 @@ def _clean_llm_text(content: str) -> str:
     # gpt-oss иногда оборачивает в служебные теги — чистим
     for tag in ("<|end|>", "<|channel|>analysis<|message|>"):
         content = content.replace(tag, "")
+    # типовая опечатка qwen: «ни-name» вместо «no-name» (прогон g: тренажёр)
+    content = re.sub(r"(?i)\bни[\s-]?name\b", "no-name", content)
     return _trim_clean(content, limit=1800) or ""
+
+
+_PLACEHOLDER_TOKEN_RE = re.compile(
+    r"(?i)(?<![\w-])(?:none|null|nan|undefined|error|n/a)(?![\w-])")
+
+
+def _clean_prompt_value(value) -> str:
+    """Значение поля карточки без технических заглушек (None/error/…)."""
+    if value is None:
+        return ""
+    s = str(value).strip()
+    return "" if not s or _PLACEHOLDER_TOKEN_RE.fullmatch(s) else s
+
+
+def _strip_placeholders(text: str) -> str:
+    """Убрать из текста промпта служебные заглушки (None, error, null…)."""
+    t = _PLACEHOLDER_TOKEN_RE.sub("", text or "")
+    t = re.sub(r"\s{2,}", " ", t)
+    t = re.sub(r"\(\s*[,;:]?\s*\)", "", t)
+    t = re.sub(r"[ \t]+([.,;:!?])", r"\1", t)
+    return t.strip()
 
 
 async def _stream_chat(ep: dict, prompt: str, system_prompt: str = SYS_PROMPT,
@@ -432,9 +455,21 @@ def build_item_prompt(name: str, brand: str, rating, feedbacks,
                       price_u: int | None, min_price_u: int | None,
                       history: list[tuple], reviews_txt: str,
                       params_text: str = "") -> str:
+    name_c = _strip_placeholders(name) or "товар"
+    brand_c = _strip_placeholders(brand or "")
+    rating_c = _clean_prompt_value(rating)
+    feedbacks_c = _clean_prompt_value(feedbacks)
+    if rating_c:
+        rt = f"Рейтинг {rating_c}"
+        if feedbacks_c:
+            rt += f", отзывов {feedbacks_c}"
+    elif feedbacks_c:
+        rt = f"Рейтинга пока нет, отзывов {feedbacks_c}"
+    else:
+        rt = "Рейтинга и отзывов пока нет"
     parts = [
-        f"Товар: {name} (бренд {brand or 'нет данных'}).",
-        f"Рейтинг {rating}, отзывов {feedbacks}.",
+        f"Товар: {name_c} (бренд {brand_c or 'нет данных'}).",
+        rt + ".",
     ]
     if price_u:
         parts.append(f"Цена сейчас: {money(price_u)}.")
@@ -451,9 +486,13 @@ def build_item_prompt(name: str, brand: str, rating, feedbacks,
             parts.append("История наших наблюдений за ценой (свежие→старые): "
                          f"{', '.join(money(p) for p in old[:8])}.")
     if reviews_txt:
-        parts.append("Отзывы: " + reviews_txt[:600])
+        rev = _strip_placeholders(reviews_txt)
+        if rev:
+            parts.append("Отзывы: " + rev[:600])
     if params_text:
-        parts.append("Параметры из карточки: " + params_text[:400])
+        pt = _strip_placeholders(params_text)
+        if pt:
+            parts.append("Параметры из карточки: " + pt[:400])
     parts.append("Опиши товар по фактам: качество из отзывов, история цены, "
                  "риски (мало отзывов, no-name бренд, признаки копии). "
                  "Рекомендацию «покупать или нет» НЕ давай — она будет "

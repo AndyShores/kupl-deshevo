@@ -29,14 +29,37 @@ class YandexError(Exception):
     """Яндекс Маркет недоступен / капча / страница не распознана."""
 
 
-ITEM_JS = r"""(function(){
+ITEM_JS = r"""(async function(){
   var q=function(s){return document.querySelector(s);};
   var tx=function(s){var e=q(s);return e?e.innerText.trim():null;};
-  var body=document.body?document.body.innerText:'';
+  var body=function(){return document.body?document.body.innerText:'';};
+  var isStop=function(){
+    var b=body();
+    return /не робот/i.test(document.title||'') ||
+      /Подтвердите, что запросы отправляли вы/i.test(b.slice(0,1500)) ||
+      /Такого товара у нас нет/i.test(b.slice(0,2500)) ||
+      /Вам уже есть 18 лет|Вам уже исполнилось 18|Подтвердите возраст/i.test(b) ||
+      /Товар распродан|Товар закончился/i.test(b.slice(0,4000));
+  };
+  var isReady=function(){
+    return !!(q('[data-auto="snippet-price-current"]') &&
+      (q('[data-auto="default-offer-buy-now-button"]') ||
+       q('[data-auto="shop-info-title"]') ||
+       q('meta[itemprop="ratingValue"]') ||
+       q('[data-auto="ratingValue"]')));
+  };
+  // SPA дорисовывает блок продавца/кнопку/рейтинг позже цены: ждём до 8 с
+  // (20.12.2026, прогон g: 27 карточек получили «пустые» блоки при нагрузке).
+  for(var i=0;i<8;i++){
+    if(isReady() || isStop()) break;
+    await new Promise(function(r){setTimeout(r,1000);});
+  }
+  var bodyText=body();
   var cap=/не робот/i.test(document.title||'') ||
-          /Подтвердите, что запросы отправляли вы/i.test(body.slice(0,1500));
-  var gone=/Такого товара у нас нет/i.test(body.slice(0,2500));
-  var age=/Вам уже есть 18 лет|Вам уже исполнилось 18|Подтвердите возраст/i.test(body);
+          /Подтвердите, что запросы отправляли вы/i.test(bodyText.slice(0,1500));
+  var gone=/Такого товара у нас нет/i.test(bodyText.slice(0,2500));
+  var age=/Вам уже есть 18 лет|Вам уже исполнилось 18|Подтвердите возраст/i.test(bodyText);
+  var soldOut=/Товар распродан|Товар закончился/i.test(bodyText.slice(0,4000));
   var rateMeta=q('meta[itemprop="ratingValue"]');
   var id=null, m=location.pathname.match(/\/(\d{6,20})(?:\/|$)/);
   if(m) id=m[1];
@@ -52,6 +75,8 @@ ITEM_JS = r"""(function(){
     captcha: cap,
     not_found: gone,
     age_gate: age,
+    sold_out: soldOut,
+    ready: isReady(),
     id: id,
     title: (q('h1')||{}).innerText || null,
     photo: ogi ? (ogi.getAttribute('content')||null) : null,
@@ -329,6 +354,22 @@ async def item(url: str, force: bool = False) -> dict:
     old_u = _rub_to_u(raw.get("old_price"))
     if not price_u:
         raise YandexError("цена на карточке не найдена")
+    if raw.get("ready") is False and not raw.get("sold_out"):
+        # Карточка отрисовалась частично (цена/название есть, продавец и
+        # кнопка ещё нет) — один повтор; при распроданном товаре блоков нет
+        # законно, его не перезапрашиваем.
+        try:
+            val2 = await _relay_dom(url, ITEM_JS, 9000)
+            raw2 = json.loads(val2)
+            if (raw2.get("title") and _rub_to_u(raw2.get("price"))
+                    and not raw2.get("captcha")
+                    and not raw2.get("not_found")
+                    and not raw2.get("age_gate")):
+                raw = raw2
+                price_u = _rub_to_u(raw.get("price"))
+                old_u = _rub_to_u(raw.get("old_price"))
+        except (YandexError, ValueError):
+            pass
     data = {
         "id": raw.get("id") or tid or "",
         "title": title,

@@ -76,6 +76,10 @@ class TokenDead(WbError):
     pass
 
 
+class WbNotFound(WbError):
+    """Товар снят с продажи/не найден (WB вернула пустой products)."""
+
+
 async def _raw_get(url: str, *, cookies: dict | None = None,
                    use_token: bool = True) -> tuple[int, object]:
     """GET через curl_cffi. Возвращает (status, json_или_None)."""
@@ -269,6 +273,12 @@ async def card(nm: int, force: bool = False) -> tuple[dict | None, float | None]
         }
     else:
         prods = _extract_products(data)
+        if not prods and isinstance(data.get("products"), list) \
+                and not data["products"]:
+            # 20.12.2026 (прогон g): WB на снятый/несуществующий nm отдаёт
+            # HTTP 200 {"products": []} — это не сбой кук, а «товара нет».
+            raise WbNotFound("товар не найден на Wildberries "
+                             "(снят с продажи или ссылка устарела)")
         c = _normalize_price(prods[0]) if prods and isinstance(prods[0], dict) else None
         if c is not None:
             c.setdefault("nm", nm)

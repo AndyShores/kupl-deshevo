@@ -397,6 +397,11 @@ async def scenario_item(message: Message, nm: int) -> None:
     err = None
     try:
         card_data, card_ts = await wb_api.card(nm)
+    except wb_api.WbNotFound:
+        await message.answer(
+            "😕 Этот товар не найден на Wildberries — возможно, снят с "
+            "продажи или ссылка устарела. Сравнивать не с чем.")
+        return
     except wb_api.WbError as e:
         err = e
         cached = store.cache_get_any("card_cache", "nm", nm)

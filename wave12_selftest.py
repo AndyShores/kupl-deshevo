@@ -282,14 +282,19 @@ for t in ("Кабель type-c usb-a 1 метр для быстрой заряд
           strategies.is_source_accessory(t), False)
 check("semantic prompt: самостоятельные товары-аксессуары категорий",
       ("штатив" in _sem._CARD_SYSTEM_RULES
-       and "ремешок для часов" in _sem._CARD_SYSTEM_RULES
+       and "ремешок/браслет для часов" in _sem._CARD_SYSTEM_RULES
        and "тормозные колодки" in _sem._CARD_SYSTEM_RULES
        and "чехол на руль" in _sem._CARD_SYSTEM_RULES
        and "рюкзак/сумка (в т.ч. для ноутбука)" in _sem._CARD_SYSTEM_RULES
        and "аккумулятор автомобильный" in _sem._CARD_SYSTEM_RULES
        and "сумка или рюкзак для ноутбука" not in _sem._CARD_SYSTEM_RULES), True)
-check("semantic prompt: версия обновлена после правки рюкзаков/АКБ",
-      _sem._PROMPT_VERSION, "2026-12-18-2")
+check("semantic prompt: ремешок для Apple Watch и патрон с датчиком — товары p",
+      ("«совместимый с Apple Watch»" in _sem._CARD_SYSTEM_RULES
+       and "патрон/адаптер с датчиком движения" in _sem._CARD_SYSTEM_RULES
+       and "самостоятельные товары p, а не a" in _sem._CARD_SYSTEM_RULES
+       and "чехол для мешка — тоже a" in _sem._CARD_SYSTEM_RULES), True)
+check("semantic prompt: версия обновлена после правки ремешков/патронов",
+      _sem._PROMPT_VERSION, "2026-12-20-1")
 check("semantic cache keys: версия промпта входит в ключ",
       _sem.card_key("Кабель type-c") != "card:" + _sem._h(_sem.norm_title("Кабель type-c"))
       and _sem.kind_key("Кабель type-c") != "kind:" + _sem._h(_sem.norm_title("Кабель type-c")), True)

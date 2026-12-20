@@ -1910,7 +1910,7 @@
    "cat": "punchingbag",
    "title": "Чехол для мешка боксерского Стандарт плюс 60кг черный (без карабина, тент 550)",
    "input": "https://www.ozon.ru/product/5678927387/",
-   "kind_expected": "product"
+   "kind_expected": "accessory"
   },
   {
    "key": "item|ozon|puzzle|1",
@@ -6070,7 +6070,7 @@
    "cat": "wirelesscharger",
    "title": "Беспроводная зарядка iPhone 3 в 1",
    "input": "https://www.wildberries.ru/catalog/241080376/detail.aspx",
-   "kind_expected": "product"
+   "kind_expected": "accessory"
   },
   {
    "key": "item|wb|wristwatch|1",

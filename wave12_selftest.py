@@ -288,27 +288,31 @@ check("semantic prompt: самостоятельные товары-аксесс
        and "рюкзак/сумка (в т.ч. для ноутбука)" in _sem._CARD_SYSTEM_RULES
        and "аккумулятор автомобильный" in _sem._CARD_SYSTEM_RULES
        and "сумка или рюкзак для ноутбука" not in _sem._CARD_SYSTEM_RULES), True)
-check("semantic prompt: ремешок для Apple Watch и патрон с датчиком — товары p",
+check("semantic prompt: патрон с датчиком — товар p, ремешок для часов — a",
       ("«совместимый с Apple Watch»" in _sem._CARD_SYSTEM_RULES
        and "патрон/адаптер с датчиком движения" in _sem._CARD_SYSTEM_RULES
-       and "самостоятельные товары p, а не a" in _sem._CARD_SYSTEM_RULES
+       and "самостоятельный товар p, а не a" in _sem._CARD_SYSTEM_RULES
        and "чехол для мешка — тоже a" in _sem._CARD_SYSTEM_RULES), True)
 check("semantic prompt: версия обновлена после правки ремешков/патронов",
-      _sem._PROMPT_VERSION, "2026-12-21-1")
+      _sem._PROMPT_VERSION, "2026-12-21-2")
 check("semantic cache keys: версия промпта входит в ключ",
       _sem.card_key("Кабель type-c") != "card:" + _sem._h(_sem.norm_title("Кабель type-c"))
       and _sem.kind_key("Кабель type-c") != "kind:" + _sem._h(_sem.norm_title("Кабель type-c")), True)
 
-# --- 21.12.2026 (прогон h, 1128 новых товаров): микрофон, объектив и ремешок
-# для часов — самостоятельные товары, не отказ «не сам товар» ---
+# --- 21.12.2026 (прогон h, 1128 новых товаров): микрофон и объектив —
+# самостоятельные товары; ремешок/браслет для часов — аксессуар (решение
+# владельца), отказ «не сам товар» ---
 for _t in ("Микрофон USB на подставке для компьютера, длина кабеля 1м, чёрный",
-           "Объектив 7Artisans AF 35mm f/1.8 Lite для Sony E (APS-C)",
-           "Кожанный ремешок 18мм для Huawei watch gt 4, Galaxy Watch белый",
-           "Силиконовый браслет для Apple Watch 42 мм"):
+           "Объектив 7Artisans AF 35mm f/1.8 Lite для Sony E (APS-C)"):
     check("не аксессуар (h): " + _t[:38], strategies.is_accessory(_t), False)
-check("источник-ремешок для Huawei watch — товар",
+for _t in ("Кожанный ремешок 18мм для Huawei watch gt 4, Galaxy Watch белый",
+           "Силиконовый браслет для Apple Watch 42 мм",
+           "Ремешок для часов кожаный 20мм коричневый крокодил"):
+    check("ремешок/браслет для часов — аксессуар: " + _t[:34],
+          strategies.is_accessory(_t), True)
+check("источник-ремешок для Huawei watch — аксессуар",
       strategies.is_source_accessory(
-          "Кожанный ремешок 18мм для Huawei watch gt 4, Galaxy Watch белый"), False)
+          "Кожанный ремешок 18мм для Huawei watch gt 4, Galaxy Watch белый"), True)
 check("чехол для микрофона по-прежнему аксессуар",
       strategies.is_accessory("Чехол для микрофона"), True)
 for _t in ("Беспроводная зарядка Nillkin Magic Disk 3, черный",
@@ -322,6 +326,9 @@ check("semantic prompt: микрофон/объектив — товары p, ф
        in _sem._CARD_SYSTEM_RULES
        and "объектив/фотообъектив" in _sem._CARD_SYSTEM_RULES
        and "сумка/чехол для фотоаппарата и оптики — тоже a"
+       in _sem._CARD_SYSTEM_RULES), True)
+check("semantic prompt: ремешок для часов — аксессуар a",
+      ("ремешок/браслет для часов (в т.ч. «совместимый с Apple Watch»"
        in _sem._CARD_SYSTEM_RULES), True)
 
 # --- 18.12.2026: Ozon отдал заглушку «нет в наличии»/поиск вместо карточки ---

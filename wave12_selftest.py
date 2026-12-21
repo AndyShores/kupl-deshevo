@@ -294,10 +294,31 @@ check("semantic prompt: ремешок для Apple Watch и патрон с д�
        and "самостоятельные товары p, а не a" in _sem._CARD_SYSTEM_RULES
        and "чехол для мешка — тоже a" in _sem._CARD_SYSTEM_RULES), True)
 check("semantic prompt: версия обновлена после правки ремешков/патронов",
-      _sem._PROMPT_VERSION, "2026-12-20-1")
+      _sem._PROMPT_VERSION, "2026-12-21-1")
 check("semantic cache keys: версия промпта входит в ключ",
       _sem.card_key("Кабель type-c") != "card:" + _sem._h(_sem.norm_title("Кабель type-c"))
       and _sem.kind_key("Кабель type-c") != "kind:" + _sem._h(_sem.norm_title("Кабель type-c")), True)
+
+# --- 21.12.2026 (прогон h, 1128 новых товаров): микрофон, объектив и ремешок
+# для часов — самостоятельные товары, не отказ «не сам товар» ---
+for _t in ("Микрофон USB на подставке для компьютера, длина кабеля 1м, чёрный",
+           "Объектив 7Artisans AF 35mm f/1.8 Lite для Sony E (APS-C)",
+           "Кожанный ремешок 18мм для Huawei watch gt 4, Galaxy Watch белый",
+           "Силиконовый браслет для Apple Watch 42 мм"):
+    check("не аксессуар (h): " + _t[:38], strategies.is_accessory(_t), False)
+check("источник-ремешок для Huawei watch — товар",
+      strategies.is_source_accessory(
+          "Кожанный ремешок 18мм для Huawei watch gt 4, Galaxy Watch белый"), False)
+check("чехол для микрофона по-прежнему аксессуар",
+      strategies.is_accessory("Чехол для микрофона"), True)
+check("сумка для фотоаппарата по-прежнему аксессуар",
+      strategies.is_accessory("Сумка для фотоаппарата компактная с перегородкой"), True)
+check("semantic prompt: микрофон/объектив — товары p, фотосумка — a",
+      ("микрофон (в т.ч. USB/настольный/на подставке/для компьютера)"
+       in _sem._CARD_SYSTEM_RULES
+       and "объектив/фотообъектив" in _sem._CARD_SYSTEM_RULES
+       and "сумка/чехол для фотоаппарата и оптики — тоже a"
+       in _sem._CARD_SYSTEM_RULES), True)
 
 # --- 18.12.2026: Ozon отдал заглушку «нет в наличии»/поиск вместо карточки ---
 import ozon_api as _ozon_api  # noqa: E402

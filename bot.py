@@ -63,6 +63,31 @@ URL_RE = re.compile(r"https?://\S+", re.I)
 CACHE_NOTE = "🕒 Данные на {t} (кеш), точность может отставать."
 
 
+# 21.12.2026: трассировка последнего решения (карточка + причина отказа) для
+# живых прогонов и метрик eval_gate. На прод-логику не влияет: словарь
+# сбрасывается в начале on_text и заполняется по ходу сценария.
+LAST_TRACE: dict = {}
+
+
+def _trace_reset() -> None:
+    LAST_TRACE.clear()
+
+
+def _trace_card(platform: str, title: str, brand: str = "",
+                params: str = "", price_u: int | None = None) -> None:
+    LAST_TRACE["card"] = {
+        "platform": platform, "title": title or "",
+        "brand": brand or "", "params": (params or "")[:4000],
+        "price_u": price_u,
+    }
+
+
+def _trace_reject(kind: str, **data) -> None:
+    rec = {"kind": kind}
+    rec.update(data)
+    LAST_TRACE["reject"] = rec
+
+
 def cache_note(ts: float | None) -> str:
     if not ts:
         return ""
@@ -540,6 +565,7 @@ async def scenario_item(message: Message, nm: int) -> None:
         except (TypeError, ValueError):
             wb_params_parts.append(f"вес {w}")
     wb_params = " ".join(p for p in wb_params_parts if p)
+    _trace_card("wb", name, brand, wb_params, price_u or min_price_u)
     await message.answer("\n".join(head), parse_mode=ParseMode.HTML,
                          reply_markup=None if config.AUTO_COMPARE
                          else buy_watch_kb(nm))
@@ -650,6 +676,7 @@ async def scenario_ozon_item(message: Message, sku: int) -> None:
                          else ozon_kb(sku))
     store.event_log(message.from_user.id, "card", platform="ozon")
     specs_text = card_data.get("characteristics") or ""
+    _trace_card("ozon", name, brand, specs_text, eff_u)
     text = await verdict.item_verdict(name, brand, rating, feedbacks, eff_u,
                                       min_u, [], rv, flags,
                                       params_text=specs_text)
@@ -702,6 +729,7 @@ async def scenario_yandex_item(message: Message, url: str) -> None:
     price_u = it.get("price_u")
     old_u = it.get("old_price_u")
     specs_text = " ".join(x for x in (brand, it.get("specs") or "") if x)
+    _trace_card("yandex", name, brand, specs_text, price_u)
 
     has_photo = await _answer_card_photo(message, it.get("photo"), name)
 
@@ -1909,12 +1937,21 @@ async def _send_compare(message, name: str,
             sem = None
     sem_k = (sem or {}).get("kind")
     sem_c = float((sem or {}).get("conf") or 0.0)
-    is_acc = cross.is_source_accessory(name)
-    if sem_k == "accessory" and sem_c >= float(
-            getattr(config, "SEMANTIC_ACC_ADD_MIN", 0.85)):
-        is_acc = True
-    is_rep = cross.is_replica(name) or (sem_k == "replica" and sem_c >= 0.7)
+    rule_acc = cross.is_source_accessory(name)
+    sem_acc = (sem_k == "accessory" and sem_c >= float(
+        getattr(config, "SEMANTIC_ACC_ADD_MIN", 0.85)))
+    is_acc = rule_acc or sem_acc
+    rule_rep = cross.is_replica(name)
+    sem_rep = (sem_k == "replica" and sem_c >= 0.7)
+    is_rep = rule_rep or sem_rep
     if is_acc:
+        _trace_reject(
+            "accessory",
+            source=("both" if (rule_acc and sem_acc)
+                    else ("rule" if rule_acc else "semantic")),
+            rule_acc=bool(rule_acc), sem_acc=bool(sem_acc),
+            sem_kind=sem_k, sem_conf=sem_c,
+            sem_min=float(getattr(config, "SEMANTIC_ACC_ADD_MIN", 0.85)))
         # Статистика сравнения пишется и для отказов (чтобы /stats не терял
         # попытки), поэтому событие логируется ДО раннего возврата.
         store.event_log(getattr(message.from_user, "id", None), "compare",
@@ -1925,6 +1962,12 @@ async def _send_compare(message, name: str,
             "на аксессуары, запчасти и карточки-картины аналоги не подбираю.")
         return
     if is_rep:
+        _trace_reject(
+            "replica",
+            source=("both" if (rule_rep and sem_rep)
+                    else ("rule" if rule_rep else "semantic")),
+            rule_rep=bool(rule_rep), sem_rep=bool(sem_rep),
+            sem_kind=sem_k, sem_conf=sem_c)
         store.event_log(getattr(message.from_user, "id", None), "compare",
                         platform=src_key)
         await message.answer(
@@ -2738,6 +2781,7 @@ def _looks_like_city(text: str) -> bool:
 
 
 async def on_text(message: Message) -> None:
+    _trace_reset()
     text = (message.text or "").strip()
     if not text:
         return

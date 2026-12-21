@@ -81,7 +81,9 @@ def _html_ok(text: str) -> bool:
 # ---------------- корпус ----------------
 
 def _expected_rule(title: str) -> str:
-    if cross.is_accessory(title):
+    # 21.12.2026: метка = решение бота для карточки-источника
+    # (cross.is_source_accessory: кабели/микрофоны/объективы — товары, A2 — отказ).
+    if cross.is_source_accessory(title):
         return "accessory"
     if cross.is_replica(title):
         return "replica"
@@ -122,7 +124,7 @@ def cmd_build_corpus(args) -> int:
 
 
 def _rule_pred(title: str) -> str:
-    if cross.is_accessory(title):
+    if cross.is_source_accessory(title):
         return "accessory"
     if cross.is_replica(title):
         return "replica"
@@ -189,10 +191,48 @@ def _kind(row, text):
     return "OTHER"
 
 
-def compute_metrics(rows, corpus_map=None):
+# 21.12.2026: шаблонные предупреждения в конце «О товаре» не имеют финальной
+# точки — это не обрыв текста. Эвристика trunc их больше не считает обрывом.
+_TRUNC_TAIL_RE = re.compile(
+    r"^(?:⚠️\s*)?(?:бренд no-name|мало отзывов|подозрительно:\s*рейтинг)",
+    re.I)
+
+
+def _has_trunc(iv: str) -> bool:
+    """Обрыв «О товаре»: последняя содержательная строка без знака конца."""
+    lines = [ln.strip() for ln in (iv or "").splitlines() if ln.strip()]
+    while lines and _TRUNC_TAIL_RE.match(lines[-1]):
+        lines.pop()
+    if not lines:
+        return False
+    # «Цена сейчас: 3 700 ₽» — законченная строка, не обрыв.
+    return lines[-1][-1] not in '.!?…»)"\'₽'
+
+
+def _card_allowed(r, items_map):
+    """Текст карточки, который LLM законно цитирует в «О товаре»."""
+    parts = []
+    it = (items_map or {}).get(r.get("key")) or {}
+    if it.get("title"):
+        parts.append(str(it["title"]))
+    if r.get("title"):
+        parts.append(str(r["title"]))
+    tr = r.get("trace") if isinstance(r.get("trace"), dict) else {}
+    card = r.get("card") or tr.get("card") or {}
+    if isinstance(card, dict):
+        for k in ("title", "brand", "params"):
+            v = card.get(k)
+            if v:
+                parts.append(str(v))
+    return "\n".join(parts)
+
+
+def compute_metrics(rows, corpus_map=None, items_map=None):
     corpus_map = corpus_map or {}
+    items_map = items_map or {}
     m = Counter()
     compare_rows = 0
+    exp_acc = 0
     for r in rows:
         reps = r.get("replies") or []
         raw = "\n".join(x.get("text") or "" for x in reps)
@@ -201,16 +241,26 @@ def compute_metrics(rows, corpus_map=None):
         if not r.get("ok"):
             m["err_rows"] += 1
         k = _kind(r, txt)
+        want = (corpus_map.get(r.get("key")) or {}).get("kind_expected")
+        if want == "accessory":
+            exp_acc += 1
         if k == "CARD_FAIL":
             m["card_fail"] += 1
         if k == "COMPARE":
             m["compare"] += 1
             compare_rows += 1
+            if want == "accessory":
+                m["accessory_leak"] += 1
         if k == "ACCESSORY_REJECT":
             m["accessory_reject"] += 1
-            want = (corpus_map.get(r.get("key")) or {}).get("kind_expected")
             if want != "accessory":
                 m["false_accessory_reject"] += 1
+            rej = r.get("reject") or (r.get("trace") or {}).get("reject") or {}
+            src = rej.get("source") if isinstance(rej, dict) else None
+            if src in ("rule", "semantic", "both"):
+                m["reject_" + src] += 1
+            else:
+                m["reject_missing_reason"] += 1
         if any(p in txt for p in INFRA_PATS):
             m["infra_fail"] += 1
         if CJK_RE.search(raw):
@@ -222,11 +272,14 @@ def compute_metrics(rows, corpus_map=None):
         if idx is not None:
             allowed = (r.get("input") or "") + "\n" + "\n".join(
                 x.get("text") or "" for x in reps[:idx])
+            extra = _card_allowed(r, items_map)
+            if extra:
+                allowed += "\n" + extra
             iv = _strip_tags(reps[idx].get("text") or "").split(
                 "О товаре", 1)[-1].strip()
             if verdict._has_artifacts(iv, allowed_text=allowed):
                 m["artifact"] += 1
-            if iv and iv[-1] not in '.!?…»)"':
+            if _has_trunc(iv):
                 m["trunc"] += 1
         for x in reps:
             t = _strip_tags(x.get("text") or "")
@@ -248,12 +301,14 @@ def compute_metrics(rows, corpus_map=None):
     out["infra_fail_rate"] = round(out.get("infra_fail", 0) / max(1, len(rows)), 4)
     out["false_accessory_rate"] = round(
         out.get("false_accessory_reject", 0) / max(1, len(rows)), 4)
+    out["accessory_leak_rate"] = round(
+        out.get("accessory_leak", 0) / max(1, exp_acc), 4)
     return out
 
 
 GATE_KEYS = ("artifact_rate", "cjk_rate", "trunc_rate", "source_flag_rate",
-             "infra_fail_rate", "false_accessory_rate", "html_bad",
-             "bad_median_label")
+             "infra_fail_rate", "false_accessory_rate", "accessory_leak_rate",
+             "html_bad", "bad_median_label")
 
 
 def cmd_results(args) -> int:
@@ -273,7 +328,15 @@ def cmd_results(args) -> int:
             corpus_map = {x["key"]: x for x in (cdata.get("items") or [])}
         except (OSError, ValueError):
             corpus_map = {}
-    met = compute_metrics(rows, corpus_map)
+    items_map = {}
+    if getattr(args, "items", ""):
+        try:
+            idata = json.load(io.open(args.items, encoding="utf-8"))
+            items_map = {x["key"]: x for x in (idata.get("items") or [])
+                         if x.get("key")}
+        except (OSError, ValueError):
+            items_map = {}
+    met = compute_metrics(rows, corpus_map, items_map)
     print(json.dumps(met, ensure_ascii=False, indent=1))
     if args.out:
         with io.open(args.out, "w", encoding="utf-8") as fo:
@@ -283,6 +346,8 @@ def cmd_results(args) -> int:
         base = json.load(io.open(args.baseline, encoding="utf-8"))
         fails = []
         for k in GATE_KEYS:
+            if isinstance(base, dict) and k not in base:
+                continue
             b, n = base.get(k, 0), met.get(k, 0)
             if isinstance(b, float) or isinstance(n, float):
                 tol = 0.01
@@ -321,6 +386,8 @@ def main() -> int:
     r = sub.add_parser("results")
     r.add_argument("results")
     r.add_argument("--corpus", default="")
+    r.add_argument("--items", default="",
+                   help="probe_items.json: названия карточек для artifact")
     r.add_argument("--baseline", default="")
     r.add_argument("--out", default="")
     r.set_defaults(func=cmd_results)

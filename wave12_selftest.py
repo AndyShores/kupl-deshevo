@@ -311,6 +311,10 @@ check("источник-ремешок для Huawei watch — товар",
           "Кожанный ремешок 18мм для Huawei watch gt 4, Galaxy Watch белый"), False)
 check("чехол для микрофона по-прежнему аксессуар",
       strategies.is_accessory("Чехол для микрофона"), True)
+for _t in ("Беспроводная зарядка Nillkin Magic Disk 3, черный",
+           "Магнитная беспроводная зарядка для iPhone. MagSafe 3"):
+    check("A2 беспроводная зарядка без «для» — отказ: " + _t[:34],
+          strategies.is_source_accessory(_t), True)
 check("сумка для фотоаппарата по-прежнему аксессуар",
       strategies.is_accessory("Сумка для фотоаппарата компактная с перегородкой"), True)
 check("semantic prompt: микрофон/объектив — товары p, фотосумка — a",

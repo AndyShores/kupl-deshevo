@@ -2934,7 +2934,7 @@
    "cat": "watchstrap",
    "title": "Ремешок для часов кожаный 20мм коричневый крокодил",
    "input": "https://www.ozon.ru/product/1677802054/",
-   "kind_expected": "product"
+   "kind_expected": "accessory"
   },
   {
    "key": "item|ozon|waterdispenser|1",
@@ -5982,7 +5982,7 @@
    "cat": "watchstrap",
    "title": "Ремешок для часов кожаный смарт черный",
    "input": "https://www.wildberries.ru/catalog/214986156/detail.aspx",
-   "kind_expected": "product"
+   "kind_expected": "accessory"
   },
   {
    "key": "item|wb|waterdispenser|1",
@@ -8838,7 +8838,7 @@
    "cat": "watchstrap",
    "title": "COMMOCиликоновый ремешок Commo Flex Band, совместимый с Apple Watch, 38/40/41/42mm, Лавандовый",
    "input": "https://market.yandex.ru/card/commo-flex-band-384041mm-lavandovyy/4619196864",
-   "kind_expected": "product"
+   "kind_expected": "accessory"
   },
   {
    "key": "item|ym|waterdispenser|1",

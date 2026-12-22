@@ -303,6 +303,14 @@ CREATE TABLE IF NOT EXISTS offers_cache(
     ts REAL NOT NULL,
     payload_json TEXT
 );
+-- S1 (22.12.2026): кэш вердиктов мэтчинга «тот же товар» — ключ включает
+-- канон-тайтлы пары + версию промпта/порогов, вердикт same/other, TTL
+-- MATCH_CACHE_TTL_DAYS (по умолчанию 7 дней).
+CREATE TABLE IF NOT EXISTS match_cache(
+    key TEXT PRIMARY KEY,
+    verdict TEXT,
+    ts REAL
+);
 CREATE TABLE IF NOT EXISTS stage_timings(
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     ts REAL NOT NULL,
@@ -333,11 +341,79 @@ CREATE TABLE IF NOT EXISTS day_stats(
 """
 
 
+_con: sqlite3.Connection | None = None
+_con_path: str | None = None
+
+
+class _ConnProxy:
+    """Обёртка над общим соединением: каждый вызов сериализуется через
+    _lock (RLock), close() — no-op (реальное закрытие — close_db()).
+    Так один conn безопасен для потоков демона, бота и веб-панели."""
+
+    __slots__ = ("_con",)
+
+    def __init__(self, con: sqlite3.Connection) -> None:
+        self._con = con
+
+    def execute(self, *a, **k):
+        with _lock:
+            return self._con.execute(*a, **k)
+
+    def executemany(self, *a, **k):
+        with _lock:
+            return self._con.executemany(*a, **k)
+
+    def executescript(self, *a, **k):
+        with _lock:
+            return self._con.executescript(*a, **k)
+
+    def commit(self):
+        with _lock:
+            return self._con.commit()
+
+    def rollback(self):
+        with _lock:
+            return self._con.rollback()
+
+    def close(self) -> None:
+        return None
+
+    def __getattr__(self, name):
+        return getattr(self._con, name)
+
+
 def db() -> sqlite3.Connection:
-    """Отдельное соединение на поток; расхлебывает конкурентность демона и бота."""
-    con = sqlite3.connect(str(config.DB_FILE), timeout=15)
-    con.execute("PRAGMA journal_mode=WAL")
-    return con
+    """Одно общее соединение на процесс (WAL, timeout=15,
+    check_same_thread=False); конкурентность расхлёбывает _lock (RLock).
+    При смене config.DB_FILE (тесты: временная SQLite) старое соединение
+    закрывается и открывается новое — как при per-call db() в wave S1."""
+    global _con, _con_path
+    path = str(config.DB_FILE)
+    with _lock:
+        if _con is None or _con_path != path:
+            if _con is not None:
+                try:
+                    _con.close()
+                except sqlite3.Error:
+                    pass
+            con = sqlite3.connect(path, timeout=15, check_same_thread=False)
+            con.execute("PRAGMA journal_mode=WAL")
+            _con = con
+            _con_path = path
+        return _ConnProxy(_con)
+
+
+def close_db() -> None:
+    """Закрыть общее соединение (хук выхода). Идемпотентно, не бросает."""
+    global _con, _con_path
+    with _lock:
+        if _con is not None:
+            try:
+                _con.close()
+            except sqlite3.Error:
+                pass
+            _con = None
+            _con_path = None
 
 
 def _watch_dict(keys, r) -> dict:
@@ -618,6 +694,58 @@ def offers_cache_clear() -> int:
             con.close()
     except Exception:  # noqa: BLE001
         return 0
+
+
+# ---------------- S1 (22.12.2026): кэш вердиктов мэтчинга ----------------
+
+def match_cache_get(key: str) -> str | None:
+    """Вердикт мэтчинга пары ('same'/'other'), если запись моложе TTL
+    (MATCH_CACHE_TTL_DAYS, по умолчанию 7 дней); None — промах/просрочка.
+    Не бросает исключений."""
+    if not key:
+        return None
+    try:
+        ttl = int(getattr(config, "MATCH_CACHE_TTL_DAYS", 7)) * 86400
+    except (TypeError, ValueError):
+        ttl = 7 * 86400
+    try:
+        con = db()
+        try:
+            row = con.execute(
+                "SELECT ts, verdict FROM match_cache WHERE key=?",
+                (str(key),)).fetchone()
+        finally:
+            con.close()
+    except Exception:  # noqa: BLE001
+        return None
+    if not row:
+        return None
+    try:
+        if time.time() - float(row[0]) > ttl:
+            return None
+    except (TypeError, ValueError):
+        return None
+    v = str(row[1] or "")
+    return v if v in ("same", "other") else None
+
+
+def match_cache_set(key: str, verdict: str) -> None:
+    """Сохранить вердикт мэтчинга пары ('same'/'other'). Не бросает."""
+    if not key or str(verdict) not in ("same", "other"):
+        return
+    try:
+        con = db()
+        try:
+            con.execute(
+                "INSERT INTO match_cache(key, verdict, ts) VALUES(?,?,?) "
+                "ON CONFLICT(key) DO UPDATE SET verdict=excluded.verdict, "
+                "ts=excluded.ts",
+                (str(key), str(verdict), time.time()))
+            con.commit()
+        finally:
+            con.close()
+    except Exception:  # noqa: BLE001
+        pass
 
 
 # ---------------- история цен ----------------
@@ -2073,7 +2201,7 @@ def prune_caches(keep_days: int | None = None) -> int:
         "reviews_cache", "ozon_card_cache", "ozon_sellers_cache",
         "ozon_reviews_cache", "ozon_search_cache", "avito_item_cache",
         "avito_search_cache", "yandex_item_cache", "yandex_search_cache",
-        "takprodam_cache", "offers_cache")
+        "takprodam_cache", "offers_cache", "match_cache")
     total = 0
     try:
         con = db()

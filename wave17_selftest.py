@@ -302,6 +302,7 @@ try:
     config.WATCH_NEAR_MULT = 2.0
     config.WATCH_NEAR_INTERVAL_S = 600
     store.watch_update(U1, 734458915, 250000)  # 250k <= 150k*2 → около цели
+    bot._watch_near_rebuild()  # S7: флаг читается из in-memory dict
     check("_watch_near_interval: около цели опрос чаще",
           bot._watch_near_interval() == 600,
           bot._watch_near_interval())

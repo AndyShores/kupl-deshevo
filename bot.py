@@ -2813,9 +2813,13 @@ async def _send_compare(message, name: str,
     if _degraded:
         _pnames = {"wb": "Wildberries", "ozon": "Ozon", "avito": "Авито",
                    "yandex": "Яндекс Маркет"}
+        # S3-UI (22.12.2026): meta["stale"] из S1 cross.py — сравнение
+        # собрано из кэша, площадка не отвечает.
+        _stale_note = (" (кэш, площадка не отвечает)"
+                       if offers_meta.get("stale") else "")
         head.append("⚠️ Не ответили: " + ", ".join(
             _pnames.get(x, x) for x in _degraded)
-            + " — сравнение по остальным площадкам.")
+            + " — сравнение по остальным площадкам." + _stale_note)
     best: dict | None = None
     eff_best: dict | None = None  # для кнопок: дубликат из карточки тоже кандидат
     t_verdict = time.monotonic()
@@ -3948,26 +3952,53 @@ def _target_hit(w: dict, price_u) -> bool:
         return False
 
 
+_WATCH_NEAR_FLAGS: dict[int, bool] = {}
+
+
+def _watch_near_check(tgt, last, mult: float) -> bool:
+    """Флаг «подписка около цели»: last <= target * WATCH_NEAR_MULT."""
+    try:
+        return bool(tgt and last and int(last) <= int(tgt) * mult)
+    except (TypeError, ValueError):
+        return False
+
+
+def _watch_near_rebuild() -> None:
+    """Пересобрать in-memory флаг nm->bool из таблиц подписок (при старте)."""
+    _WATCH_NEAR_FLAGS.clear()
+    mult = float(getattr(config, "WATCH_NEAR_MULT", 2.0))
+    for fn in ("watch_list", "ozon_watch_list", "avito_watch_list",
+               "yandex_watch_list"):
+        try:
+            rows = getattr(store, fn)() or []
+        except Exception:  # noqa: BLE001
+            continue
+        for w in rows:
+            key = (w.get("nm") or w.get("sku") or w.get("item_id"))
+            if key is None:
+                continue
+            # один nm может подписан у нескольких юзеров — флаг «около цели»
+            # держим как ИЛИ по всем подпискам с этим ключом.
+            _WATCH_NEAR_FLAGS[int(key)] = (
+                _WATCH_NEAR_FLAGS.get(int(key), False)
+                or _watch_near_check(
+                    w.get("target_price_u"),
+                    w.get("last_price_u") or w.get("base_price_u"),
+                    mult))
+
+
 def _watch_near_interval() -> int:
-    """P1: чаще опрашивать подписки около цели (WATCH_NEAR_*)."""
+    """P1: чаще опрашивать подписки около цели (WATCH_NEAR_*).
+    Читает in-memory флаг _WATCH_NEAR_FLAGS (пересобирается при старте
+    и обновляется там, где записывается цена подписки)."""
     base = int(getattr(config, "WATCH_INTERVAL_SEC", 1800))
     near_s = int(getattr(config, "WATCH_NEAR_INTERVAL_S", 600))
     mult = float(getattr(config, "WATCH_NEAR_MULT", 2.0))
     if near_s <= 0 or near_s >= base or mult <= 0:
         return base
     try:
-        rows = []
-        for fn in ("watch_list", "ozon_watch_list", "avito_watch_list",
-                   "yandex_watch_list"):
-            try:
-                rows.extend(getattr(store, fn)() or [])
-            except Exception:  # noqa: BLE001
-                pass
-        for w in rows:
-            tgt = w.get("target_price_u")
-            last = w.get("last_price_u") or w.get("base_price_u")
-            if tgt and last and int(last) <= int(tgt) * mult:
-                return near_s
+        if any(_WATCH_NEAR_FLAGS.values()):
+            return near_s
     except Exception:  # noqa: BLE001
         pass
     return base
@@ -4104,147 +4135,231 @@ async def feedback_review_loop(bot: Bot) -> None:
         await asyncio.sleep(interval)
 
 
+async def maintenance_loop() -> None:
+    """S6 (22.12.2026): ежечасное техобслуживание — чистка кэшей, сводка
+    вчерашних событий, wal_checkpoint(TRUNCATE). Одна строка лога за прогон;
+    сбой не роняет задачу."""
+    interval = max(600, int(getattr(config, "MAINTENANCE_INTERVAL_S", 3600)))
+    while True:
+        try:
+            removed = store.prune_caches(config.CACHE_KEEP_DAYS)
+            store.day_stats_rollup(1)  # вчера + сегодня
+            store.db().execute("PRAGMA wal_checkpoint(TRUNCATE)")
+            log.info("maintenance: caches pruned=%d, rollup+checkpoint done",
+                     removed)
+        except Exception as e:  # noqa: BLE001
+            log.warning("maintenance: %s", e)
+        await asyncio.sleep(interval)
+
+
+# S4 (22.12.2026): конкурентный опрос подписок — семафор(5) на площадку
+# ограничивает параллелизм, pacing-lock гарантирует зазор >=1.0 с между
+# стартами соседних запросов к одному хосту.
+_watch_sems: dict[str, asyncio.Semaphore] = {}
+_watch_pacing: dict[str, asyncio.Lock] = {}
+_watch_last_ts: dict[str, float] = {}
+
+
+def _watch_sem(platform: str) -> asyncio.Semaphore:
+    return _watch_sems.setdefault(platform, asyncio.Semaphore(5))
+
+
+def _watch_pace(platform: str) -> asyncio.Lock:
+    return _watch_pacing.setdefault(platform, asyncio.Lock())
+
+
+async def _watch_paced(platform: str, fn, min_gap: float = 1.0):
+    """Один запрос к хосту площадки: внутри семафора, со зазором min_gap
+    между последовательными старта́ми запросов к тому же хосту."""
+    async with _watch_sem(platform):
+        async with _watch_pace(platform):
+            now = time.monotonic()
+            last = _watch_last_ts.get(platform)
+            if last is not None:
+                wait = min_gap - (now - last)
+                if wait > 0:
+                    await asyncio.sleep(wait)
+            _watch_last_ts[platform] = time.monotonic()
+        return await fn()
+
+
 async def watch_loop(bot: Bot) -> None:
     await asyncio.sleep(60)  # прогреться
     while True:
         pending: dict = {}
-        try:
-            for w in store.watch_list():
-                nm = w["nm"]
+        mult = float(getattr(config, "WATCH_NEAR_MULT", 2.0))
+
+        # S4: каждая площадка опрашивается своим gather — ошибки одного
+        # товара не роняют остальные (return_exceptions), запросы к хосту
+        # идут через _watch_paced (семафор 5 + зазор >=1.0 с).
+        async def _wb_item(w: dict) -> None:
+            nm = w["nm"]
+            try:
+                card_data, _ = await _watch_paced(
+                    "wb", lambda: wb_api.card(nm))
+            except wb_api.WbError:
+                return
+            price_u = _pick_price(nm, card_data)
+            if not price_u:
                 try:
-                    card_data, _ = await wb_api.card(nm)
+                    price_u = await find_live_price(
+                        nm, (card_data or {}).get("name"))
                 except wb_api.WbError:
-                    continue
-                price_u = _pick_price(nm, card_data)
-                if not price_u:
-                    try:
-                        price_u = await find_live_price(
-                            nm, (card_data or {}).get("name"))
-                    except wb_api.WbError:
-                        pass
-                if not price_u:
-                    continue
-                store.record_price(nm, price_u, None)
-                base = w["base_price_u"] or price_u
-                pct = _sub_threshold_pct(w["user_id"], w.get("drop_pct"))
-                if _watch_should_notify(price_u, base, pct):
-                    diff = round((1 - price_u / base) * 100)
-                    name = (card_data or {}).get("name") or f"Товар {nm}"
-                    _watch_batch_put(pending, w["user_id"],
-                        f"📉 Дешевле на {diff}% (порог {_fmt_pct(pct)}%)!\n"
-                        f"{esc(name[:60])}\n"
-                        f"Было (твоя база): {money(base)} → стало: "
-                        f"<b>{money(price_u)}</b>", buy_kb(nm))
-                if _target_hit(w, price_u):
-                    name = (card_data or {}).get("name") or f"Товар {nm}"
-                    _watch_batch_put(pending, w["user_id"],
-                        f"🎯 Цель достигнута: {money(price_u)} "
-                        f"(цель {money(w.get('target_price_u'))})!\n"
-                        f"{esc(name[:60])}", buy_kb(nm))
-                store.watch_update(w["user_id"], nm, price_u)
-                await asyncio.sleep(2)
+                    pass
+            if not price_u:
+                return
+            store.record_price(nm, price_u, None)
+            _WATCH_NEAR_FLAGS[nm] = (
+                _WATCH_NEAR_FLAGS.get(nm, False)
+                or _watch_near_check(w.get("target_price_u"), price_u,
+                                     mult))
+            base = w["base_price_u"] or price_u
+            pct = _sub_threshold_pct(w["user_id"], w.get("drop_pct"))
+            if _watch_should_notify(price_u, base, pct):
+                diff = round((1 - price_u / base) * 100)
+                name = (card_data or {}).get("name") or f"Товар {nm}"
+                _watch_batch_put(pending, w["user_id"],
+                    f"📉 Дешевле на {diff}% (порог {_fmt_pct(pct)}%)!\n"
+                    f"{esc(name[:60])}\n"
+                    f"Было (твоя база): {money(base)} → стало: "
+                    f"<b>{money(price_u)}</b>", buy_kb(nm))
+            if _target_hit(w, price_u):
+                name = (card_data or {}).get("name") or f"Товар {nm}"
+                _watch_batch_put(pending, w["user_id"],
+                    f"🎯 Цель достигнута: {money(price_u)} "
+                    f"(цель {money(w.get('target_price_u'))})!\n"
+                    f"{esc(name[:60])}", buy_kb(nm))
+            store.watch_update(w["user_id"], nm, price_u)
 
+        async def _ozon_item(w: dict) -> None:
+            sku = w["sku"]
+            try:
+                card_data = await _watch_paced(
+                    "ozon", lambda: ozon_api.card(sku, force=True))
+            except ozon_api.OzonError:
+                return
+            price_u = (card_data.get("price_u")
+                       or card_data.get("card_price_u"))
+            if not price_u:
+                return
+            _WATCH_NEAR_FLAGS[sku] = (
+                _WATCH_NEAR_FLAGS.get(sku, False)
+                or _watch_near_check(w.get("target_price_u"), price_u,
+                                     mult))
+            base = w["base_price_u"] or price_u
+            pct = _sub_threshold_pct(w["user_id"], w.get("drop_pct"))
+            if _watch_should_notify(price_u, base, pct):
+                diff = round((1 - price_u / base) * 100)
+                _watch_batch_put(pending, w["user_id"],
+                    f"📉 Дешевле на {diff}% на Ozon (порог {_fmt_pct(pct)}%)!\n"
+                    f"{esc((card_data.get('name') or f'Ozon {sku}')[:60])}\n"
+                    f"Было (твоя база): {money(base)} → стало: "
+                    f"<b>{money(price_u)}</b>",
+                    InlineKeyboardMarkup(inline_keyboard=[[
+                        InlineKeyboardButton(text="🛒 Купить на Ozon",
+                                             url=ozon_url(sku))]]))
+            if _target_hit(w, price_u):
+                _watch_batch_put(pending, w["user_id"],
+                    f"🎯 Цель достигнута на Ozon: {money(price_u)} "
+                    f"(цель {money(w.get('target_price_u'))})!\n"
+                    f"{esc((card_data.get('name') or f'Ozon {sku}')[:60])}",
+                    InlineKeyboardMarkup(inline_keyboard=[[
+                        InlineKeyboardButton(text="🛒 Купить на Ozon",
+                                             url=ozon_url(sku))]]))
+            store.ozon_watch_update(w["user_id"], sku, price_u)
+
+        async def _avito_item(w: dict) -> None:
+            try:
+                it = await _watch_paced(
+                    "avito", lambda: avito_api.item(w["url"], force=True))
+            except avito_api.AvitoError:
+                return
+            price_u = it.get("price_u")
+            if not price_u:
+                return
+            _WATCH_NEAR_FLAGS[w["item_id"]] = (
+                _WATCH_NEAR_FLAGS.get(w["item_id"], False)
+                or _watch_near_check(w.get("target_price_u"), price_u,
+                                     mult))
+            base = w["base_price_u"] or price_u
+            pct = _sub_threshold_pct(w["user_id"], w.get("drop_pct"))
+            if _watch_should_notify(price_u, base, pct):
+                diff = round((1 - price_u / base) * 100)
+                _watch_batch_put(pending, w["user_id"],
+                    f"📉 Дешевле на {diff}% на Авито (порог {_fmt_pct(pct)}%)!\n"
+                    f"{esc((it.get('title') or 'Объявление')[:60])}\n"
+                    f"Было (твоя база): {money(base)} → стало: "
+                    f"<b>{money(price_u)}</b>",
+                    InlineKeyboardMarkup(inline_keyboard=[[
+                        InlineKeyboardButton(
+                            text="🛒 Открыть на Авито", url=w["url"])]]))
+            if _target_hit(w, price_u):
+                _watch_batch_put(pending, w["user_id"],
+                    f"🎯 Цель достигнута на Авито: {money(price_u)} "
+                    f"(цель {money(w.get('target_price_u'))})!\n"
+                    f"{esc((it.get('title') or 'Объявление')[:60])}",
+                    InlineKeyboardMarkup(inline_keyboard=[[
+                        InlineKeyboardButton(
+                            text="🛒 Открыть на Авито", url=w["url"])]]))
+            store.avito_watch_update(w["user_id"], w["item_id"], price_u)
+
+        async def _yandex_item(w: dict) -> None:
+            try:
+                it = await _watch_paced(
+                    "yandex", lambda: yandex_api.item(w["url"], force=True))
+            except yandex_api.YandexError:
+                return
+            price_u = it.get("price_u")
+            if not price_u:
+                return
+            _WATCH_NEAR_FLAGS[w["item_id"]] = (
+                _WATCH_NEAR_FLAGS.get(w["item_id"], False)
+                or _watch_near_check(w.get("target_price_u"), price_u,
+                                     mult))
+            base = w["base_price_u"] or price_u
+            pct = _sub_threshold_pct(w["user_id"], w.get("drop_pct"))
+            if _watch_should_notify(price_u, base, pct):
+                diff = round((1 - price_u / base) * 100)
+                _watch_batch_put(pending, w["user_id"],
+                    f"📉 Дешевле на {diff}% на Яндекс Маркете "
+                    f"(порог {_fmt_pct(pct)}%)!\n"
+                    f"{esc((it.get('title') or 'Товар')[:60])}\n"
+                    f"Было (твоя база): {money(base)} → стало: "
+                    f"<b>{money(price_u)}</b>",
+                    InlineKeyboardMarkup(inline_keyboard=[[
+                        InlineKeyboardButton(
+                            text="🛒 Открыть на Яндекс Маркете",
+                            url=w["url"])]]))
+            if _target_hit(w, price_u):
+                _watch_batch_put(pending, w["user_id"],
+                    f"🎯 Цель достигнута на Яндекс Маркете: "
+                    f"{money(price_u)} (цель "
+                    f"{money(w.get('target_price_u'))})!\n"
+                    f"{esc((it.get('title') or 'Товар')[:60])}",
+                    InlineKeyboardMarkup(inline_keyboard=[[
+                        InlineKeyboardButton(
+                            text="🛒 Открыть на Яндекс Маркете",
+                            url=w["url"])]]))
+            store.yandex_watch_update(w["user_id"], w["item_id"], price_u)
+
+        async def _run_platform(platform: str, items: list, fetch) -> None:
+            results = await asyncio.gather(
+                *[fetch(w) for w in items], return_exceptions=True)
+            for w, res in zip(items, results):
+                if isinstance(res, BaseException):
+                    log.warning("watch %s %s: %s", platform,
+                                w.get("nm") or w.get("sku")
+                                or w.get("item_id"), res)
+
+        try:
+            await _run_platform("wb", store.watch_list(), _wb_item)
             # Ozon-подписки проверяем через браузерный релей
-            for w in store.ozon_watch_list():
-                sku = w["sku"]
-                try:
-                    card_data = await ozon_api.card(sku, force=True)
-                except ozon_api.OzonError:
-                    continue
-                price_u = (card_data.get("price_u")
-                           or card_data.get("card_price_u"))
-                if not price_u:
-                    continue
-                base = w["base_price_u"] or price_u
-                pct = _sub_threshold_pct(w["user_id"], w.get("drop_pct"))
-                if _watch_should_notify(price_u, base, pct):
-                    diff = round((1 - price_u / base) * 100)
-                    _watch_batch_put(pending, w["user_id"],
-                        f"📉 Дешевле на {diff}% на Ozon (порог {_fmt_pct(pct)}%)!\n"
-                        f"{esc((card_data.get('name') or f'Ozon {sku}')[:60])}\n"
-                        f"Было (твоя база): {money(base)} → стало: "
-                        f"<b>{money(price_u)}</b>",
-                        InlineKeyboardMarkup(inline_keyboard=[[
-                            InlineKeyboardButton(text="🛒 Купить на Ozon",
-                                                 url=ozon_url(sku))]]))
-                if _target_hit(w, price_u):
-                    _watch_batch_put(pending, w["user_id"],
-                        f"🎯 Цель достигнута на Ozon: {money(price_u)} "
-                        f"(цель {money(w.get('target_price_u'))})!\n"
-                        f"{esc((card_data.get('name') or f'Ozon {sku}')[:60])}",
-                        InlineKeyboardMarkup(inline_keyboard=[[
-                            InlineKeyboardButton(text="🛒 Купить на Ozon",
-                                                 url=ozon_url(sku))]]))
-                store.ozon_watch_update(w["user_id"], sku, price_u)
-                await asyncio.sleep(3)
-
+            await _run_platform("ozon", store.ozon_watch_list(), _ozon_item)
             # Авито-подписки: следим за ценой объявления
-            for w in store.avito_watch_list():
-                try:
-                    it = await avito_api.item(w["url"], force=True)
-                except avito_api.AvitoError:
-                    continue
-                price_u = it.get("price_u")
-                if not price_u:
-                    continue
-                base = w["base_price_u"] or price_u
-                pct = _sub_threshold_pct(w["user_id"], w.get("drop_pct"))
-                if _watch_should_notify(price_u, base, pct):
-                    diff = round((1 - price_u / base) * 100)
-                    _watch_batch_put(pending, w["user_id"],
-                        f"📉 Дешевле на {diff}% на Авито (порог {_fmt_pct(pct)}%)!\n"
-                        f"{esc((it.get('title') or 'Объявление')[:60])}\n"
-                        f"Было (твоя база): {money(base)} → стало: "
-                        f"<b>{money(price_u)}</b>",
-                        InlineKeyboardMarkup(inline_keyboard=[[
-                            InlineKeyboardButton(
-                                text="🛒 Открыть на Авито", url=w["url"])]]))
-                if _target_hit(w, price_u):
-                    _watch_batch_put(pending, w["user_id"],
-                        f"🎯 Цель достигнута на Авито: {money(price_u)} "
-                        f"(цель {money(w.get('target_price_u'))})!\n"
-                        f"{esc((it.get('title') or 'Объявление')[:60])}",
-                        InlineKeyboardMarkup(inline_keyboard=[[
-                            InlineKeyboardButton(
-                                text="🛒 Открыть на Авито", url=w["url"])]]))
-                store.avito_watch_update(w["user_id"], w["item_id"], price_u)
-                await asyncio.sleep(2)
-
+            await _run_platform("avito", store.avito_watch_list(), _avito_item)
             # Яндекс-подписки: карточки Маркета
-            for w in store.yandex_watch_list():
-                try:
-                    it = await yandex_api.item(w["url"], force=True)
-                except yandex_api.YandexError:
-                    continue
-                price_u = it.get("price_u")
-                if not price_u:
-                    continue
-                base = w["base_price_u"] or price_u
-                pct = _sub_threshold_pct(w["user_id"], w.get("drop_pct"))
-                if _watch_should_notify(price_u, base, pct):
-                    diff = round((1 - price_u / base) * 100)
-                    _watch_batch_put(pending, w["user_id"],
-                        f"📉 Дешевле на {diff}% на Яндекс Маркете "
-                        f"(порог {_fmt_pct(pct)}%)!\n"
-                        f"{esc((it.get('title') or 'Товар')[:60])}\n"
-                        f"Было (твоя база): {money(base)} → стало: "
-                        f"<b>{money(price_u)}</b>",
-                        InlineKeyboardMarkup(inline_keyboard=[[
-                            InlineKeyboardButton(
-                                text="🛒 Открыть на Яндекс Маркете",
-                                url=w["url"])]]))
-                if _target_hit(w, price_u):
-                    _watch_batch_put(pending, w["user_id"],
-                        f"🎯 Цель достигнута на Яндекс Маркете: "
-                        f"{money(price_u)} (цель "
-                        f"{money(w.get('target_price_u'))})!\n"
-                        f"{esc((it.get('title') or 'Товар')[:60])}",
-                        InlineKeyboardMarkup(inline_keyboard=[[
-                            InlineKeyboardButton(
-                                text="🛒 Открыть на Яндекс Маркете",
-                                url=w["url"])]]))
-                store.yandex_watch_update(w["user_id"], w["item_id"], price_u)
-                await asyncio.sleep(2)
+            await _run_platform("yandex", store.yandex_watch_list(),
+                                _yandex_item)
         except Exception as e:
             log.error("watch_loop: %s", e)
         try:
@@ -4360,6 +4475,7 @@ async def main() -> None:
     store.init_db()
     rtsettings.apply_overrides()  # настройки из веб-панели (БД) → config
     store.prune_events(config.EVENTS_KEEP_DAYS)
+    _watch_near_rebuild()  # S7: in-memory флаг nm->bool из таблиц подписок
     try:
         store.day_stats_rollup()
         store.prune_caches(config.CACHE_KEEP_DAYS)
@@ -4424,7 +4540,8 @@ async def main() -> None:
     await apply_bot_profile(bot)
     task = asyncio.create_task(watch_loop(bot))
     extra_tasks = [asyncio.create_task(digest_loop(bot)),
-                   asyncio.create_task(feedback_review_loop(bot))]
+                   asyncio.create_task(feedback_review_loop(bot)),
+                   asyncio.create_task(maintenance_loop())]  # S6
     # Веб-панель администратора (аналитика, настройки, провайдеры LLM):
     # отдельная фоновая задача; сбой запуска не должен ронять бота.
     web_runner = None

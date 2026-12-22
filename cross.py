@@ -2773,6 +2773,13 @@ async def offers(title: str, source: dict | None = None,
     PLATFORM_TIMEOUT_S; use_cache=True включает кэш офферов
     (concept+город+источник, force=True — обход кэша); meta (если передан)
     получает meta["degraded"] — список недоступных площадок.
+
+    S3 (22.12.2026): частичные результаты тоже кэшируются (список
+    деградировавших площадок хранится в payload). Если свежая запись
+    протухла, но есть устаревшая (возраст <= 3x TTL) и все площадки,
+    которых в ней не хватало, сейчас недоступны (breaker открыт или они
+    в последнем деградированном наборе) — отдаётся устаревший кэш с
+    meta["stale"]=True и meta["degraded"].
     """
     global _last_degraded
     q_wb = query_for(title, platform="wb")
@@ -2800,12 +2807,30 @@ async def offers(title: str, source: dict | None = None,
                                   "Wildberries отдал слишком мало результатов — "
                                   "не могу честно сравнить. Попробуй чуть позже.")
                 if meta is not None:
-                    meta["degraded"] = []
+                    # S3: частичная запись может лежать в кэше — честно
+                    # отдаём её degraded-список.
+                    meta["degraded"] = [str(x) for x in
+                                        (pl.get("degraded") or [])]
                     meta["cached"] = True
-                _last_degraded = []
+                _last_degraded = [str(x) for x in
+                                  (pl.get("degraded") or [])]
                 return list(pl.get("offers") or [])
+            elif (age <= 3 * ttl and not pl.get("refusal")
+                    and list(pl.get("degraded") or [])):
+                # S3: запись протухла, но устаревшая ещё годна (<= 3x TTL).
+                # Отдаём её, если все площадки, которых в ней не хватало,
+                # сейчас недоступны — свежий сбор всё равно даст деградацию.
+                stale_deg = [str(x) for x in (pl.get("degraded") or [])]
+                if all(_breaker_open(p) or p in _last_degraded
+                       for p in stale_deg):
+                    if meta is not None:
+                        meta["degraded"] = stale_deg
+                        meta["cached"] = True
+                        meta["stale"] = True
+                    _last_degraded = stale_deg
+                    return list(pl.get("offers") or [])
 
-    timeout = float(getattr(config, "PLATFORM_TIMEOUT_S", 45) or 45)
+    timeout = float(getattr(config, "PLATFORM_TIMEOUT_S", 25) or 25)
 
     async def _run(coro):
         try:
@@ -2860,9 +2885,12 @@ async def offers(title: str, source: dict | None = None,
     if meta is not None:
         meta["degraded"] = degraded
         meta["cached"] = False
-    if use_cache and ck and not degraded:
+    if use_cache and ck:
         try:
-            store_offers_cache_set(ck, {"neg": not items, "offers": items})
+            # S3: частичные результаты тоже кэшируются — degraded-список
+            # хранится в payload для последующего serve-stale.
+            store_offers_cache_set(ck, {"neg": not items, "offers": items,
+                                        "degraded": degraded})
         except Exception:  # noqa: BLE001
             pass
     return items

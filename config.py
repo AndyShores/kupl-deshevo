@@ -293,6 +293,8 @@ SEMANTIC_ENABLED = os.getenv("SEMANTIC_ENABLED", "1").strip().lower() not in (
 SEMANTIC_TIMEOUT = float(os.getenv("SEMANTIC_TIMEOUT", "25"))
 SEMANTIC_CARD_TTL_DAYS = int(os.getenv("SEMANTIC_CARD_TTL_DAYS", "120"))
 SEMANTIC_DECISION_TTL_DAYS = int(os.getenv("SEMANTIC_DECISION_TTL_DAYS", "180"))
+# S1 (22.12.2026): кэш вердиктов мэтчинга «тот же товар» (match_cache), дней.
+MATCH_CACHE_TTL_DAYS = int(os.getenv("MATCH_CACHE_TTL_DAYS", "7"))
 # Максимум названий в одном запросе извлечения карточек.
 SEMANTIC_BATCH_MAX = int(os.getenv("SEMANTIC_BATCH_MAX", "4"))
 # Порог уверенности, при котором семантика дополнительно ставит отказ
@@ -385,7 +387,9 @@ EVENTS_KEEP_DAYS = int(os.getenv("EVENTS_KEEP_DAYS", "90"))
 OFFERS_CACHE_TTL_S = int(os.getenv("OFFERS_CACHE_TTL_S", "600"))
 OFFERS_NEG_TTL_S = int(os.getenv("OFFERS_NEG_TTL_S", "120"))
 # Таймаут одной площадки в параллельном сборе офферов, сек.
-PLATFORM_TIMEOUT_S = float(os.getenv("PLATFORM_TIMEOUT_S", "45"))
+# S1 (22.12.2026): снижен 45 → 25 — медленные площадки режутся раньше,
+# а недостающие данные добираются устаревшим кэшем (см. cross.offers).
+PLATFORM_TIMEOUT_S = float(os.getenv("PLATFORM_TIMEOUT_S", "25"))
 # Circuit breaker площадок: N подряд отказов → пауза cooldown сек.
 PLATFORM_BREAKER_FAILS = int(os.getenv("PLATFORM_BREAKER_FAILS", "3"))
 PLATFORM_BREAKER_COOLDOWN_S = int(os.getenv("PLATFORM_BREAKER_COOLDOWN_S", "600"))

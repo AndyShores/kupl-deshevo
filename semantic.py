@@ -201,6 +201,37 @@ def pair_key(title_a: str, title_b: str) -> str:
     return "pair:" + _h(a + "||" + b)
 
 
+# S1 (22.12.2026): версия порогов мэтчинга — часть ключа match_cache;
+# менять при пересмотре порогов сравнения (старые записи кэша
+# автоматически становятся невалидными — ключ другой).
+_THRESHOLDS_VERSION = "2026-12-22-1"
+
+
+def match_key(name: str, cand_title: str) -> str:
+    """S1: ключ кэша вердикта мэтчинга пары: канон-тайтлы источника и
+    кандидата + версия промпта + версия порогов."""
+    a, b = norm_title(name), norm_title(cand_title)
+    return "mc:" + _h(a + "|" + b + "|" + _PROMPT_VERSION
+                      + "|" + _THRESHOLDS_VERSION)
+
+
+def _match_cache_verdict(name: str, cand_title: str) -> str | None:
+    """S1: закэшированный вердикт пары ('same'/'other') или None (промах)."""
+    try:
+        return store.match_cache_get(match_key(name, cand_title))
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _match_cache_store(name: str, cand_title: str, same: bool) -> None:
+    """S1: сохранить вердикт пары в кэш мэтчинга."""
+    try:
+        store.match_cache_set(match_key(name, cand_title),
+                              "same" if same else "other")
+    except Exception:  # noqa: BLE001
+        pass
+
+
 def concept_key(title: str) -> str:
     """Ключ товара для истории цен (нормализованное название без цвета)."""
     try:
@@ -593,7 +624,15 @@ async def check_candidates(name: str, candidates: list[dict],
         elif lab == "other":
             out[i] = False
         elif title:
-            todo.append(i)
+            # S1 (22.12.2026): кэш вердиктов мэтчинга — повторная пара не
+            # уходит в LLM вовсе (hit → готовый вердикт).
+            mv = _match_cache_verdict(name, title)
+            if mv == "same":
+                out[i] = True
+            elif mv == "other":
+                out[i] = False
+            else:
+                todo.append(i)
         # пустой title — оставляем None (как раньше)
     if not todo:
         return out
@@ -625,8 +664,11 @@ async def check_candidates(name: str, candidates: list[dict],
         for i, v in zip(rest, res or []):
             out[i] = v
             if v is not None:
-                remember_label(pair_key(name, str(candidates[i].get("title") or "")),
+                _t = str(candidates[i].get("title") or "")
+                remember_label(pair_key(name, _t),
                                "same" if v else "other", "llm")
+                # S1: вердикт LLM запоминается в кэше мэтчинга.
+                _match_cache_store(name, _t, v)
     return out
 
 

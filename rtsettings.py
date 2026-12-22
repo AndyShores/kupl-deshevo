@@ -107,6 +107,8 @@ SCALARS = {
                    "A/B-тест промптов и правил"),
     "VISION_ENABLED": ("bool", None, None, "bot",
                        "Поиск по скриншоту (vision)"),
+    "TAKPRODAM_ENABLED": ("bool", None, None, "bot",
+                          "Партнёрские ссылки ТакПродам (только подтверждённый тот же товар)"),
     "HEALTH_ALERT_ENABLED": ("bool", None, None, "bot",
                              "Алерт админу о падении /health"),
     "HEALTH_COMPARE_MIN_SHARE": ("float", 0, 1, "bot",

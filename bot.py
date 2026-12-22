@@ -1022,6 +1022,16 @@ def _search_query_ok(text: str) -> bool:
     return True
 
 
+def _search_stems(s: str) -> set[str]:
+    """Значимые корни слова: только буквы, длина >=4.
+
+    22.12.2026 (wave F2): чисто цифровые корни («15000») не считаются —
+    релевантность только по буквенным корням.
+    """
+    ws = re.findall(r"[a-zа-яё]+", (s or "").lower().replace("ё", "е"))
+    return {w[:4] for w in ws if len(w) >= 4}
+
+
 def _search_relevant(query: str, name: str) -> bool:
     """Есть ли в названии товара хоть один значимый корень из запроса.
 
@@ -1030,56 +1040,141 @@ def _search_relevant(query: str, name: str) -> bool:
     18.12.2026: если в запросе нет корней >=4 букв (например «как бэ ало»),
     это НЕ повод считать любые результаты подходящими: пропускаем только
     осмысленный товарный запрос, остальное — отказ.
+    22.12.2026 (wave F2): digit-only пересечение не засчитывается.
     """
-    def stems(s: str) -> set[str]:
-        ws = re.findall(r"[a-zа-яё0-9]+", (s or "").lower().replace("ё", "е"))
-        return {w[:4] for w in ws if len(w) >= 4}
-    q = stems(query)
+    q = _search_stems(query)
     if not q:
         return _search_query_ok(query)
-    return bool(q & stems(name))
+    return bool(q & _search_stems(name))
+
+
+_PRICE_CAP_RE = re.compile(
+    r"до\s+(\d[\d\s]{2,})\s*(?:руб(?:ля|лей|ов|а)?|₽|р\.)?", re.I)
+# Двойная страховка (review round 2): единицы НЕ-цены сразу после цифр —
+# «до 20000 mah», «до 800 Вт», «до 50 л» — не бюджет.
+_NON_PRICE_PREFIXES = ("mah", "мач", "wh", "вт", "w", "ватт", "л", "мл",
+                       "литр", "кг", "г", "грамм", "см", "мм", "м", "дюйм",
+                       "inch", "об", "rpm", "гц", "hz", "kwh", "квт")
+# После цифр (и опциональной ценовой единицы) — конец строки или пунктуация.
+_CAP_TAIL_PUNCT = ".,!?)]"
+
+
+def _split_price_cap(query: str) -> tuple[str, int | None]:
+    """22.12.2026 (wave F1): бюджет «до 15 000» / «до 15000 руб» — отдельным
+    полем. Токены бюджета не идут ни в поиск WB, ни в корни релевантности.
+
+    Строгий разбор (review round 2): после цифр — опциональная ценовая
+    единица (руб/₽/р.), затем конец строки или пунктуация; иначе cap не
+    берётся. Двойная страховка: текст сразу после цифр начинается с
+    единицы НЕ-цены (mah/Вт/л/кг/дюйм/…) → cap не берётся.
+
+    Возвращает (запрос без токенов бюджета, cap в рублях | None).
+    """
+    s = (query or "").strip()
+    m = _PRICE_CAP_RE.search(s)
+    if not m:
+        return s, None
+    digits = re.sub(r"\s+", "", m.group(1))
+    if not digits.isdigit():
+        return s, None
+    cap = int(digits)
+    if cap <= 0 or cap > 100_000_000:
+        return s, None
+    after = s[m.end():].lstrip().lower()
+    for p in _NON_PRICE_PREFIXES:
+        if after.startswith(p):
+            return s, None
+    if after and after[0] not in _CAP_TAIL_PUNCT:
+        return s, None
+    rest = re.sub(r"\s+", " ", s[:m.start()] + " " + s[m.end():]).strip()
+    return rest, cap
+
+
+def _no_reviews(r: dict) -> bool:
+    """22.12.2026 (wave F7): лот без отзывов/рейтинга помечаем, не прячем."""
+    return (r.get("feedbacks") or 0) < 10 or not (r.get("rating") or 0)
 
 
 async def scenario_search(message: Message, query: str) -> None:
-    await message.answer(f"🔎 Ищу на WB: «{esc(query)}»…")
+    # 22.12.2026 (wave F1/F8): бюджет «до N» отделяем от запроса; статус —
+    # честный: поиск по WB, кросс-сравнение по 4 площадкам — по ссылке/карточке.
+    q_clean, price_cap = _split_price_cap(query)
+    # 22.12.2026 (review round 2): запрос был только бюджетом («до 15000») —
+    # не ищем по мусору, честно просим название товара.
+    if price_cap and not q_clean:
+        await message.answer(
+            "🤔 Укажите, какой товар искать — например, «наушники до 3000».")
+        return
+    search_q = q_clean or query
+    status = f"🔎 Ищу на WB: «{esc(search_q)}»…"
+    if price_cap:
+        status += f"\n💰 Бюджет: до {money(price_cap * 100)}"
+    status += ("\nКросс-сравнение по 4 площадкам — пришли ссылку или карточку.")
+    status_msg = await message.answer(status)
+
+    async def _edit(text: str, **kw) -> None:
+        # 22.12.2026 (wave F6): статусное сообщение переиспользуется —
+        # правки вместо новых отправок (не больше 2 сообщений на подбор).
+        try:
+            if status_msg is not None:
+                await status_msg.edit_text(text, **kw)
+                return
+        except Exception:
+            pass
+        await message.answer(text, **kw)
+
     try:
-        products, src_ts = await wb_api.search(query)
+        products, src_ts = await wb_api.search(search_q)
     except wb_api.WbError as e:
         store.signal_refresh()
         # деградация к любому закешированному ответу по этому запросу
         import hashlib
-        qh = hashlib.md5(query.strip().lower().encode()).hexdigest()
+        qh = hashlib.md5(search_q.strip().lower().encode()).hexdigest()
         cached = store.cache_get_any("search_cache", "query_hash", qh)
         if cached:
             products, src_ts = cached[1].get("products", []), cached[0]
         else:
-            await message.answer(
-                f"😕 WB сейчас недоступна ({e}). Куки обновляются — "
-                "повтори запрос через 1–2 минуты.")
+            await _edit(f"😕 WB сейчас недоступна ({e}). Куки обновляются — "
+                        "повтори запрос через 1–2 минуты.")
             return
     rows = [norm_product(p) for p in products if p.get("id") and p.get("salePriceU")]
-    if rows and not any(_search_relevant(query, r["name"]) for r in rows):
+    if rows and not any(_search_relevant(search_q, r["name"]) for r in rows):
         # WB вернул мусор (1 нерелевантный товар из кэша/выдачи) — пробуем
         # живой запрос в обход кэша, затем честный отказ.
         try:
-            products, src_ts = await wb_api.search(query, force=True)
+            products, src_ts = await wb_api.search(search_q, force=True)
             rows = [norm_product(p) for p in products
                     if p.get("id") and p.get("salePriceU")]
         except wb_api.WbError:
             pass
+    n_all = len(rows)
     if rows:
-        rel = [r for r in rows if _search_relevant(query, r["name"])]
+        # 22.12.2026 (wave F3): вердикт релевантности ДО рендера топов —
+        # мусор не показываем, только отказ с уточнением.
+        rel = [r for r in rows if _search_relevant(search_q, r["name"])]
         if not rel:
             sample = rows[0]["name"][:60]
-            await message.answer(
-                f"🤷 WB по запросу «{esc(query)}» вернул только неподходящие "
-                f"товары (например, «{esc(sample)}») — попробуй другие слова.")
+            await _edit(
+                f"🤷 WB по запросу «{esc(search_q)}» вернул только неподходящие "
+                f"товары (например, «{esc(sample)}») — попробуй другие слова "
+                f"или пришли ссылку на карточку.",
+                parse_mode=ParseMode.HTML)
             return
         rows = rel
     if not rows:
-        await message.answer("Ничего не нашлось по этому запросу. "
-                             "Попробуй другими словами.")
+        await _edit("Ничего не нашлось по этому запросу. "
+                    "Попробуй другими словами.")
         return
+    # 22.12.2026 (wave F1): фильтр по бюджету — лоты дороже cap не показываем.
+    if price_cap:
+        under = [r for r in rows if (r["price_u"] or 0) <= price_cap * 100]
+        if not under:
+            await _edit(
+                f"🤷 В бюджете до {money(price_cap * 100)} по запросу "
+                f"«{esc(search_q)}» ничего нет — попробуй другие слова, "
+                f"пришли ссылку на карточку или посмотри варианты дороже.")
+            return
+        rows = under
     # 17.12.2026: отсекаем мусорные «скидки −80%» и подозрительно дешёвые
     # лоты (цена ниже 40% медианы выдачи) из обоих топов.
     prices = sorted(r["price_u"] for r in rows if r["price_u"])
@@ -1087,35 +1182,58 @@ async def scenario_search(message: Message, query: str) -> None:
     clean = [r for r in rows
              if r["disc"] < 70 and (not med_p or r["price_u"] * 5 >= med_p * 2)]
     clean = clean or rows
-    by_price = sorted(clean, key=lambda r: r["price_u"])[:5]
+    # 22.12.2026 (wave F7): лоты без отзывов идут после оценённых, с пометкой.
+    by_price = sorted(clean, key=lambda r: (_no_reviews(r), r["price_u"]))[:5]
     good = [r for r in clean if r["feedbacks"] >= 50 and (r["rating"] or 0) > 0]
     # «Лучшее качество» — брендовые лоты (без no-name реплик), затем рейтинг
     branded = [r for r in good if (r.get("brand") or "").strip()]
     by_rating = sorted(branded or good,
                        key=lambda r: (-r["rating"], -r["feedbacks"]))[:3]
+    # 22.12.2026 (wave F6): не дублируем в топе по рейтингу лоты,
+    # уже показанные в топе по цене.
+    price_nms = {r["nm"] for r in by_price}
+    by_rating = [r for r in by_rating if r["nm"] not in price_nms]
 
     def _row_line(r: dict) -> str:
-        return (f"<a href=\"{catalog_url(r['nm'])}\"><code>{r['nm']}</code></a> | "
+        # 22.12.2026 (wave F5): в ссылке — бренд+модель человеческим текстом,
+        # артикул скрыт; поля цена/скидка/рейтинг сохранены.
+        label = esc(_short(r["name"], 64))
+        brand = (r.get("brand") or "").strip()
+        if brand:
+            label = f"{esc(_short(brand, 24))} — {label}"
+        mark = " ⚠️ нет отзывов" if _no_reviews(r) else ""
+        return (f"<a href=\"{catalog_url(r['nm'])}\">{label}</a> | "
                 f"{money(r['price_u'])} | −{r['disc']}% | ⭐{r['rating']} | "
-                f"{r['feedbacks']} отв. — {esc(_short(r['name'], 44))}")
+                f"{r['feedbacks']} отв.{mark}")
 
-    lines = [f"<b>💸 Топ-5 по цене</b>"]
-    for r in by_price:
-        lines.append(_row_line(r))
-    if by_rating:
-        lines.append("\n<b>⭐ Топ-3 по рейтингу (≥50 отзывов)</b>")
-        for r in by_rating:
+    def _render(verdict_html: str | None) -> str:
+        lines = [f"<b>💸 Топ-5 по цене</b>"]
+        for r in by_price:
             lines.append(_row_line(r))
-    note = cache_note(src_ts)
-    if note:
-        lines.append(note)
-    await message.answer("\n".join(lines), parse_mode=ParseMode.HTML,
-                         disable_web_page_preview=True)
+        if by_rating:
+            lines.append("\n<b>⭐ Топ-3 по рейтингу (≥50 отзывов)</b>")
+            for r in by_rating:
+                lines.append(_row_line(r))
+        note = cache_note(src_ts)
+        if note:
+            lines.append(note)
+        lines.append("\n🧭 <b>Что выбрать</b>\n"
+                     + (verdict_html or "⏳ Вердикт считаем…"))
+        return "\n".join(lines)
 
+    # 22.12.2026 (wave F6): одно сообщение — топы с плейсхолдером вердикта,
+    # затем правка готовым вердиктом.
+    await _edit(_render(None), parse_mode=ParseMode.HTML,
+                disable_web_page_preview=True)
+
+    # 22.12.2026 (wave F4): при дрейфе выдачи от категории запроса вердикт
+    # запрещает рекомендовать «чужие» товары (только уточнение). Если rel
+    # пуст — отказ выше, до search_verdict дело не доходит.
+    drift = bool(_search_stems(search_q)) and len(rel) < n_all
     combined = list({r["nm"]: r for r in by_price + by_rating}.values())
-    vtext = await verdict.search_verdict(query, combined)
-    await message.answer("🧭 <b>Что выбрать</b>\n" + md_safe(vtext),
-                         parse_mode=ParseMode.HTML)
+    vtext = await verdict.search_verdict(search_q, combined, mismatch=drift)
+    await _edit(_render("🧭 <b>Что выбрать</b>\n" + md_safe(vtext)),
+                parse_mode=ParseMode.HTML, disable_web_page_preview=True)
 
 
 # ---------------- команды ----------------

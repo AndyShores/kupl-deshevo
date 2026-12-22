@@ -623,7 +623,8 @@ async def item_verdict(name, brand, rating, feedbacks, price_u, min_price_u,
 
 # ---------------- вердикт «что выбрать» по подбору ----------------
 
-def build_search_prompt(query: str, rows: list[dict]) -> str:
+def build_search_prompt(query: str, rows: list[dict],
+                        mismatch: bool = False) -> str:
     lines = [f"Запрос покупателя: «{query}». Варианты с WB:"]
     for r in rows:
         lines.append(
@@ -632,12 +633,23 @@ def build_search_prompt(query: str, rows: list[dict]) -> str:
     lines.append("Посоветуй 1-2 лучших варианта под типичную задачу и объясни выбор "
                  "по цифрам. Кратко. Не выдумывай бренд, не объясняй происхождение "
                  "запроса и не делай выводов, которых нет в списке товаров.")
+    if mismatch:
+        # 22.12.2026 (wave F4): выдача drifted от категории запроса —
+        # не рекомендовать «чужое», только уточнить.
+        lines.append(f"Часть вариантов может не относиться к категории запроса: "
+                     f"НЕ рекомендуй товары вне категории «{query}» — только "
+                     f"попроси уточнить запрос или предложи другие слова.")
     return "\n".join(lines)
 
 
-def fallback_search_verdict(query: str, rows: list[dict]) -> str:
+def fallback_search_verdict(query: str, rows: list[dict],
+                            mismatch: bool = False) -> str:
     if not rows:
         return "Нечего посоветовать — поиск ничего не дал."
+    if mismatch:
+        # 22.12.2026 (wave F4): не угадываем «чужой» товар — честное уточнение.
+        return (f"Не уверен, что найденное точно подходит под запрос "
+                f"«{query}» — уточни формулировку или пришли ссылку на карточку.")
     best_price = min(rows, key=lambda r: r["price_u"] or 10**12)
     rated = [r for r in rows if (r.get("feedbacks") or 0) >= 50
              and (r.get("rating") or 0) > 0]
@@ -652,11 +664,13 @@ def fallback_search_verdict(query: str, rows: list[dict]) -> str:
     return "\n".join(lines)
 
 
-async def search_verdict(query: str, rows: list[dict]) -> str:
-    text = await llm_chat(build_search_prompt(query, rows), max_tokens=320)
+async def search_verdict(query: str, rows: list[dict],
+                         mismatch: bool = False) -> str:
+    text = await llm_chat(build_search_prompt(query, rows, mismatch),
+                          max_tokens=320)
     if text:
         return text
-    return fallback_search_verdict(query, rows)
+    return fallback_search_verdict(query, rows, mismatch)
 
 
 # ---------------- вердикт «стоит ли брать» для объявления Авито ----------------

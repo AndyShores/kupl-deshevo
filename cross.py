@@ -18,6 +18,8 @@ brand площадки (названия WB часто без бренда): no-
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import json
 import logging
 import re
 import time
@@ -2352,16 +2354,18 @@ def _finish(platform: str, label: str,
             seen_num.add(num)
         if norm_t:
             seen_title.add(norm_t)
-        top.append({
+        top_item = {
             "price_u": p,
             "title": t,
             "url": u,
             "no_price": p is None,
             "suspicious": bool(med and p is not None and p * 2 < med),
-        })
+        }
+        top_item.update(_offer_extra(obj))
+        top.append(top_item)
         if len(top) >= TOP_PER_PLATFORM:
             break
-    return {
+    item = {
         "platform": platform,
         "label": label,
         "price_u": price_u,
@@ -2373,6 +2377,38 @@ def _finish(platform: str, label: str,
         "url": best.get("url") or "",
         "top": top,
     }
+    item.update(_offer_extra(best))
+    return item
+
+
+def _offer_extra(obj: dict) -> dict:
+    """Доставка/кешбэк/продавец из оффера площадки, если они есть (P1).
+    Ничего не выдумываем: отсутствующие поля не добавляются."""
+    if not isinstance(obj, dict):
+        return {}
+    out: dict = {}
+    for k in ("delivery_u", "delivery_days", "delivery_text", "card_price_u",
+              "wallet_price_u", "seller", "rating", "reviews", "old_price_u"):
+        v = obj.get(k)
+        if v is not None and v != "":
+            out[k] = v
+    if "delivery_text" not in out:
+        d = obj.get("delivery")
+        if isinstance(d, str) and d.strip():
+            out["delivery_text"] = d.strip()
+    if "delivery_text" not in out and obj.get("has_delivery"):
+        out["delivery_text"] = "есть доставка"
+    if "rating" not in out and obj.get("seller_rating") is not None:
+        out["rating"] = obj.get("seller_rating")
+    if "seller" not in out and obj.get("shop"):
+        out["seller"] = obj.get("shop")
+    if "reviews" not in out:
+        for k in ("reviews_text", "rating_count", "seller_reviews"):
+            v = obj.get(k)
+            if v not in (None, ""):
+                out["reviews"] = v
+                break
+    return out
 
 
 def _url_num(url: str) -> str:
@@ -2458,39 +2494,118 @@ def _mark_source(item: dict | None, source: dict | None,
     return item
 
 
-async def offers(title: str, source: dict | None = None,
-                 city: str | None = None) -> list[dict]:
-    """Лучшие цены по площадкам: [{platform,label,price_u,median_u,url,count,
-    suspicious,top:[{price_u,title,url,suspicious,is_source}]}].
+# ---------------- P1/P2 (22.12.2026): breaker, кэш офферов, параллельный сбор ----------------
 
-    source — исходная карточка {"platform": wb|ozon|avito|yandex,
-    "price_u": int, "url": str, "title": str, "params": str}; её цена
-    участвует в сравнении своей площадки, params — характеристики карточки
-    (модель/диагональ/память) для точного мэтчинга.
-    city — город пользователя (для региона поиска Авито; невалидный слаг
-    avito_api.search сам очистит до фолбэка).
-    """
-    q_wb = query_for(title, platform="wb")
-    q_oz = query_for(title, platform="ozon")
-    # Авито/Яндекс собственных шаблонов в YAML нет — тот же категорийный запрос.
-    q_other = q_wb
-    src_spec = (source or {}).get("params") or ""
-    cmp_name = (source or {}).get("title") or title
-    out: list[dict] = []
-    label = {"wb": "Wildberries", "ozon": "Ozon",
-             "avito": "Авито", "yandex": "Яндекс Маркет"}
+# Circuit breaker площадок: N подряд отказов → пауза cooldown сек.
+_BREAKER: dict[str, dict] = {}
+_last_degraded: list[str] = []
+PLATFORMS = ("wb", "ozon", "avito", "yandex")
 
+
+def breaker_reset(platform: str | None = None) -> None:
+    """Сбросить breaker площадки (или всех). Нужен тестам и админке."""
+    if platform:
+        _BREAKER.pop(platform, None)
+    else:
+        _BREAKER.clear()
+
+
+def _breaker_open(platform: str) -> bool:
+    st = _BREAKER.get(platform)
+    if not st or not st.get("open_until"):
+        return False
+    if time.monotonic() >= float(st["open_until"]):
+        st["open_until"] = 0.0
+        st["fails"] = 0
+        return False
+    return True
+
+
+def _breaker_ok(platform: str) -> None:
+    st = _BREAKER.setdefault(platform, {"fails": 0, "open_until": 0.0})
+    st["fails"] = 0
+    st["open_until"] = 0.0
+
+
+def _breaker_fail(platform: str) -> None:
+    st = _BREAKER.setdefault(platform, {"fails": 0, "open_until": 0.0})
+    st["fails"] = int(st.get("fails", 0)) + 1
+    if st["fails"] >= max(1, int(getattr(config, "PLATFORM_BREAKER_FAILS", 3))):
+        st["open_until"] = (time.monotonic()
+                            + float(getattr(config, "PLATFORM_BREAKER_COOLDOWN_S", 600)))
+
+
+def breaker_status() -> dict:
+    """Состояние breaker по площадкам (для /health и дашборда)."""
+    now = time.monotonic()
+    out: dict = {}
+    for p in PLATFORMS:
+        st = _BREAKER.get(p) or {}
+        ou = float(st.get("open_until") or 0.0)
+        out[p] = {"open": bool(ou and now < ou),
+                  "fails": int(st.get("fails", 0) or 0),
+                  "cooldown_left_s": int(max(0.0, ou - now))}
+    return out
+
+
+def last_degraded() -> list[str]:
+    return list(_last_degraded)
+
+
+def _offers_cache_key(title: str, source: dict | None, city: str | None) -> str:
+    try:
+        import semantic  # noqa: PLC0415
+        ck = semantic.concept_key((source or {}).get("title") or title)
+    except Exception:  # noqa: BLE001
+        ck = _norm_title_no_color((source or {}).get("title") or title)
+    sig = ""
+    if source:
+        sig = json.dumps({
+            "p": source.get("platform") or "",
+            "u": source.get("url") or "",
+            "t": source.get("title") or "",
+            "pr": source.get("price_u"),
+            "par": source.get("params") or "",
+        }, ensure_ascii=False, sort_keys=True)
+        sig = hashlib.md5(sig.encode("utf-8")).hexdigest()[:10]
+    c = (city or "").strip().lower()
+    return f"off:{ck}:{c}:{sig}"
+
+
+def _wb_item_fields(p: dict) -> dict:
+    """Доп. поля оффера WB из сырого товара (доставка/рейтинг/продавец)."""
+    out: dict = {}
+    try:
+        d1 = int(p.get("time1") or 0)
+        d2 = int(p.get("time2") or 0)
+        days = [x for x in (d1, d2) if x > 0]
+        if days:
+            out["delivery_days"] = min(days)
+    except (TypeError, ValueError):
+        pass
+    if p.get("reviewRating") is not None:
+        out["rating"] = p.get("reviewRating")
+    elif p.get("rating") is not None:
+        out["rating"] = p.get("rating")
+    if p.get("feedbacks") is not None:
+        out["reviews"] = p.get("feedbacks")
+    if p.get("supplier"):
+        out["seller"] = p.get("supplier")
+    return out
+
+
+async def _wb_offers(title: str, source: dict | None, src_spec: str,
+                     cmp_name: str, label: dict) -> tuple[dict | None, bool, bool]:
+    """WB: (item, degraded, wb_bust)."""
     matches: list[tuple[int, dict]] = []
-    wb_bust = False  # WB-выдача дала слишком мало результатов (провал, находка 0)
+    wb_bust = False
     category_key = "generic"
+    if _breaker_open("wb"):
+        return None, True, False
+    q_wb = query_for(title, platform="wb")
     try:
         prods, _ = await wb_api.search(q_wb)
-        # Категория: subjectId выдачи надёжнее тайтла, но пустая/generic выдача не
-        # должна замораживать «generic» (иначе wb_bust глушится и честный отказ
-        # не поднимается) — фолбэк по тайтлу делает _category_for (F1).
         category_key = _category_for(prods, title)
-        # Нестабильность WB (находка 0, п.07): порог из honest_refusal категории,
-        # ниже порога — переспрашиваем до _WB_RETRIES раз (свежие данные в обход кэша).
         fail_threshold, retries, pause = _wb_retry_cfg(category_key)
         for _ in range(retries):
             if len(prods) > fail_threshold:
@@ -2500,8 +2615,6 @@ async def offers(title: str, source: dict | None = None,
                 prods, _ = await wb_api.search(q_wb, force=True)
             except wb_api.WbError:
                 break
-        # После ретраев выдача могла измениться — категорию и порог пересчитываем
-        # от свежего ответа (retry мог дать subjectId или отдать пустоту).
         category_key = _category_for(prods, title)
         fail_threshold, _, _ = _wb_retry_cfg(category_key)
         if len(prods) <= fail_threshold and category_key != "generic":
@@ -2512,19 +2625,24 @@ async def offers(title: str, source: dict | None = None,
             if not price or not _similar(cmp_name, name, p.get("brand") or "",
                                          src_spec):
                 continue
-            matches.append((int(price), {
+            obj = {
                 "title": name,
                 "url": f"https://www.wildberries.ru/catalog/{p.get('id')}/detail.aspx",
                 "id": p.get("id"),
                 "matchId": p.get("matchId"),
                 "root": p.get("root"),
-            }))
+            }
+            obj.update(_wb_item_fields(p))
+            matches.append((int(price), obj))
+        _breaker_ok("wb")
     except wb_api.TokenDead as e:
         # TokenDead — подкласс WbError: без этой ветки глотался общим
         # обработчиком и админ не узнавал о мёртвом токене WB. Поведение
         # пользователя не меняем: сравнение продолжается по другим площадкам.
         # Штатный канал алерта админу — token_daemon.alert_admin, но НЕ на
         # каждый запрос: при мёртвом токене это спам (волна 4E, аудит C).
+        # P2: TokenDead breaker'ом НЕ считаем (иначе после 3 отказов
+        # перестанут приходить троттлированные алерты).
         global _last_token_alert
         log.warning("cross wb: токен WB мёртв: %s", e)
         now = time.monotonic()
@@ -2532,32 +2650,56 @@ async def offers(title: str, source: dict | None = None,
             _last_token_alert = now
             import token_daemon
             await token_daemon.alert_admin(f"токен WB мёртв: {e}")
+        return None, True, False
     except wb_api.WbError as e:
         log.info("cross wb: %s", e)
+        _breaker_fail("wb")
+        return None, True, False
+    except Exception as e:  # noqa: BLE001
+        log.info("cross wb: %s", type(e).__name__)
+        _breaker_fail("wb")
+        return None, True, False
     item = _mark_source(
         _finish("wb", label["wb"], _inject_source(matches, source, "wb")),
         source, "wb")
-    if item:
-        out.append(item)
+    if item and item.get("price_u"):
+        wd = float(getattr(config, "WB_WALLET_DISCOUNT_PCT", 0) or 0)
+        if wd > 0 and not item.get("wallet_price_u"):
+            item["wallet_price_u"] = int(round(item["price_u"] * (1 - wd / 100.0)))
+    return item, False, wb_bust
 
-    matches = []
+
+async def _ozon_offers(q_oz: str, source: dict | None, src_spec: str,
+                       cmp_name: str, label: dict) -> tuple[dict | None, bool]:
+    if _breaker_open("ozon"):
+        return None, True
+    matches: list[tuple[int | None, dict]] = []
     try:
         items = await ozon_api.search(q_oz)
         matches = [(int(it["price_u"]) if it.get("price_u") else None, it)
                    for it in items
                    if _similar(cmp_name, it.get("title") or "", "", src_spec)]
+        _breaker_ok("ozon")
     except ozon_api.OzonError as e:
         log.info("cross ozon: %s", e)
+        _breaker_fail("ozon")
+        return None, True
+    except Exception as e:  # noqa: BLE001
+        log.info("cross ozon: %s", type(e).__name__)
+        _breaker_fail("ozon")
+        return None, True
     item = _mark_source(
         _finish("ozon", label["ozon"], _inject_source(matches, source, "ozon")),
         source, "ozon")
-    if item:
-        out.append(item)
+    return item, False
 
-    matches = []
-    # Регион Авито: из ссылки исходной карточки, если источник — Авито; иначе
-    # город пользователя (avito_api.search сам чистит невалидный слаг до
-    # фолбэка); иначе явный фолбэк «москва» — прежнее поведение.
+
+async def _avito_offers(q_other: str, source: dict | None, city: str | None,
+                        src_spec: str, cmp_name: str,
+                        label: dict) -> tuple[dict | None, bool]:
+    if _breaker_open("avito"):
+        return None, True
+    matches: list[tuple[int | None, dict]] = []
     avito_region = "moskva"
     if source and source.get("platform") == "avito" and source.get("url"):
         avito_region = avito_api.region_from_url(source["url"])
@@ -2568,16 +2710,27 @@ async def offers(title: str, source: dict | None = None,
         matches = [(int(it["price_u"]) if it.get("price_u") else None, it)
                    for it in items
                    if _similar(cmp_name, it.get("title") or "", "", src_spec)]
+        _breaker_ok("avito")
     except avito_api.AvitoError as e:
         log.info("cross avito: %s", e)
+        _breaker_fail("avito")
+        return None, True
+    except Exception as e:  # noqa: BLE001
+        log.info("cross avito: %s", type(e).__name__)
+        _breaker_fail("avito")
+        return None, True
     item = _mark_source(
         _finish("avito", label["avito"],
                 _inject_source(matches, source, "avito")),
         source, "avito")
-    if item:
-        out.append(item)
+    return item, False
 
-    matches = []
+
+async def _yandex_offers(q_other: str, source: dict | None, src_spec: str,
+                         cmp_name: str, label: dict) -> tuple[dict | None, bool]:
+    if _breaker_open("yandex"):
+        return None, True
+    matches: list[tuple[int | None, dict]] = []
     try:
         items = await yandex_api.search(q_other)
         matches = [(int(it["price_u"]) if it.get("price_u") else None, it)
@@ -2585,22 +2738,142 @@ async def offers(title: str, source: dict | None = None,
                    if _similar(cmp_name, it.get("title") or "", "", src_spec)]
         if not items:
             _ym_unavailable_alert()
+        _breaker_ok("yandex")
     except yandex_api.YandexError as e:
         log.info("cross yandex: %s", e)
         _ym_unavailable_alert()
+        _breaker_fail("yandex")
+        return None, True
+    except Exception as e:  # noqa: BLE001
+        log.info("cross yandex: %s", type(e).__name__)
+        _ym_unavailable_alert()
+        _breaker_fail("yandex")
+        return None, True
     item = _mark_source(
         _finish("yandex", label["yandex"],
                 _inject_source(matches, source, "yandex")),
         source, "yandex")
-    if item:
-        out.append(item)
+    return item, False
 
-    # Честный отказ (находка 0, 07): WB-выдача категории провалилась (n ≤ порог
-    # даже после ретраев) и похожих предложений не нашлось — это «не могу
-    # честно сравнить», а не «товара нет на других площадках».
-    if not out and wb_bust:
-        raise Refusal(
-            "Wildberries отдал слишком мало результатов — не могу честно "
-            "сравнить. Попробуй чуть позже.")
 
-    return out
+async def offers(title: str, source: dict | None = None,
+                 city: str | None = None, use_cache: bool = False,
+                 force: bool = False, meta: dict | None = None) -> list[dict]:
+    """Лучшие цены по площадкам: [{platform,label,price_u,median_u,url,count,
+    suspicious,top:[{price_u,title,url,suspicious,is_source}]}].
+
+    source — исходная карточка {"platform": wb|ozon|avito|yandex,
+    "price_u": int, "url": str, "title": str, "params": str}; её цена
+    участвует в сравнении своей площадки, params — характеристики карточки
+    (модель/диагональ/память) для точного мэтчинга.
+    city — город пользователя (для региона поиска Авито; невалидный слаг
+    avito_api.search сам очистит до фолбэка).
+
+    P1/P2: площадки опрашиваются параллельно с таймаутом
+    PLATFORM_TIMEOUT_S; use_cache=True включает кэш офферов
+    (concept+город+источник, force=True — обход кэша); meta (если передан)
+    получает meta["degraded"] — список недоступных площадок.
+    """
+    global _last_degraded
+    q_wb = query_for(title, platform="wb")
+    q_oz = query_for(title, platform="ozon")
+    q_other = q_wb
+    src_spec = (source or {}).get("params") or ""
+    cmp_name = (source or {}).get("title") or title
+    label = {"wb": "Wildberries", "ozon": "Ozon",
+             "avito": "Авито", "yandex": "Яндекс Маркет"}
+    ck = None
+    if use_cache and not force and int(getattr(config, "OFFERS_CACHE_TTL_S", 0)) > 0:
+        ck = _offers_cache_key(title, source, city)
+        try:
+            raw = store_offers_cache_get(ck)
+        except Exception:  # noqa: BLE001
+            raw = None
+        if raw:
+            pl = raw.get("payload") or {}
+            age = time.time() - float(raw.get("ts") or 0)
+            ttl = float(getattr(config, "OFFERS_NEG_TTL_S", 120)
+                        if pl.get("neg") else getattr(config, "OFFERS_CACHE_TTL_S", 600))
+            if age <= ttl:
+                if pl.get("refusal"):
+                    raise Refusal(pl.get("message") or
+                                  "Wildberries отдал слишком мало результатов — "
+                                  "не могу честно сравнить. Попробуй чуть позже.")
+                if meta is not None:
+                    meta["degraded"] = []
+                    meta["cached"] = True
+                _last_degraded = []
+                return list(pl.get("offers") or [])
+
+    timeout = float(getattr(config, "PLATFORM_TIMEOUT_S", 45) or 45)
+
+    async def _run(coro):
+        try:
+            return await asyncio.wait_for(coro, timeout=timeout)
+        except asyncio.TimeoutError:
+            return None
+        except Exception as e:  # noqa: BLE001
+            log.info("cross: площадка упала (%s)", type(e).__name__)
+            return None
+
+    res = await asyncio.gather(
+        _run(_wb_offers(title, source, src_spec, cmp_name, label)),
+        _run(_ozon_offers(q_oz, source, src_spec, cmp_name, label)),
+        _run(_avito_offers(q_other, source, city, src_spec, cmp_name, label)),
+        _run(_yandex_offers(q_other, source, src_spec, cmp_name, label)),
+        return_exceptions=False,
+    )
+    degraded: list[str] = []
+    items: list[dict] = []
+    wb_bust = False
+    # WB: (item, degraded, bust); остальные: (item, degraded)
+    wb_item, wb_deg, wb_bust = (res[0] if res[0] else (None, True, False))
+    if wb_deg:
+        degraded.append("wb")
+    if wb_item:
+        items.append(wb_item)
+    for pname, r in (("ozon", res[1]), ("avito", res[2]), ("yandex", res[3])):
+        if not r:
+            degraded.append(pname)
+            continue
+        it, deg = r
+        if deg:
+            degraded.append(pname)
+        if it:
+            items.append(it)
+
+    if not items and wb_bust:
+        msg = ("Wildberries отдал слишком мало результатов — не могу честно "
+               "сравнить. Попробуй чуть позже.")
+        if use_cache and ck:
+            try:
+                store_offers_cache_set(ck, {"neg": True, "refusal": True,
+                                            "message": msg, "offers": []})
+            except Exception:  # noqa: BLE001
+                pass
+        if meta is not None:
+            meta["degraded"] = degraded
+        _last_degraded = degraded
+        raise Refusal(msg)
+
+    _last_degraded = degraded
+    if meta is not None:
+        meta["degraded"] = degraded
+        meta["cached"] = False
+    if use_cache and ck and not degraded:
+        try:
+            store_offers_cache_set(ck, {"neg": not items, "offers": items})
+        except Exception:  # noqa: BLE001
+            pass
+    return items
+
+
+def store_offers_cache_get(key: str):
+    import store  # noqa: PLC0415
+    return store.offers_cache_get(key)
+
+
+def store_offers_cache_set(key: str, payload) -> None:
+    import store  # noqa: PLC0415
+    store.offers_cache_set(key, payload)
+

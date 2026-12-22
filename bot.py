@@ -11,9 +11,11 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import html
 import io
 import logging
+import secrets
 import socket
 import os
 import re
@@ -94,6 +96,61 @@ def _trace_stage(name: str, seconds: float) -> None:
     """22.12.2026 (P0 скорость): длительность стадии сценария в LAST_TRACE."""
     stages = LAST_TRACE.setdefault("stages", {})
     stages[name] = round(max(0.0, float(seconds)), 3)
+
+
+def _timing_save(uid) -> None:
+    """P1 (22.12.2026): длительности стадий LAST_TRACE → stage_timings (мс).
+    Не бросает и не влияет на ответ пользователю."""
+    try:
+        stages = LAST_TRACE.get("stages") or {}
+        if not stages:
+            return
+        ms = {}
+        total = None
+        for k, v in stages.items():
+            try:
+                f = float(v) * 1000.0
+            except (TypeError, ValueError):
+                continue
+            if k == "total":
+                total = f
+            else:
+                ms[k] = f
+        store.stage_timing_add(ms, total, uid)
+    except Exception:  # noqa: BLE001
+        pass
+
+
+# P1: короткий кэш последнего сравнения для кнопки «🔄 Пересчитать» (force).
+_RECOMPUTE: dict[str, dict] = {}
+
+
+def _recompute_put(name: str, source_platform: str | None,
+                   source_price_u: int | None, source_url: str,
+                   specs_text: str, watch_cb: str | None,
+                   own_dup: dict | None, src_flags: list[str] | None,
+                   uid_override: int | None) -> str:
+    """Запомнить параметры сравнения под коротким токеном для callback."""
+    tok = secrets.token_hex(4)
+    if len(_RECOMPUTE) > 200:
+        for k in list(_RECOMPUTE.keys())[:100]:
+            _RECOMPUTE.pop(k, None)
+    _RECOMPUTE[tok] = {
+        "name": name, "source_platform": source_platform,
+        "source_price_u": source_price_u, "source_url": source_url,
+        "specs_text": specs_text, "watch_cb": watch_cb,
+        "own_dup": own_dup, "src_flags": src_flags,
+        "uid_override": uid_override, "ts": time.time(),
+    }
+    return tok
+
+
+def _recompute_get(tok: str) -> dict | None:
+    rec = _RECOMPUTE.get(tok)
+    if rec and time.time() - float(rec.get("ts") or 0) > 3600:
+        _RECOMPUTE.pop(tok, None)
+        return None
+    return rec
 
 
 def _bot_username(src_bot=None) -> str:
@@ -1230,6 +1287,57 @@ def _pct_input_take(uid: int) -> dict | None:
     return rec
 
 
+def _target_input_set(uid: int, platform: str, ident) -> None:
+    store.pending_input_set(uid, "target", platform=platform, item_id=ident)
+
+
+def _target_input_take(uid: int) -> dict | None:
+    """Забирает ожидание целевой цены из БД; просроченное — None."""
+    rec = store.pending_input_get(uid, "target")
+    store.pending_input_clear(uid, "target")
+    if not rec or time.time() - rec["ts"] > _PCT_INPUT_TTL:
+        return None
+    return rec
+
+
+def _parse_target_price(raw) -> int | None:
+    """Цена из текста пользователя в рублях → *_u (копейки).
+    Понимает «15000», «15 000 ₽», «15к», «15,5к»; вне диапазона — None."""
+    s = str(raw or "").lower().replace("\u00a0", " ")
+    s = re.sub(r"(руб(?:\.|лей|ля)?|р\.?|₽|rub|rur)", "", s)
+    s = s.replace(" ", "").strip()
+    if not s:
+        return None
+    mult = 1.0
+    if s.endswith(("к", "k")):
+        mult = 1000.0
+        s = s[:-1]
+    if not re.match(r"^\d+(?:[.,]\d+)?$", s):
+        return None
+    try:
+        rub = float(s.replace(",", ".")) * mult
+    except ValueError:
+        return None
+    u = int(round(rub * 100.0))
+    lo = int(getattr(config, "TARGET_PRICE_MIN_U", 10000))
+    hi = int(getattr(config, "TARGET_PRICE_MAX_U", 10000000000))
+    if u < lo or u > hi:
+        return None
+    return u
+
+
+def _target_prompt(label: str) -> str:
+    lo = int(getattr(config, "TARGET_PRICE_MIN_U", 10000))
+    hi = int(getattr(config, "TARGET_PRICE_MAX_U", 10000000000))
+    return (
+        "🎯 <b>Целевая цена</b>\n\n"
+        f"{label}\n"
+        "Пришли сумму в рублях, при которой сообщить о покупке — "
+        f"от {money(lo)} до {money(hi)}.\n"
+        "Можно «15000», «15 000 ₽» или «15к». Напишу, когда цена "
+        "станет ≤ цели.")
+
+
 def _city_input_set(uid: int) -> None:
     store.pending_input_set(uid, "city")
 
@@ -1250,6 +1358,7 @@ def _city_input_clear(uid: int) -> None:
 def _pending_inputs_clear(uid: int) -> None:
     store.pending_input_clear(uid, "pct")
     store.pending_input_clear(uid, "city")
+    store.pending_input_clear(uid, "target")
 
 
 def _sub_cb(platform: str, ident) -> str:
@@ -1315,7 +1424,8 @@ def _user_watch_refs(uid: int) -> list[dict]:
         out.append({"platform": platform, "id": str(ident),
                     "drop_pct": w.get("drop_pct"),
                     "base_price_u": w.get("base_price_u"),
-                    "last_price_u": w.get("last_price_u")})
+                    "last_price_u": w.get("last_price_u"),
+                    "target_price_u": w.get("target_price_u")})
 
     for w in store.watch_list():
         if w["user_id"] == uid:
@@ -1427,13 +1537,17 @@ def _screen_sub(uid: int, platform: str,
     user_pct = _drop_threshold_pct(uid)
     base = money(s.get("base_price_u")) if s.get("base_price_u") else "—"
     last = money(s["last_price_u"]) if s.get("last_price_u") else "—"
+    target = s.get("target_price_u")
+    tgt_txt = (f"🎯 Цель: <b>{money(target)}</b>" if target
+               else "🎯 Цель: не задана")
     note = "(свой)" if own else f"(общий, {_fmt_pct(user_pct)}%)"
     text = (
         f"🔔 <b>{_PCT_PLATFORM_SHORT[platform]} {esc(str(ident))}</b>\n\n"
         f"База: {base}\n"
         f"Последняя цена: {last}\n"
-        f"Порог: <b>{esc(_fmt_pct(eff))}%</b> {note}\n\n"
-        "Напишу, когда цена упадёт минимум на этот порог.")
+        f"Порог: <b>{esc(_fmt_pct(eff))}%</b> {note}\n"
+        f"{tgt_txt}\n\n"
+        "Напишу, когда цена упадёт минимум на этот порог или достигнет цели.")
     cbp = _CB_PLAT[platform]
     key = f"{cbp}:{ident}"
     rows = _pct_preset_rows(f"s:pctset:{key}", eff)
@@ -1443,6 +1557,11 @@ def _screen_sub(uid: int, platform: str,
         rows.append([InlineKeyboardButton(
             text=f"♻️ Снять свой порог (общий {_fmt_pct(user_pct)}%)",
             callback_data=f"s:pctrst:{key}")])
+    rows.append([InlineKeyboardButton(
+        text="🎯 Целевая цена", callback_data=f"s:target:{key}")])
+    if target:
+        rows.append([InlineKeyboardButton(
+            text="♻️ Сбросить цель", callback_data=f"s:targetrst:{key}")])
     rows.append([InlineKeyboardButton(
         text="🗑 Отписаться", callback_data=f"s:unsub:{key}")])
     return text, _kb_with(rows, "s:subs")
@@ -1683,6 +1802,32 @@ async def on_start_cb(query: CallbackQuery) -> None:
                                  _nav_kb(_sub_cb(plat, ident)))
             else:
                 await query.answer()
+        elif len(parts) == 4 and parts[1] == "target":
+            target = parts[2]
+            if target in _CB_PLAT_REV:
+                plat, ident = _CB_PLAT_REV[target], parts[3]
+                if not _find_watch_ref(uid, plat, ident):
+                    text, kb = _screen_subs(uid,
+                                            notice="Подписка не найдена.")
+                    await _render_cb(query, text, kb, toast="Не найдено")
+                else:
+                    _target_input_set(uid, plat, ident)
+                    label = (f"Подписка {_PCT_PLATFORM_SHORT[plat]} "
+                             f"{esc(ident)}")
+                    await _render_cb(query, _target_prompt(label),
+                                     _nav_kb(_sub_cb(plat, ident)))
+            else:
+                await query.answer()
+        elif len(parts) == 4 and parts[1] == "targetrst":
+            target = parts[2]
+            if target in _CB_PLAT_REV:
+                plat, ident = _CB_PLAT_REV[target], parts[3]
+                store.watch_target_set(uid, plat, ident, None)
+                res = _screen_sub(uid, plat, ident) or _screen_subs(uid)
+                await _render_cb(query, res[0], res[1],
+                                 toast="Цель сброшена")
+            else:
+                await query.answer()
         elif len(parts) == 4 and parts[1] == "unsub":
             target = parts[2]
             if target in _CB_PLAT_REV:
@@ -1820,6 +1965,250 @@ async def on_share_compare_cb(query: CallbackQuery) -> None:
         source_price_u=sh.get("source_price_u"),
         source_url=sh.get("source_url") or "",
         echo_name=True, uid_override=uid)
+
+
+# ---------------- P1/P2: фидбек, пересчёт, inline, vision ----------------
+
+async def on_feedback_cb(query: CallbackQuery) -> None:
+    """Кнопки 👍/👎/🤔 под сравнением (fb:<id>:same|other|unsure)."""
+    data = query.data or ""
+    parts = data.split(":")
+    if len(parts) != 3:
+        await query.answer()
+        return
+    try:
+        fid = int(parts[1])
+        verdict_v = parts[2]
+    except (ValueError, IndexError):
+        await query.answer()
+        return
+    rec = store.feedback_get(fid)
+    if not rec:
+        await query.answer("Оценка устарела", show_alert=True)
+        return
+    if rec.get("verdict"):
+        await query.answer("Уже отмечено — спасибо!")
+        return
+    try:
+        changed = store.feedback_set_verdict(fid, verdict_v,
+                                             query.from_user.id)
+    except Exception:  # noqa: BLE001
+        changed = 0
+    if not changed:
+        await query.answer("Оценка устарела", show_alert=True)
+        return
+    try:
+        if verdict_v in ("same", "other") and rec.get("name") \
+                and rec.get("cand"):
+            semantic.apply_feedback(rec["name"], rec["cand"], verdict_v)
+    except Exception as e:  # noqa: BLE001
+        log.info("feedback apply: %s", e)
+    try:
+        store.event_log(query.from_user.id, "feedback",
+                        platform=rec.get("platform") or None,
+                        payload=f"{verdict_v}:{fid}")
+    except Exception:  # noqa: BLE001
+        pass
+    toast = {"same": "Спасибо! Запомнил: тот же товар.",
+             "other": "Спасибо! Другой товар — больше не предложу.",
+             "unsure": "Спасибо! Учту как спорный."}.get(
+                 verdict_v, "Спасибо!")
+    try:
+        await query.answer(toast)
+    except Exception:  # noqa: BLE001
+        pass
+    # Убираем кнопки оценки из клавиатуры этого сообщения.
+    try:
+        msg = query.message
+        kb = getattr(msg, "reply_markup", None)
+        if kb is not None and getattr(kb, "inline_keyboard", None):
+            rows = []
+            for row in kb.inline_keyboard:
+                nr = [b for b in row
+                      if not (getattr(b, "callback_data", "") or "")
+                      .startswith("fb:")]
+                if nr:
+                    rows.append(nr)
+            await msg.edit_reply_markup(
+                reply_markup=(InlineKeyboardMarkup(inline_keyboard=rows)
+                              if rows else None))
+    except Exception:  # noqa: BLE001
+        pass
+
+
+async def on_compare_cb(query: CallbackQuery) -> None:
+    """Кнопка «🔄 Пересчитать» (cmp:<tok>): повторный поиск без кэша."""
+    tok = (query.data or "").split(":", 1)[-1]
+    rec = _recompute_get(tok)
+    if not rec:
+        await query.answer("Расчёт устарел — пришли товар заново",
+                           show_alert=True)
+        return
+    try:
+        await query.answer("Пересчитываю без кэша…")
+    except Exception:  # noqa: BLE001
+        pass
+    msg = query.message
+    if msg is None:
+        return
+    uid = rec.get("uid_override")
+    if uid is None:
+        uid = query.from_user.id
+    await _send_compare(
+        msg, rec.get("name") or "",
+        source_platform=rec.get("source_platform"),
+        source_price_u=rec.get("source_price_u"),
+        source_url=rec.get("source_url") or "",
+        specs_text=rec.get("specs_text") or "",
+        watch_cb=rec.get("watch_cb"),
+        own_dup=rec.get("own_dup"),
+        src_flags=rec.get("src_flags"),
+        uid_override=uid,
+        force_refresh=True)
+
+
+async def on_inline_query(query) -> None:
+    """P1 inline-режим: @бот <название> — карточка-приглашение в любом чате."""
+    from aiogram.types import (InlineQueryResultArticle,  # noqa: PLC0415
+                               InputTextMessageContent)
+    q = (query.query or "").strip()
+    bot_u = _bot_username(getattr(query, "bot", None))
+    link = f"https://t.me/{bot_u}" if bot_u else ""
+    try:
+        store.event_log(query.from_user.id, "inline_query",
+                        payload=(q[:100] or "-"))
+    except Exception:  # noqa: BLE001
+        pass
+    results = []
+    if q:
+        text = (f"🔎 «{q[:100]}» — проверь цены на WB, Ozon, Авито и "
+                "Яндекс Маркете в боте «Купи дешевле»")
+        if link:
+            text += f": {link}"
+        kb = None
+        if link:
+            kb = InlineKeyboardMarkup(inline_keyboard=[[
+                InlineKeyboardButton(text="Открыть бота", url=link)]])
+        results.append(InlineQueryResultArticle(
+            id=secrets.token_hex(6),
+            title=f"Сравнить «{q[:60]}»",
+            description="Цены на WB, Ozon, Авито, Яндекс Маркете",
+            input_message_content=InputTextMessageContent(
+                message_text=text, disable_web_page_preview=True),
+            reply_markup=kb))
+    else:
+        results.append(InlineQueryResultArticle(
+            id="hint",
+            title="Купи дешевле — сравнить цены",
+            description="Напиши название товара, например: наушники AirPods",
+            input_message_content=InputTextMessageContent(
+                message_text="Проверь, не переплачиваешь ли: @%s"
+                             % (bot_u or "kupl_deshevo_bot")),
+        ))
+    try:
+        await query.answer(results, cache_time=30, is_personal=True)
+    except Exception as e:  # noqa: BLE001
+        log.info("inline answer: %s", e)
+
+
+async def vision_extract_title(image_bytes: bytes) -> str | None:
+    """P2 vision: название товара со скриншота через OpenAI-совместимый
+    endpoint из конфига. Пусто/ошибка — None (graceful fallback)."""
+    if not getattr(config, "VISION_ENABLED", False):
+        return None
+    url = getattr(config, "VISION_API_URL", "") or ""
+    key = getattr(config, "VISION_API_KEY", "") or ""
+    model = getattr(config, "VISION_MODEL", "") or ""
+    if not url or not key or not model:
+        return None
+    if not image_bytes or len(image_bytes) > int(
+            getattr(config, "VISION_MAX_BYTES", 5242880)):
+        return None
+    ext = _image_ext(image_bytes)
+    mime = ("image/png" if ext == ".png"
+            else ("image/webp" if ext == ".webp" else "image/jpeg"))
+    data_url = ("data:" + mime + ";base64,"
+                + base64.b64encode(image_bytes).decode("ascii"))
+    body = {
+        "model": model,
+        "temperature": 0,
+        "messages": [
+            {"role": "system", "content":
+             "Ты распознаёшь товар на скриншоте карточки. Верни ТОЛЬКО "
+             "название товара (бренд, модель, ключевые характеристики) "
+             "одной строкой, без цены и лишних слов."},
+            {"role": "user", "content": [
+                {"type": "text", "text":
+                 "Какой товар на скриншоте? Верни название одной строкой."},
+                {"type": "image_url", "image_url": {"url": data_url}},
+            ]},
+        ],
+    }
+    try:
+        async with CurlSession(
+                impersonate="chrome",
+                timeout=float(getattr(config, "VISION_TIMEOUT", 40))) as s:
+            resp = await s.post(
+                url, json=body,
+                headers={"Authorization": f"Bearer {key}",
+                         "Content-Type": "application/json"})
+        if resp.status_code != 200:
+            log.info("vision: HTTP %s", resp.status_code)
+            return None
+        data = resp.json()
+        choice = (data.get("choices") or [{}])[0]
+        content = ((choice.get("message") or {}).get("content")
+                   or choice.get("text") or "")
+        if isinstance(content, list):
+            content = " ".join(str(p.get("text") or "")
+                               for p in content if isinstance(p, dict))
+        title = re.sub(r"\s+", " ", str(content)).strip().strip('"«»')
+        return title[:160] or None
+    except Exception as e:  # noqa: BLE001
+        log.info("vision: %s", type(e).__name__)
+        return None
+
+
+async def on_photo(message: Message) -> None:
+    """P2: фото/скриншот → распознать товар и запустить сравнение."""
+    _trace_reset()
+    uid = message.from_user.id if message.from_user else None
+    enabled = (getattr(config, "VISION_ENABLED", False)
+               and bool(getattr(config, "VISION_API_URL", ""))
+               and bool(getattr(config, "VISION_API_KEY", ""))
+               and bool(getattr(config, "VISION_MODEL", "")))
+    if not enabled:
+        await message.answer(
+            "📷 Поиск по скриншоту пока не включён. Пришли ссылку на товар, "
+            "артикул WB или название текстом — сравню цены.",
+            reply_markup=_nav_kb("s:home"))
+        return
+    data = b""
+    try:
+        photo = (message.photo or [])[-1]
+        bio = await message.bot.download(photo.file_id,
+                                         destination=io.BytesIO())
+        data = bio.getvalue() if hasattr(bio, "getvalue") else bytes(bio or b"")
+    except Exception as e:  # noqa: BLE001
+        log.info("photo download: %s", type(e).__name__)
+    title = await vision_extract_title(data) if data else None
+    if not title:
+        await message.answer(
+            "🤔 Не смог распознать товар на фото. Пришли ссылку на товар "
+            "или название текстом — сравню цены.")
+        return
+    try:
+        store.event_log(uid, "vision", payload=title[:100])
+    except Exception:  # noqa: BLE001
+        pass
+    await message.answer(f"📷 На фото похоже на: «{esc(title[:80])}». "
+                         "Сравниваю цены…")
+    try:
+        await _send_compare(message, title)
+    except Exception as e:  # noqa: BLE001
+        log.warning("vision compare: %s", e)
+        await message.answer("Не получилось сравнить — попробуй прислать "
+                             "название текстом.")
 
 
 async def cmd_price(message: Message, command: CommandObject) -> None:
@@ -2025,7 +2414,9 @@ def _unit_price_note(title: str, price_u: int | None) -> str:
 def _compare_kb(offers: list[dict], best: dict | None,
                 watch_cb: str | None, source_url: str = "",
                 source_label: str = "", src_key: str = "",
-                share_cb: str | None = None) -> InlineKeyboardMarkup | None:
+                share_cb: str | None = None,
+                fb_id: int | None = None,
+                recompute_cb: str | None = None) -> InlineKeyboardMarkup | None:
     """Кнопки ПОД ПОСЛЕДНИМ ПОСТОМ сценария (сообщение сравнения): следить
     за ценой исходной карточки + поделиться выгодой + купить на площадке
     лучшего предложения и на следующей дешёвой площадке (решение владельца
@@ -2040,6 +2431,15 @@ def _compare_kb(offers: list[dict], best: dict | None,
     if share_cb:
         rows.append([InlineKeyboardButton(text="📤 Поделиться выгодой",
                                           callback_data=share_cb)])
+    if fb_id:
+        rows.append([
+            InlineKeyboardButton(text="👍 Тот же",
+                                 callback_data=f"fb:{fb_id}:same"),
+            InlineKeyboardButton(text="👎 Другой",
+                                 callback_data=f"fb:{fb_id}:other"),
+            InlineKeyboardButton(text="🤔 Не уверен",
+                                 callback_data=f"fb:{fb_id}:unsure"),
+        ])
     buys: list[dict] = []
     if best is not None:
         buys.append(best)
@@ -2060,6 +2460,9 @@ def _compare_kb(offers: list[dict], best: dict | None,
     if not buys and source_url:
         rows.append([InlineKeyboardButton(
             text=f"🛒 Купить на {source_label}", url=source_url)])
+    if recompute_cb:
+        rows.append([InlineKeyboardButton(text="🔄 Пересчитать",
+                                          callback_data=recompute_cb)])
     return InlineKeyboardMarkup(inline_keyboard=rows) if rows else None
 
 
@@ -2106,13 +2509,16 @@ async def _send_compare(message, name: str,
                         watch_cb: str | None = None,
                         own_dup: dict | None = None,
                         src_flags: list[str] | None = None,
-                        uid_override: int | None = None) -> None:
+                        uid_override: int | None = None,
+                        force_refresh: bool = False) -> None:
     t_all = time.monotonic()
+    verdict.clear_review_flags()
     src_key = CMP_PLATFORMS.get(source_platform or "", source_platform)
     src_label = {"wb": "Wildberries", "ozon": "Ozon", "avito": "Авито",
                  "yandex": "Яндекс Маркет"}.get(src_key or "", "")
     uid = (uid_override if uid_override is not None
            else getattr(message.from_user, "id", None))
+    ab_var = semantic.ab_variant(uid) if uid is not None else "A"
     # 22.12.2026 (P0 скорость): быстрый rule-чек до LLM и поиска — отказ по
     # правилам мгновенный. Исключение (P0 точность): если LLM ранее уверенно
     # (>= SEMANTIC_CONFLICT_MIN) сказала «product», одно правило не отказывает
@@ -2137,6 +2543,7 @@ async def _send_compare(message, name: str,
             sem_min=float(getattr(config, "SEMANTIC_ACC_ADD_MIN", 0.85)))
         _trace_stage("rule", time.monotonic() - t_all)
         _trace_stage("total", time.monotonic() - t_all)
+        _timing_save(uid)
         # Статистика сравнения пишется и для отказов (чтобы /stats не терял
         # попытки), поэтому событие логируется ДО раннего возврата.
         store.event_log(uid, "compare", platform=src_key)
@@ -2151,6 +2558,7 @@ async def _send_compare(message, name: str,
                       sem_conf=float((peek or {}).get("conf") or 0.0))
         _trace_stage("rule", time.monotonic() - t_all)
         _trace_stage("total", time.monotonic() - t_all)
+        _timing_save(uid)
         store.event_log(uid, "compare", platform=src_key)
         await message.answer(
             f"🚫 «{esc(name[:70])}» — реплика или «по мотивам»: это не оригинал. "
@@ -2182,13 +2590,19 @@ async def _send_compare(message, name: str,
     sem_res = None
     sem_elapsed = 0.0
     offers_elapsed = 0.0
+    offers_meta: dict = {}
+    city = store.user_city_get(uid) if uid else None
 
     async def _sem_job() -> None:
         nonlocal sem_res, sem_elapsed
         st = time.monotonic()
         try:
             if getattr(config, "SEMANTIC_ENABLED", True):
-                sem_res = await semantic.source_kind(name)
+                if ab_var == "A":
+                    sem_res = await semantic.source_kind(name)
+                else:
+                    sem_res = await semantic.source_kind(name,
+                                                         variant=ab_var)
         except Exception:  # noqa: BLE001
             sem_res = None
         finally:
@@ -2199,8 +2613,8 @@ async def _send_compare(message, name: str,
         st = time.monotonic()
         try:
             return await cross.offers(
-                name, source,
-                city=store.user_city_get(uid) if uid else None)
+                name, source, city=city, use_cache=True,
+                force=bool(force_refresh), meta=offers_meta)
         finally:
             offers_elapsed = time.monotonic() - st
 
@@ -2217,12 +2631,21 @@ async def _send_compare(message, name: str,
     _trace_stage("offers", offers_elapsed)
     if isinstance(offers_res, cross.Refusal):
         _trace_stage("total", time.monotonic() - t_all)
+        _timing_save(uid)
         store.event_log(uid, "compare", platform=src_key)
         await message.answer(f"🤷 «{esc(name[:70])}» — {offers_res}")
         return
     if isinstance(offers_res, BaseException):
         raise offers_res
     offers = offers_res
+    _degraded = list(offers_meta.get("degraded") or [])
+    if _degraded:
+        LAST_TRACE["degraded"] = _degraded
+        try:
+            store.event_log(uid, "compare_degraded", platform=src_key,
+                            payload=",".join(_degraded)[:100])
+        except Exception:  # noqa: BLE001
+            pass
     # 17.12.2026: семантика уточняет, что это — самостоятельный товар,
     # аксессуар/деталь или реплика; при недоступности LLM работают правила.
     # 22.12.2026: конфликт rule_acc vs cached product >= порога уже снят выше
@@ -2244,6 +2667,7 @@ async def _send_compare(message, name: str,
             sem_kind=sem_k, sem_conf=sem_c,
             sem_min=float(getattr(config, "SEMANTIC_ACC_ADD_MIN", 0.85)))
         _trace_stage("total", time.monotonic() - t_all)
+        _timing_save(uid)
         store.event_log(uid, "compare", platform=src_key)
         await message.answer(
             f"🚫 «{esc(name[:70])}» — это не сам товар (аксессуар, запчасть, "
@@ -2258,6 +2682,7 @@ async def _send_compare(message, name: str,
             rule_rep=bool(rule_rep), sem_rep=bool(sem_rep),
             sem_kind=sem_k, sem_conf=sem_c)
         _trace_stage("total", time.monotonic() - t_all)
+        _timing_save(uid)
         store.event_log(uid, "compare", platform=src_key)
         await message.answer(
             f"🚫 «{esc(name[:70])}» — реплика или «по мотивам»: это не оригинал. "
@@ -2267,6 +2692,12 @@ async def _send_compare(message, name: str,
         return
     head: list[str] = ["🔍 " + cross.spec_line(name, specs_text or "",
                                                  cross.matching_warnings())]
+    if _degraded:
+        _pnames = {"wb": "Wildberries", "ozon": "Ozon", "avito": "Авито",
+                   "yandex": "Яндекс Маркет"}
+        head.append("⚠️ Не ответили: " + ", ".join(
+            _pnames.get(x, x) for x in _degraded)
+            + " — сравнение по остальным площадкам.")
     best: dict | None = None
     eff_best: dict | None = None  # для кнопок: дубликат из карточки тоже кандидат
     t_verdict = time.monotonic()
@@ -2324,8 +2755,42 @@ async def _send_compare(message, name: str,
             # 17.12.2026: семантический слой — память решений + оценка по
             # извлечённым полям карточек; спорные пары уходят в прежний
             # match_check, а его вердикты тоже запоминаются.
-            checked = await semantic.check_candidates(
-                name, cands, specs_text or "", fallback=verdict.match_check)
+            # P2 (22.12.2026): LLM-ревью — только для рискованных ответов;
+            # флаги риска выставляем заранее (кросс-площадка, скидка, no-name,
+            # конфликт rule/semantic), артефакты проверяются всегда.
+            try:
+                verdict.clear_review_flags()
+                if len(offers) > 1:
+                    verdict.set_review_flags("cross")
+                if conflict:
+                    verdict.set_review_flags("conflict")
+                if source_price_u:
+                    for _o in offers:
+                        _pp = _o.get("price_u")
+                        if _pp and int(_pp) < int(source_price_u):
+                            _dp = (int(source_price_u) - int(_pp)) * 100.0 / int(source_price_u)
+                            if _dp > float(getattr(
+                                    config, "REVIEW_RISK_DISCOUNT_PCT", 30)):
+                                verdict.set_review_flags("discount")
+                                break
+                best_pre = next((o for o in offers
+                                 if not o.get("suspicious")
+                                 and not o.get("mismatch")
+                                 and not o.get("unverified")), None)
+                if best_pre and best_pre.get("title") and (
+                        semantic.identity_unconfirmed(
+                            name, best_pre.get("title") or "")):
+                    verdict.set_review_flags("no-name")
+            except Exception:  # noqa: BLE001
+                pass
+            if ab_var == "A":
+                checked = await semantic.check_candidates(
+                    name, cands, specs_text or "",
+                    fallback=verdict.match_check)
+            else:
+                checked = await semantic.check_candidates(
+                    name, cands, specs_text or "",
+                    fallback=verdict.match_check, variant=ab_var)
             for k, (i, j) in enumerate(to_check):
                 if checked[k] is True:
                     tgt = offers[i]["top"][j] if j >= 0 else offers[i]
@@ -2430,16 +2895,25 @@ async def _send_compare(message, name: str,
                 if t_ad:
                     head.append(f"      <i>{esc(t_ad)}</i>")
         head.append("\n📋 <b>Итог</b>")
+        _wait_hist = None
+        try:
+            _wait_hist = semantic.wait_or_buy_stats(
+                name, (best or {}).get("price_u") or source_price_u)
+        except Exception:  # noqa: BLE001
+            _wait_hist = None
         head.extend(verdict.compare_summary(name, offers, source_price_u,
                                             own_dup=own_dup,
-                                            src_flags=src_flags))
+                                            src_flags=src_flags,
+                                            city=city,
+                                            history=_wait_hist))
     else:
         head.append("Похожих предложений на других площадках не нашлось — "
                     "возможно, товар там называется иначе.")
         head.append("\n📋 <b>Итог</b>")
         head.extend(verdict.compare_summary(name, [], source_price_u,
                                             own_dup=own_dup,
-                                            src_flags=src_flags))
+                                            src_flags=src_flags,
+                                            city=city))
     try:
         semantic.record_offers_history(name, offers or [], source_price_u,
                                        src_key or "")
@@ -2467,14 +2941,33 @@ async def _send_compare(message, name: str,
             share_cb = f"sh:{_sid}"
         except Exception as e:  # noqa: BLE001 — шеринг не должен ломать ответ
             log.warning("share_add: %s", e)
+    # P1: заготовка фидбека 👍/👎/🤔 под сравнением (вердикт ставится кнопкой).
+    fb_id = None
+    if getattr(config, "FEEDBACK_ENABLED", True) and uid:
+        try:
+            _cand_title = ((rec_offer or {}).get("title")
+                           or (best or {}).get("title") or "")
+            if _cand_title:
+                fb_id = store.feedback_add(
+                    uid, "", name, str(_cand_title)[:300],
+                    (rec_offer or {}).get("platform") or "",
+                    (rec_offer or {}).get("price_u"),
+                    ab_var, float(save_pct) if save_pct else None)
+        except Exception:  # noqa: BLE001
+            fb_id = None
+    rec_tok = _recompute_put(name, source_platform, source_price_u,
+                             source_url or "", specs_text or "", watch_cb,
+                             own_dup, src_flags, uid_override)
     # Без превью ссылок: Telegram иначе рисует под сообщением огромную
     # карточку-превью первой ссылки («открыть»), и текст «съезжает»
     # (жалоба владельца 12.12.2026).
     kb = _compare_kb(offers, rec_offer, watch_cb, source_url or "",
-                     src_label, src_key, share_cb=share_cb)
+                     src_label, src_key, share_cb=share_cb, fb_id=fb_id,
+                     recompute_cb=f"cmp:{rec_tok}")
     await message.answer("\n".join(head), parse_mode=ParseMode.HTML,
                          disable_web_page_preview=True, reply_markup=kb)
     store.event_log(uid, "compare", platform=src_key)
+    store.event_log(uid, "compare_ok", platform=src_key)
     # Личная экономия и реферальная награда — после успешного сравнения
     # (отказы/ошибки сюда не доходят, накрутка отсекается в store).
     if save_u > 0:
@@ -2505,6 +2998,7 @@ async def _send_compare(message, name: str,
         except Exception:  # noqa: BLE001
             pass
     _trace_stage("total", time.monotonic() - t_all)
+    _timing_save(uid)
 
 
 async def _auto_compare(message: Message, name: str, platform: str,
@@ -3128,6 +3622,38 @@ async def on_text(message: Message) -> None:
     if not text:
         return
     uid = message.from_user.id
+    tgt_st = _target_input_take(uid)
+    if tgt_st:
+        val_u = _parse_target_price(text)
+        if val_u is not None:
+            plat, ident = tgt_st.get("platform"), tgt_st.get("id")
+            changed = (store.watch_target_set(uid, plat, ident, val_u)
+                       if plat else 0)
+            if changed:
+                screen, kb = (_screen_sub(uid, plat, ident)
+                              or _screen_subs(uid))
+                notice = f"✅ Готово: цель {money(val_u)}."
+            else:
+                screen, kb = _screen_subs(uid,
+                                          notice="Подписка не найдена.")
+                notice = ""
+            out = (notice + "\n\n" + screen) if notice else screen
+            await message.answer(out, parse_mode=ParseMode.HTML,
+                                 reply_markup=kb)
+            return
+        if not _looks_like_product_input(text):
+            plat, ident = tgt_st.get("platform"), tgt_st.get("id")
+            if plat:
+                _target_input_set(uid, plat, ident)
+            lo = int(getattr(config, "TARGET_PRICE_MIN_U", 10000))
+            hi = int(getattr(config, "TARGET_PRICE_MAX_U", 10000000000))
+            back = (_sub_cb(plat, ident) if plat else "s:subs")
+            await message.answer(
+                f"Нужна цена в рублях от {money(lo)} до {money(hi)} — "
+                "цель не изменена. Например: 15000 или 15к. Пришли ещё раз "
+                "или нажми готовое значение кнопкой.",
+                parse_mode=ParseMode.HTML, reply_markup=_nav_kb(back))
+            return
     st = _pct_input_take(uid)
     if st:
         val = _parse_pct_arg(text)
@@ -3286,9 +3812,184 @@ async def on_text(message: Message) -> None:
 
 # ---------------- watch loop ----------------
 
+def _target_hit(w: dict, price_u) -> bool:
+    """P1: сработала целевая цена? last_price_u > target >= price_u (антиспам)."""
+    try:
+        tgt = w.get("target_price_u")
+        if not tgt or not price_u:
+            return False
+        tgt = int(tgt)
+        p = int(price_u)
+        if p > tgt:
+            return False
+        last = w.get("last_price_u")
+        if last is None:
+            return True
+        return int(last) > tgt
+    except (TypeError, ValueError):
+        return False
+
+
+def _watch_near_interval() -> int:
+    """P1: чаще опрашивать подписки около цели (WATCH_NEAR_*)."""
+    base = int(getattr(config, "WATCH_INTERVAL_SEC", 1800))
+    near_s = int(getattr(config, "WATCH_NEAR_INTERVAL_S", 600))
+    mult = float(getattr(config, "WATCH_NEAR_MULT", 2.0))
+    if near_s <= 0 or near_s >= base or mult <= 0:
+        return base
+    try:
+        rows = []
+        for fn in ("watch_list", "ozon_watch_list", "avito_watch_list",
+                   "yandex_watch_list"):
+            try:
+                rows.extend(getattr(store, fn)() or [])
+            except Exception:  # noqa: BLE001
+                pass
+        for w in rows:
+            tgt = w.get("target_price_u")
+            last = w.get("last_price_u") or w.get("base_price_u")
+            if tgt and last and int(last) <= int(tgt) * mult:
+                return near_s
+    except Exception:  # noqa: BLE001
+        pass
+    return base
+
+
+def _watch_batch_put(pending: dict, uid, text: str, kb=None) -> None:
+    pending.setdefault(uid, []).append((text, kb))
+
+
+async def _watch_batch_flush(bot: Bot, pending: dict) -> None:
+    """P1: батч watch-очереди — несколько алертов одному пользователю
+    уходят одним сообщением (кнопки объединяются), а не спамом."""
+    cap = max(1, int(getattr(config, "WATCH_BATCH_SIZE", 4)))
+    for uid, items in pending.items():
+        if not items:
+            continue
+        for i in range(0, len(items), cap * 2):
+            chunk = items[i:i + cap * 2]
+            try:
+                if len(chunk) == 1:
+                    text, kb = chunk[0]
+                    await bot.send_message(uid, text, parse_mode=ParseMode.HTML,
+                                           reply_markup=kb,
+                                           disable_web_page_preview=True)
+                    continue
+                parts = [f"📬 <b>Обновления по подпискам</b> ({len(chunk)})", ""]
+                rows: list[list[InlineKeyboardButton]] = []
+                seen: set[str] = set()
+                for text, kb in chunk:
+                    parts.append(text)
+                    parts.append("")
+                    if kb is not None and getattr(kb, "inline_keyboard", None):
+                        for row in kb.inline_keyboard:
+                            r2 = []
+                            for b in row:
+                                key = (getattr(b, "url", None)
+                                       or getattr(b, "callback_data", None)
+                                       or getattr(b, "text", ""))
+                                if key and key not in seen:
+                                    seen.add(key)
+                                    r2.append(b)
+                            if r2:
+                                rows.append(r2)
+                body = "\n".join(parts).strip()
+                if len(body) > 3900:
+                    body = body[:3850].rstrip() + "\n…"
+                mk = (InlineKeyboardMarkup(inline_keyboard=rows)
+                      if rows else None)
+                await bot.send_message(uid, body, parse_mode=ParseMode.HTML,
+                                       reply_markup=mk,
+                                       disable_web_page_preview=True)
+            except Exception as e:  # noqa: BLE001
+                log.warning("watch batch %s: %s", uid, e)
+
+
+async def digest_loop(bot: Bot) -> None:
+    """P1: периодический дайджест «ваши подписки подешевели» (DIGEST_*)."""
+    if not getattr(config, "DIGEST_ENABLED", False):
+        return
+    interval = max(3600, int(getattr(config, "DIGEST_INTERVAL_S", 86400)))
+    min_pct = float(getattr(config, "DIGEST_MIN_PCT", 5))
+    await asyncio.sleep(120)
+    while True:
+        try:
+            lines: dict[int, list[str]] = {}
+            for w in store.watch_list():
+                base, last = w.get("base_price_u"), w.get("last_price_u")
+                if not base or not last or last >= base:
+                    continue
+                drop = round((1 - last / base) * 100, 1)
+                if drop >= min_pct:
+                    lines.setdefault(w["user_id"], []).append(
+                        f"• WB {esc(str(w['nm']))}: {money(last)} "
+                        f"(−{drop}%)")
+            for w in store.ozon_watch_list():
+                base, last = w.get("base_price_u"), w.get("last_price_u")
+                if base and last and last < base:
+                    drop = round((1 - last / base) * 100, 1)
+                    if drop >= min_pct:
+                        lines.setdefault(w["user_id"], []).append(
+                            f"• Ozon {esc(str(w['sku']))}: {money(last)} "
+                            f"(−{drop}%)")
+            for uid, items in lines.items():
+                text = ("📊 <b>Дайджест подписок</b>\n" + "\n".join(items[:20])
+                        + "\n\nОткрыть подписки — /start → «Подписки».")
+                try:
+                    await bot.send_message(uid, text,
+                                           parse_mode=ParseMode.HTML)
+                except Exception as e:  # noqa: BLE001
+                    log.warning("digest %s: %s", uid, e)
+            try:
+                store.setting_set("digest.last_ts", {"ts": time.time()})
+            except Exception:  # noqa: BLE001
+                pass
+        except Exception as e:  # noqa: BLE001
+            log.error("digest_loop: %s", e)
+        await asyncio.sleep(interval)
+
+
+async def feedback_review_loop(bot: Bot) -> None:
+    """P1: недельный разбор фидбека (сводка + датасет + блокировки пар)."""
+    if not getattr(config, "FEEDBACK_ENABLED", True):
+        return
+    interval = max(86400, int(getattr(config, "FEEDBACK_REVIEW_INTERVAL_S",
+                                      604800)))
+    await asyncio.sleep(300)
+    while True:
+        try:
+            rep = semantic.feedback_weekly_report(7)
+            try:
+                store.setting_set("feedback.weekly_report", {
+                    "ts": time.time(),
+                    "stats": rep.get("stats"),
+                    "rejected": rep.get("rejected_pairs") or [],
+                })
+            except Exception:  # noqa: BLE001
+                pass
+            try:
+                import json  # noqa: PLC0415
+                ds = rep.get("dataset") or []
+                if ds:
+                    path = config.PROJECT_DIR / "feedback_dataset.json"
+                    path.write_text(json.dumps(ds, ensure_ascii=False,
+                                               indent=1), encoding="utf-8")
+            except Exception as e:  # noqa: BLE001
+                log.warning("feedback dataset: %s", e)
+            try:
+                cal = semantic.calibrate_thresholds(90)
+                store.setting_set("semantic.calibration", cal)
+            except Exception:  # noqa: BLE001
+                pass
+        except Exception as e:  # noqa: BLE001
+            log.error("feedback_review_loop: %s", e)
+        await asyncio.sleep(interval)
+
+
 async def watch_loop(bot: Bot) -> None:
     await asyncio.sleep(60)  # прогреться
     while True:
+        pending: dict = {}
         try:
             for w in store.watch_list():
                 nm = w["nm"]
@@ -3311,16 +4012,17 @@ async def watch_loop(bot: Bot) -> None:
                 if _watch_should_notify(price_u, base, pct):
                     diff = round((1 - price_u / base) * 100)
                     name = (card_data or {}).get("name") or f"Товар {nm}"
-                    try:
-                        await bot.send_message(
-                            w["user_id"],
-                            f"📉 Дешевле на {diff}% (порог {_fmt_pct(pct)}%)!\n"
-                            f"{esc(name[:60])}\n"
-                            f"Было (твоя база): {money(base)} → стало: "
-                            f"<b>{money(price_u)}</b>",
-                            parse_mode=ParseMode.HTML, reply_markup=buy_kb(nm))
-                    except Exception as e:
-                        log.warning("watch notify %s: %s", w["user_id"], e)
+                    _watch_batch_put(pending, w["user_id"],
+                        f"📉 Дешевле на {diff}% (порог {_fmt_pct(pct)}%)!\n"
+                        f"{esc(name[:60])}\n"
+                        f"Было (твоя база): {money(base)} → стало: "
+                        f"<b>{money(price_u)}</b>", buy_kb(nm))
+                if _target_hit(w, price_u):
+                    name = (card_data or {}).get("name") or f"Товар {nm}"
+                    _watch_batch_put(pending, w["user_id"],
+                        f"🎯 Цель достигнута: {money(price_u)} "
+                        f"(цель {money(w.get('target_price_u'))})!\n"
+                        f"{esc(name[:60])}", buy_kb(nm))
                 store.watch_update(w["user_id"], nm, price_u)
                 await asyncio.sleep(2)
 
@@ -3339,19 +4041,22 @@ async def watch_loop(bot: Bot) -> None:
                 pct = _sub_threshold_pct(w["user_id"], w.get("drop_pct"))
                 if _watch_should_notify(price_u, base, pct):
                     diff = round((1 - price_u / base) * 100)
-                    try:
-                        await bot.send_message(
-                            w["user_id"],
-                            f"📉 Дешевле на {diff}% на Ozon (порог {_fmt_pct(pct)}%)!\n"
-                            f"{esc((card_data.get('name') or f'Ozon {sku}')[:60])}\n"
-                            f"Было (твоя база): {money(base)} → стало: "
-                            f"<b>{money(price_u)}</b>",
-                            parse_mode=ParseMode.HTML,
-                            reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
-                                InlineKeyboardButton(text="🛒 Купить на Ozon",
-                                                     url=ozon_url(sku))]]))
-                    except Exception as e:
-                        log.warning("ozon watch notify %s: %s", w["user_id"], e)
+                    _watch_batch_put(pending, w["user_id"],
+                        f"📉 Дешевле на {diff}% на Ozon (порог {_fmt_pct(pct)}%)!\n"
+                        f"{esc((card_data.get('name') or f'Ozon {sku}')[:60])}\n"
+                        f"Было (твоя база): {money(base)} → стало: "
+                        f"<b>{money(price_u)}</b>",
+                        InlineKeyboardMarkup(inline_keyboard=[[
+                            InlineKeyboardButton(text="🛒 Купить на Ozon",
+                                                 url=ozon_url(sku))]]))
+                if _target_hit(w, price_u):
+                    _watch_batch_put(pending, w["user_id"],
+                        f"🎯 Цель достигнута на Ozon: {money(price_u)} "
+                        f"(цель {money(w.get('target_price_u'))})!\n"
+                        f"{esc((card_data.get('name') or f'Ozon {sku}')[:60])}",
+                        InlineKeyboardMarkup(inline_keyboard=[[
+                            InlineKeyboardButton(text="🛒 Купить на Ozon",
+                                                 url=ozon_url(sku))]]))
                 store.ozon_watch_update(w["user_id"], sku, price_u)
                 await asyncio.sleep(3)
 
@@ -3368,20 +4073,22 @@ async def watch_loop(bot: Bot) -> None:
                 pct = _sub_threshold_pct(w["user_id"], w.get("drop_pct"))
                 if _watch_should_notify(price_u, base, pct):
                     diff = round((1 - price_u / base) * 100)
-                    try:
-                        await bot.send_message(
-                            w["user_id"],
-                            f"📉 Дешевле на {diff}% на Авито (порог {_fmt_pct(pct)}%)!\n"
-                            f"{esc((it.get('title') or 'Объявление')[:60])}\n"
-                            f"Было (твоя база): {money(base)} → стало: "
-                            f"<b>{money(price_u)}</b>",
-                            parse_mode=ParseMode.HTML,
-                            reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
-                                InlineKeyboardButton(
-                                    text="🛒 Открыть на Авито", url=w["url"])]]))
-                    except Exception as e:
-                        log.warning("avito watch notify %s: %s",
-                                    w["user_id"], e)
+                    _watch_batch_put(pending, w["user_id"],
+                        f"📉 Дешевле на {diff}% на Авито (порог {_fmt_pct(pct)}%)!\n"
+                        f"{esc((it.get('title') or 'Объявление')[:60])}\n"
+                        f"Было (твоя база): {money(base)} → стало: "
+                        f"<b>{money(price_u)}</b>",
+                        InlineKeyboardMarkup(inline_keyboard=[[
+                            InlineKeyboardButton(
+                                text="🛒 Открыть на Авито", url=w["url"])]]))
+                if _target_hit(w, price_u):
+                    _watch_batch_put(pending, w["user_id"],
+                        f"🎯 Цель достигнута на Авито: {money(price_u)} "
+                        f"(цель {money(w.get('target_price_u'))})!\n"
+                        f"{esc((it.get('title') or 'Объявление')[:60])}",
+                        InlineKeyboardMarkup(inline_keyboard=[[
+                            InlineKeyboardButton(
+                                text="🛒 Открыть на Авито", url=w["url"])]]))
                 store.avito_watch_update(w["user_id"], w["item_id"], price_u)
                 await asyncio.sleep(2)
 
@@ -3398,27 +4105,35 @@ async def watch_loop(bot: Bot) -> None:
                 pct = _sub_threshold_pct(w["user_id"], w.get("drop_pct"))
                 if _watch_should_notify(price_u, base, pct):
                     diff = round((1 - price_u / base) * 100)
-                    try:
-                        await bot.send_message(
-                            w["user_id"],
-                            f"📉 Дешевле на {diff}% на Яндекс Маркете "
-                            f"(порог {_fmt_pct(pct)}%)!\n"
-                            f"{esc((it.get('title') or 'Товар')[:60])}\n"
-                            f"Было (твоя база): {money(base)} → стало: "
-                            f"<b>{money(price_u)}</b>",
-                            parse_mode=ParseMode.HTML,
-                            reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
-                                InlineKeyboardButton(
-                                    text="🛒 Открыть на Яндекс Маркете",
-                                    url=w["url"])]]))
-                    except Exception as e:
-                        log.warning("yandex watch notify %s: %s",
-                                    w["user_id"], e)
+                    _watch_batch_put(pending, w["user_id"],
+                        f"📉 Дешевле на {diff}% на Яндекс Маркете "
+                        f"(порог {_fmt_pct(pct)}%)!\n"
+                        f"{esc((it.get('title') or 'Товар')[:60])}\n"
+                        f"Было (твоя база): {money(base)} → стало: "
+                        f"<b>{money(price_u)}</b>",
+                        InlineKeyboardMarkup(inline_keyboard=[[
+                            InlineKeyboardButton(
+                                text="🛒 Открыть на Яндекс Маркете",
+                                url=w["url"])]]))
+                if _target_hit(w, price_u):
+                    _watch_batch_put(pending, w["user_id"],
+                        f"🎯 Цель достигнута на Яндекс Маркете: "
+                        f"{money(price_u)} (цель "
+                        f"{money(w.get('target_price_u'))})!\n"
+                        f"{esc((it.get('title') or 'Товар')[:60])}",
+                        InlineKeyboardMarkup(inline_keyboard=[[
+                            InlineKeyboardButton(
+                                text="🛒 Открыть на Яндекс Маркете",
+                                url=w["url"])]]))
                 store.yandex_watch_update(w["user_id"], w["item_id"], price_u)
                 await asyncio.sleep(2)
         except Exception as e:
             log.error("watch_loop: %s", e)
-        await asyncio.sleep(config.WATCH_INTERVAL_SEC)
+        try:
+            await _watch_batch_flush(bot, pending)
+        except Exception as e:  # noqa: BLE001
+            log.error("watch_loop flush: %s", e)
+        await asyncio.sleep(_watch_near_interval())
 
 
 # ---------------- запуск ----------------
@@ -3527,6 +4242,11 @@ async def main() -> None:
     store.init_db()
     rtsettings.apply_overrides()  # настройки из веб-панели (БД) → config
     store.prune_events(config.EVENTS_KEEP_DAYS)
+    try:
+        store.day_stats_rollup()
+        store.prune_caches(config.CACHE_KEEP_DAYS)
+    except Exception as e:  # noqa: BLE001
+        log.warning("maintenance: %s", e)
     store.bootstrap_token_from_secrets()
     store.signal_refresh()  # пусть демон сразу снимет свежие куки
     bot = make_bot()
@@ -3555,6 +4275,7 @@ async def main() -> None:
     dp.message.register(cmd_income, Command("income"))
     dp.message.register(on_successful_payment, F.successful_payment)
     dp.pre_checkout_query.register(on_pre_checkout)
+    dp.message.register(on_photo, F.photo)
     dp.message.register(on_text, F.text)
     dp.message.register(lambda m: m.answer("Пришли текст или ссылку 🙂"), ~F.text)
     dp.callback_query.register(on_watch_cb, F.data.startswith("w:"))
@@ -3567,6 +4288,9 @@ async def main() -> None:
     dp.callback_query.register(on_share_cb, F.data.startswith("sh:"))
     dp.callback_query.register(on_share_compare_cb,
                                F.data.startswith("shc:"))
+    dp.callback_query.register(on_feedback_cb, F.data.startswith("fb:"))
+    dp.callback_query.register(on_compare_cb, F.data.startswith("cmp:"))
+    dp.inline_query.register(on_inline_query)
     dp.callback_query.register(on_tariff_sbp_check_cb,
                                F.data.startswith("tariff:sbpcheck:"))
     dp.callback_query.register(on_tariff_sbp_cb,
@@ -3581,6 +4305,8 @@ async def main() -> None:
     # Имя, краткое описание и описание профиля с эмодзи (17.12.2026).
     await apply_bot_profile(bot)
     task = asyncio.create_task(watch_loop(bot))
+    extra_tasks = [asyncio.create_task(digest_loop(bot)),
+                   asyncio.create_task(feedback_review_loop(bot))]
     # Веб-панель администратора (аналитика, настройки, провайдеры LLM):
     # отдельная фоновая задача; сбой запуска не должен ронять бота.
     web_runner = None
@@ -3596,6 +4322,8 @@ async def main() -> None:
         await dp.start_polling(bot)
     finally:
         task.cancel()
+        for _t in extra_tasks:
+            _t.cancel()
         if web_runner is not None:
             try:
                 await web_runner.cleanup()

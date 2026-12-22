@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import secrets
 import sqlite3
 import threading
 import time
@@ -295,6 +296,40 @@ CREATE TABLE IF NOT EXISTS user_stats(
     bonus_slots INTEGER NOT NULL DEFAULT 0,
     ts REAL NOT NULL
 );
+-- P1/P2 (22.12.2026): кэш офферов по 4 площадкам, стадийные тайминги,
+-- фидбек пользователей, дневные агрегаты (retention).
+CREATE TABLE IF NOT EXISTS offers_cache(
+    key TEXT PRIMARY KEY,
+    ts REAL NOT NULL,
+    payload_json TEXT
+);
+CREATE TABLE IF NOT EXISTS stage_timings(
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts REAL NOT NULL,
+    user_id INTEGER,
+    stage TEXT NOT NULL,
+    ms REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_stage_ts ON stage_timings(stage, ts);
+CREATE TABLE IF NOT EXISTS feedback(
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts REAL NOT NULL,
+    user_id INTEGER,
+    verdict TEXT NOT NULL,
+    name TEXT,
+    cand TEXT,
+    platform TEXT,
+    price_u INTEGER,
+    variant TEXT,
+    delta_pct REAL
+);
+CREATE INDEX IF NOT EXISTS idx_feedback_ts ON feedback(ts);
+CREATE TABLE IF NOT EXISTS day_stats(
+    day INTEGER NOT NULL,
+    metric TEXT NOT NULL,
+    value REAL NOT NULL,
+    PRIMARY KEY (day, metric)
+);
 """
 
 
@@ -303,6 +338,15 @@ def db() -> sqlite3.Connection:
     con = sqlite3.connect(str(config.DB_FILE), timeout=15)
     con.execute("PRAGMA journal_mode=WAL")
     return con
+
+
+def _watch_dict(keys, r) -> dict:
+    """Строка подписки; target_price_u опускается, если он не задан
+    (обратная совместимость со старыми тестами watch_list/watch_get)."""
+    d = dict(zip(keys, r))
+    if d.get("target_price_u") is None:
+        d.pop("target_price_u", None)
+    return d
 
 
 def init_db() -> None:
@@ -325,12 +369,23 @@ def init_db() -> None:
                         "ADD COLUMN watch_drop_pct REAL")
         # Миграция 16.12.2026: индивидуальный порог на конкретную подписку
         # (NULL — берётся порог пользователя, затем стандарт config).
+        # P1 (22.12.2026): целевая цена подписки target_price_u.
         for _t in ("watches", "ozon_watches", "avito_watches",
                    "yandex_watches"):
             cols = [r[1] for r in con.execute(
                 "PRAGMA table_info(%s)" % _t).fetchall()]
             if cols and "drop_pct" not in cols:
                 con.execute("ALTER TABLE %s ADD COLUMN drop_pct REAL" % _t)
+            if cols and "target_price_u" not in cols:
+                con.execute("ALTER TABLE %s ADD COLUMN target_price_u INTEGER"
+                            % _t)
+        # P2 (22.12.2026): публичный токен шеринга /p/<token>.
+        cols = [r[1] for r in con.execute(
+            "PRAGMA table_info(shares)").fetchall()]
+        if cols and "token" not in cols:
+            con.execute("ALTER TABLE shares ADD COLUMN token TEXT")
+        con.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_shares_token "
+                    "ON shares(token)")
         con.commit()
     finally:
         con.close()
@@ -508,6 +563,63 @@ def cache_set(table: str, key_col: str, key_val,
         con.close()
 
 
+def offers_cache_get(key: str) -> dict | None:
+    """Сырая запись кэша офферов: {"ts": float, "payload": ...} или None.
+    TTL (положительный/отрицательный) проверяет вызывающий код."""
+    if not key:
+        return None
+    try:
+        con = db()
+        try:
+            row = con.execute(
+                "SELECT ts, payload_json FROM offers_cache WHERE key=?",
+                (str(key),)).fetchone()
+        finally:
+            con.close()
+    except Exception:  # noqa: BLE001
+        return None
+    if not row:
+        return None
+    try:
+        payload = json.loads(row[1])
+    except (TypeError, ValueError):
+        return None
+    return {"ts": float(row[0]), "payload": payload}
+
+
+def offers_cache_set(key: str, payload) -> None:
+    """Сохранить кэш офферов (не бросает исключений)."""
+    if not key:
+        return
+    try:
+        con = db()
+        try:
+            con.execute(
+                "INSERT INTO offers_cache(key, ts, payload_json) "
+                "VALUES(?,?,?) ON CONFLICT(key) DO UPDATE SET "
+                "ts=excluded.ts, payload_json=excluded.payload_json",
+                (str(key), time.time(),
+                 json.dumps(payload, ensure_ascii=False)))
+            con.commit()
+        finally:
+            con.close()
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def offers_cache_clear() -> int:
+    try:
+        con = db()
+        try:
+            cur = con.execute("DELETE FROM offers_cache")
+            con.commit()
+            return int(cur.rowcount or 0)
+        finally:
+            con.close()
+    except Exception:  # noqa: BLE001
+        return 0
+
+
 # ---------------- история цен ----------------
 
 def record_price(nm: int, price_u: int | None, min_price_u: int | None) -> None:
@@ -656,13 +768,14 @@ def watch_list() -> list[dict]:
     con = db()
     try:
         rows = con.execute(
-            "SELECT user_id, nm, base_price_u, last_price_u, drop_pct "
-            "FROM watches"
+            "SELECT user_id, nm, base_price_u, last_price_u, drop_pct, "
+            "target_price_u FROM watches"
         ).fetchall()
     finally:
         con.close()
-    keys = ("user_id", "nm", "base_price_u", "last_price_u", "drop_pct")
-    return [dict(zip(keys, r)) for r in rows]
+    keys = ("user_id", "nm", "base_price_u", "last_price_u", "drop_pct",
+            "target_price_u")
+    return [_watch_dict(keys, r) for r in rows]
 
 
 def watch_update(user_id: int, nm: int, last_price_u: int) -> None:
@@ -713,13 +826,14 @@ def ozon_watch_list() -> list[dict]:
     con = db()
     try:
         rows = con.execute(
-            "SELECT user_id, sku, base_price_u, last_price_u, drop_pct "
-            "FROM ozon_watches"
+            "SELECT user_id, sku, base_price_u, last_price_u, drop_pct, "
+            "target_price_u FROM ozon_watches"
         ).fetchall()
     finally:
         con.close()
-    keys = ("user_id", "sku", "base_price_u", "last_price_u", "drop_pct")
-    return [dict(zip(keys, r)) for r in rows]
+    keys = ("user_id", "sku", "base_price_u", "last_price_u", "drop_pct",
+            "target_price_u")
+    return [_watch_dict(keys, r) for r in rows]
 
 
 def ozon_watch_update(user_id: int, sku: int, last_price_u: int) -> None:
@@ -819,12 +933,12 @@ def avito_watch_list() -> list[dict]:
     try:
         rows = con.execute(
             "SELECT user_id, item_id, url, base_price_u, last_price_u, "
-            "drop_pct FROM avito_watches").fetchall()
+            "drop_pct, target_price_u FROM avito_watches").fetchall()
     finally:
         con.close()
     keys = ("user_id", "item_id", "url", "base_price_u", "last_price_u",
-            "drop_pct")
-    return [dict(zip(keys, r)) for r in rows]
+            "drop_pct", "target_price_u")
+    return [_watch_dict(keys, r) for r in rows]
 
 
 def avito_watch_get(user_id: int, item_id: int) -> dict | None:
@@ -832,15 +946,16 @@ def avito_watch_get(user_id: int, item_id: int) -> dict | None:
     try:
         row = con.execute(
             "SELECT user_id, item_id, url, base_price_u, last_price_u, "
-            "drop_pct FROM avito_watches WHERE user_id=? AND item_id=?",
+            "drop_pct, target_price_u FROM avito_watches "
+            "WHERE user_id=? AND item_id=?",
             (user_id, item_id)).fetchone()
     finally:
         con.close()
     if not row:
         return None
     keys = ("user_id", "item_id", "url", "base_price_u", "last_price_u",
-            "drop_pct")
-    return dict(zip(keys, row))
+            "drop_pct", "target_price_u")
+    return _watch_dict(keys, row)
 
 
 def avito_watch_update(user_id: int, item_id: int, last_price_u: int) -> None:
@@ -896,12 +1011,12 @@ def yandex_watch_list() -> list[dict]:
     try:
         rows = con.execute(
             "SELECT user_id, item_id, url, base_price_u, last_price_u, "
-            "drop_pct FROM yandex_watches").fetchall()
+            "drop_pct, target_price_u FROM yandex_watches").fetchall()
     finally:
         con.close()
     keys = ("user_id", "item_id", "url", "base_price_u", "last_price_u",
-            "drop_pct")
-    return [dict(zip(keys, r)) for r in rows]
+            "drop_pct", "target_price_u")
+    return [_watch_dict(keys, r) for r in rows]
 
 
 def yandex_watch_get(user_id: int, item_id: str) -> dict | None:
@@ -909,15 +1024,16 @@ def yandex_watch_get(user_id: int, item_id: str) -> dict | None:
     try:
         row = con.execute(
             "SELECT user_id, item_id, url, base_price_u, last_price_u, "
-            "drop_pct FROM yandex_watches WHERE user_id=? AND item_id=?",
+            "drop_pct, target_price_u FROM yandex_watches "
+            "WHERE user_id=? AND item_id=?",
             (user_id, str(item_id))).fetchone()
     finally:
         con.close()
     if not row:
         return None
     keys = ("user_id", "item_id", "url", "base_price_u", "last_price_u",
-            "drop_pct")
-    return dict(zip(keys, row))
+            "drop_pct", "target_price_u")
+    return _watch_dict(keys, row)
 
 
 def yandex_watch_update(user_id: int, item_id: str,
@@ -1240,6 +1356,24 @@ def watch_drop_pct_set(user_id: int, platform: str, item_id,
         con.close()
 
 
+def watch_target_set(user_id: int, platform: str, item_id,
+                     target_u: int | None) -> int:
+    """Целевая цена конкретной подписки (в единицах *_u); None — сбросить.
+    Возвращает число изменённых подписок (0 — подписка не найдена)."""
+    table, col, cast = WATCH_ID_TABLES[platform]
+    value = cast(item_id)
+    con = db()
+    try:
+        cur = con.execute(
+            "UPDATE %s SET target_price_u=? WHERE user_id=? AND %s=?"
+            % (table, col),
+            (None if target_u is None else int(target_u), user_id, value))
+        con.commit()
+        return cur.rowcount
+    finally:
+        con.close()
+
+
 # ---------------- платёжные предпочтения (e-mail для чека) ----------------
 
 def pay_prefs_get(user_id: int) -> dict:
@@ -1379,18 +1513,19 @@ def share_add(user_id: int, name: str, source_platform: str | None,
               best_price_u: int | None, best_url: str,
               save_u: int, pct: int) -> int:
     """Сохранить снимок выгодного сравнения для deep-link share_<id>."""
+    token = secrets.token_urlsafe(8)
     con = db()
     try:
         cur = con.execute(
             "INSERT INTO shares(ts, user_id, name, source_platform, "
             "source_url, source_price_u, best_platform, best_label, "
-            "best_price_u, best_url, save_u, pct) "
-            "VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+            "best_price_u, best_url, save_u, pct, token) "
+            "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (time.time(), int(user_id), (name or "")[:200],
              source_platform or "", (source_url or "")[:1000],
              source_price_u, best_platform or "", best_label or "",
              best_price_u, (best_url or "")[:1000], int(save_u or 0),
-             int(pct or 0)))
+             int(pct or 0), token))
         con.commit()
         return int(cur.lastrowid)
     finally:
@@ -1403,7 +1538,7 @@ def share_get(share_id: int) -> dict | None:
         row = con.execute(
             "SELECT id, ts, user_id, name, source_platform, source_url, "
             "source_price_u, best_platform, best_label, best_price_u, "
-            "best_url, save_u, pct FROM shares WHERE id=?",
+            "best_url, save_u, pct, token FROM shares WHERE id=?",
             (int(share_id),)).fetchone()
     finally:
         con.close()
@@ -1411,7 +1546,47 @@ def share_get(share_id: int) -> dict | None:
         return None
     keys = ("id", "ts", "user_id", "name", "source_platform", "source_url",
             "source_price_u", "best_platform", "best_label", "best_price_u",
-            "best_url", "save_u", "pct")
+            "best_url", "save_u", "pct", "token")
+    return dict(zip(keys, row))
+
+
+def share_token_ensure(share_id: int) -> str | None:
+    """Публичный токен шеринга (создаёт, если у старой записи его нет)."""
+    s = share_get(share_id)
+    if not s:
+        return None
+    if s.get("token"):
+        return str(s["token"])
+    tok = secrets.token_urlsafe(8)
+    con = db()
+    try:
+        con.execute("UPDATE shares SET token=COALESCE(token, ?) WHERE id=?",
+                    (tok, int(share_id)))
+        con.commit()
+        row = con.execute("SELECT token FROM shares WHERE id=?",
+                          (int(share_id),)).fetchone()
+    finally:
+        con.close()
+    return str(row[0]) if row and row[0] else None
+
+
+def share_get_by_token(token: str) -> dict | None:
+    if not token:
+        return None
+    con = db()
+    try:
+        row = con.execute(
+            "SELECT id, ts, user_id, name, source_platform, source_url, "
+            "source_price_u, best_platform, best_label, best_price_u, "
+            "best_url, save_u, pct, token FROM shares WHERE token=?",
+            (str(token),)).fetchone()
+    finally:
+        con.close()
+    if not row:
+        return None
+    keys = ("id", "ts", "user_id", "name", "source_platform", "source_url",
+            "source_price_u", "best_platform", "best_label", "best_price_u",
+            "best_url", "save_u", "pct", "token")
     return dict(zip(keys, row))
 
 
@@ -1633,6 +1808,348 @@ def prune_events(keep_days: int) -> None:
         pass
 
 
+# ---------------- P1/P2 (22.12.2026): тайминги, фидбек, retention ----------------
+
+def stage_timing_add(stages: dict | None, total_ms: float | None = None,
+                     user_id: int | None = None) -> None:
+    """Записать длительности стадий (мс) из LAST_TRACE. Не бросает."""
+    if not stages:
+        return
+    try:
+        now = time.time()
+        vals: list[tuple] = []
+        for name, ms in stages.items():
+            try:
+                f = float(ms)
+            except (TypeError, ValueError):
+                continue
+            if f < 0:
+                continue
+            vals.append((now, user_id, str(name)[:40], f))
+        if total_ms is not None:
+            try:
+                vals.append((now, user_id, "total", float(total_ms)))
+            except (TypeError, ValueError):
+                pass
+        if not vals:
+            return
+        con = db()
+        try:
+            con.executemany(
+                "INSERT INTO stage_timings(ts, user_id, stage, ms) "
+                "VALUES(?,?,?,?)", vals)
+            con.commit()
+        finally:
+            con.close()
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _pct(values: list[float], q: float) -> float:
+    if not values:
+        return 0.0
+    xs = sorted(values)
+    if len(xs) == 1:
+        return float(xs[0])
+    pos = (len(xs) - 1) * q
+    lo = int(pos)
+    hi = min(lo + 1, len(xs) - 1)
+    frac = pos - lo
+    return float(xs[lo] * (1 - frac) + xs[hi] * frac)
+
+
+def stage_stats(days: int = 7) -> dict:
+    """p50/p90/avg/n по стадиям за период (мс)."""
+    since = time.time() - max(1, int(days)) * 86400
+    out: dict = {}
+    try:
+        con = db()
+        try:
+            rows = con.execute(
+                "SELECT stage, ms FROM stage_timings WHERE ts>=?",
+                (since,)).fetchall()
+        finally:
+            con.close()
+    except Exception:  # noqa: BLE001
+        return out
+    by: dict[str, list[float]] = {}
+    for stage, ms in rows:
+        by.setdefault(str(stage), []).append(float(ms or 0))
+    for stage, xs in by.items():
+        n = len(xs)
+        out[stage] = {
+            "n": n,
+            "p50": round(_pct(xs, 0.50), 1),
+            "p90": round(_pct(xs, 0.90), 1),
+            "avg": round(sum(xs) / n, 1) if n else 0.0,
+            "max": round(max(xs), 1) if n else 0.0,
+        }
+    return out
+
+
+def feedback_add(user_id: int | None, verdict: str, name: str = "",
+                 cand: str = "", platform: str = "",
+                 price_u: int | None = None, variant: str = "",
+                 delta_pct: float | None = None) -> int:
+    """Сохранить оценку пользователя: verdict same|other|unsure."""
+    con = db()
+    try:
+        cur = con.execute(
+            "INSERT INTO feedback(ts, user_id, verdict, name, cand, platform, "
+            "price_u, variant, delta_pct) VALUES(?,?,?,?,?,?,?,?,?)",
+            (time.time(), user_id, str(verdict)[:16], (name or "")[:300],
+             (cand or "")[:300], (platform or "")[:32], price_u,
+             (variant or "")[:16], delta_pct))
+        con.commit()
+        return int(cur.lastrowid)
+    finally:
+        con.close()
+
+
+def feedback_get(fid: int) -> dict | None:
+    con = db()
+    try:
+        row = con.execute(
+            "SELECT id, ts, user_id, verdict, name, cand, platform, price_u, "
+            "variant, delta_pct FROM feedback WHERE id=?",
+            (int(fid),)).fetchone()
+    finally:
+        con.close()
+    if not row:
+        return None
+    keys = ("id", "ts", "user_id", "verdict", "name", "cand", "platform",
+            "price_u", "variant", "delta_pct")
+    return dict(zip(keys, row))
+
+
+def feedback_set_verdict(fid: int, verdict: str,
+                         user_id: int | None = None) -> int:
+    """Выставить вердикт у заготовки фидбека (same|other|unsure).
+    Пустой/неизвестный вердикт не пишется; возвращает число изменённых строк."""
+    v = str(verdict or "").strip().lower()
+    if v not in ("same", "other", "unsure"):
+        return 0
+    con = db()
+    try:
+        if user_id is None:
+            cur = con.execute(
+                "UPDATE feedback SET verdict=? WHERE id=? AND verdict=''",
+                (v, int(fid)))
+        else:
+            cur = con.execute(
+                "UPDATE feedback SET verdict=? WHERE id=? AND verdict='' "
+                "AND (user_id=? OR user_id IS NULL)",
+                (v, int(fid), int(user_id)))
+        con.commit()
+        return int(cur.rowcount or 0)
+    finally:
+        con.close()
+
+
+def feedback_list(days: int = 30, limit: int = 500) -> list[dict]:
+    since = time.time() - max(1, int(days)) * 86400
+    con = db()
+    try:
+        rows = con.execute(
+            "SELECT id, ts, user_id, verdict, name, cand, platform, price_u, "
+            "variant, delta_pct FROM feedback WHERE ts>=? AND verdict<>'' "
+            "ORDER BY id DESC LIMIT ?",
+            (since, int(limit))).fetchall()
+    finally:
+        con.close()
+    keys = ("id", "ts", "user_id", "verdict", "name", "cand", "platform",
+            "price_u", "variant", "delta_pct")
+    return [dict(zip(keys, r)) for r in rows]
+
+
+def feedback_stats(days: int = 30) -> dict:
+    """Сводка фидбека: по вердиктам, площадкам, A/B-вариантам."""
+    since = time.time() - max(1, int(days)) * 86400
+    out = {"total": 0, "by_verdict": {}, "by_platform": {}, "by_variant": {},
+           "same_share": 0.0}
+    try:
+        con = db()
+        try:
+            for r in con.execute(
+                    "SELECT verdict, COUNT(*) FROM feedback WHERE ts>=? "
+                    "AND verdict<>'' GROUP BY verdict", (since,)).fetchall():
+                if str(r[0]):
+                    out["by_verdict"][str(r[0])] = int(r[1] or 0)
+            for r in con.execute(
+                    "SELECT platform, COUNT(*) FROM feedback WHERE ts>=? "
+                    "AND verdict<>'' GROUP BY platform", (since,)).fetchall():
+                key = str(r[0] or "")
+                out["by_platform"][key] = int(r[1] or 0)
+            for r in con.execute(
+                    "SELECT variant, verdict, COUNT(*) FROM feedback "
+                    "WHERE ts>=? AND verdict<>'' GROUP BY variant, verdict",
+                    (since,)).fetchall():
+                v = str(r[0] or "")
+                out["by_variant"].setdefault(v, {})[str(r[1])] = int(r[2] or 0)
+        finally:
+            con.close()
+    except Exception:  # noqa: BLE001
+        return out
+    total = sum(out["by_verdict"].values())
+    out["total"] = total
+    if total:
+        out["same_share"] = round(
+            out["by_verdict"].get("same", 0) / total, 3)
+    return out
+
+
+def day_stats_rollup(days_back: int = 2) -> None:
+    """Свернуть события последних дней в дневные агрегаты day_stats."""
+    now = time.time()
+    end_day = int(now // 86400)
+    start_day = end_day - max(1, int(days_back))
+    try:
+        con = db()
+        try:
+            for d in range(start_day, end_day + 1):
+                lo, hi = d * 86400, (d + 1) * 86400
+                ev = dict(con.execute(
+                    "SELECT event, COUNT(*) FROM events "
+                    "WHERE ts>=? AND ts<? GROUP BY event", (lo, hi)).fetchall())
+                users = con.execute(
+                    "SELECT COUNT(DISTINCT user_id) FROM events "
+                    "WHERE ts>=? AND ts<? AND user_id IS NOT NULL",
+                    (lo, hi)).fetchone()[0]
+                shares = con.execute(
+                    "SELECT COUNT(*) FROM shares WHERE ts>=? AND ts<?",
+                    (lo, hi)).fetchone()[0]
+                fb = con.execute(
+                    "SELECT COUNT(*) FROM feedback WHERE ts>=? AND ts<? "
+                    "AND verdict<>''", (lo, hi)).fetchone()[0]
+                metrics = {
+                    "events": sum(int(v) for v in ev.values()),
+                    "users": int(users or 0),
+                    "shares": int(shares or 0),
+                    "feedback": int(fb or 0),
+                }
+                for k in ("start", "card", "compare", "watch_add",
+                          "share", "ref_start", "ref_bonus"):
+                    metrics["ev_" + k] = int(ev.get(k, 0))
+                for k, v in metrics.items():
+                    con.execute(
+                        "INSERT INTO day_stats(day, metric, value) "
+                        "VALUES(?,?,?) ON CONFLICT(day, metric) DO UPDATE "
+                        "SET value=excluded.value", (d, k, float(v)))
+            con.commit()
+        finally:
+            con.close()
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def day_stats_get(days: int = 30) -> list[dict]:
+    since_day = int(time.time() // 86400) - max(1, int(days))
+    try:
+        con = db()
+        try:
+            rows = con.execute(
+                "SELECT day, metric, value FROM day_stats WHERE day>=? "
+                "ORDER BY day", (since_day,)).fetchall()
+        finally:
+            con.close()
+    except Exception:  # noqa: BLE001
+        return []
+    by_day: dict[int, dict] = {}
+    for d, m, v in rows:
+        by_day.setdefault(int(d), {})[str(m)] = float(v)
+    return [{"day": d, **vals} for d, vals in sorted(by_day.items())]
+
+
+def prune_caches(keep_days: int | None = None) -> int:
+    """Удалить устаревшие записи кэшей и pending_inputs. Не бросает."""
+    try:
+        kd = int(keep_days if keep_days is not None
+                 else getattr(config, "CACHE_KEEP_DAYS", 30))
+    except (TypeError, ValueError):
+        kd = 30
+    cutoff = time.time() - max(1, kd) * 86400
+    tables = (
+        "card_cache", "search_cache", "dup_cache", "review_url_cache",
+        "reviews_cache", "ozon_card_cache", "ozon_sellers_cache",
+        "ozon_reviews_cache", "ozon_search_cache", "avito_item_cache",
+        "avito_search_cache", "yandex_item_cache", "yandex_search_cache",
+        "takprodam_cache", "offers_cache")
+    total = 0
+    try:
+        con = db()
+        try:
+            for t in tables:
+                try:
+                    cur = con.execute(
+                        "DELETE FROM %s WHERE ts<?" % t, (cutoff,))
+                    total += int(cur.rowcount or 0)
+                except Exception:  # noqa: BLE001
+                    continue
+            try:
+                cur = con.execute(
+                    "DELETE FROM pending_inputs WHERE ts<?",
+                    (time.time() - max(60, int(getattr(
+                        config, "PENDING_INPUT_TTL_S", 3600))),))
+                total += int(cur.rowcount or 0)
+            except Exception:  # noqa: BLE001
+                pass
+            con.commit()
+        finally:
+            con.close()
+    except Exception:  # noqa: BLE001
+        pass
+    return total
+
+
+def retention_stats(days: int = 30) -> dict:
+    """Простая когортная ретенция D1/D7 по событиям (первые N дней)."""
+    days = max(1, int(days))
+    now = int(time.time())
+    since = now - days * 86400
+    out = {"d1": 0.0, "d7": 0.0, "cohort": 0, "returning_share": 0.0}
+    try:
+        con = db()
+        try:
+            rows = con.execute(
+                "SELECT user_id, (ts+10800)/86400 AS d FROM events "
+                "WHERE ts>=? AND user_id IS NOT NULL GROUP BY user_id, d",
+                (since,)).fetchall()
+            first_rows = con.execute(
+                "SELECT user_id, MIN((ts+10800)/86400) FROM events "
+                "WHERE user_id IS NOT NULL GROUP BY user_id").fetchall()
+        finally:
+            con.close()
+    except Exception:  # noqa: BLE001
+        return out
+    active: dict[int, set] = {}
+    for uid, d in rows:
+        active.setdefault(int(uid), set()).add(int(d))
+    first = {int(u): int(d or 0) for u, d in first_rows}
+    today = int((now + 10800) // 86400)
+    cohort = d1_ok = d7_ok = 0
+    for uid, dayset in active.items():
+        f = first.get(uid)
+        if f is None or f < (since // 86400) or f >= today:
+            continue
+        if not dayset:
+            continue
+        cohort += 1
+        if f + 1 in dayset:
+            d1_ok += 1
+        for dd in range(f + 1, f + 8):
+            if dd in dayset:
+                d7_ok += 1
+                break
+    if cohort:
+        out["cohort"] = cohort
+        out["d1"] = round(d1_ok / cohort, 3)
+        out["d7"] = round(d7_ok / cohort, 3)
+    multi = sum(1 for ds in active.values() if len(ds) >= 2)
+    if active:
+        out["returning_share"] = round(multi / len(active), 3)
+    return out
+
+
 # ---------------- настройки времени выполнения (веб-панель) ----------------
 
 def setting_get(key: str, default=None):
@@ -1823,13 +2340,52 @@ def analytics_overview(days: int = 30) -> dict:
         caches = {t: _count(con, t) for t in (
             "card_cache", "search_cache", "dup_cache", "ozon_card_cache",
             "ozon_search_cache", "avito_item_cache", "avito_search_cache",
-            "yandex_item_cache", "yandex_search_cache", "reviews_cache")}
+            "yandex_item_cache", "yandex_search_cache", "reviews_cache",
+            "offers_cache")}
+        # P1/P2: виральность, экономия, фидбек, A/B, дневные агрегаты.
+        viral = {"shares": _count(con, "shares"),
+                 "sharers": 0, "referrals": 0, "rewarded": 0,
+                 "ref_starts": int(by_event.get("ref_start", 0)),
+                 "ref_bonus": int(by_event.get("ref_bonus", 0)),
+                 "share_visits": int(by_event.get("share_visit", 0)),
+                 "inline_queries": int(by_event.get("inline_query", 0)),
+                 "k_factor": 0.0,
+                 "invites": 0, "invites_ok": 0}
+        try:
+            viral["sharers"] = int(con.execute(
+                "SELECT COUNT(DISTINCT user_id) FROM shares").fetchone()[0] or 0)
+            r = con.execute(
+                "SELECT COUNT(*), COALESCE(SUM(rewarded),0) FROM referrals"
+            ).fetchone()
+            viral["referrals"], viral["rewarded"] = int(r[0] or 0), int(r[1] or 0)
+            r = con.execute(
+                "SELECT COALESCE(SUM(invites),0), COALESCE(SUM(invites_ok),0) "
+                "FROM user_stats").fetchone()
+            viral["invites"], viral["invites_ok"] = int(r[0] or 0), int(r[1] or 0)
+            users_n = int(totals.get("users") or 0)
+            if users_n > 0:
+                viral["k_factor"] = round(viral["referrals"] / float(users_n),
+                                          3)
+        except Exception:  # noqa: BLE001
+            pass
+        savings = {"saved_u": 0, "save_count": 0, "users": 0}
+        try:
+            r = con.execute(
+                "SELECT COALESCE(SUM(saved_u),0), COALESCE(SUM(save_count),0), "
+                "COUNT(*) FROM user_stats WHERE saved_u>0").fetchone()
+            savings = {"saved_u": int(r[0] or 0),
+                       "save_count": int(r[1] or 0), "users": int(r[2] or 0)}
+        except Exception:  # noqa: BLE001
+            pass
     finally:
         con.close()
     try:
         db_size = config.DB_FILE.stat().st_size
     except OSError:
         db_size = 0
+    timings = stage_stats(days)
+    fb_stats = feedback_stats(days)
+    retention = retention_stats(days)
     return {
         "days": days,
         "generated_ts": int(now),
@@ -1846,4 +2402,11 @@ def analytics_overview(days: int = 30) -> dict:
         "semantic": sem,
         "caches": caches,
         "db_size": int(db_size),
+        "timings": timings,
+        "feedback": fb_stats,
+        "ab": fb_stats.get("by_variant", {}),
+        "viral": viral,
+        "savings": savings,
+        "retention": retention,
+        "day_stats": day_stats_get(min(days, 30)),
     }

@@ -263,12 +263,18 @@ def _card_allowed(r, items_map):
     return "\n".join(parts)
 
 
-def compute_metrics(rows, corpus_map=None, items_map=None):
+def compute_metrics(rows, corpus_map=None, items_map=None, live=None):
+    """Метрики прогона + (P2) скорость/продуктовые/виральные метрики.
+
+    live — снимок store.analytics_overview() (необязателен): продуктовые
+    метрики добавляются в отчёт как product_* и не ломают baseline-гейт.
+    """
     corpus_map = corpus_map or {}
     items_map = items_map or {}
     m = Counter()
     compare_rows = 0
     exp_acc = 0
+    total_ms_list = []
     for r in rows:
         reps = r.get("replies") or []
         raw = "\n".join(x.get("text") or "" for x in reps)
@@ -303,6 +309,29 @@ def compute_metrics(rows, corpus_map=None, items_map=None):
             m["cjk"] += 1
         if any(not _html_ok(x.get("text") or "") for x in reps):
             m["html_bad"] += 1
+        # P2: скорость/виральность/экономия из метаданных строки (если есть).
+        st = (r.get("stages") or (r.get("trace") or {}).get("stages")
+              or (r.get("meta") or {}).get("stages") or {})
+        if isinstance(st, dict) and st.get("total") is not None:
+            try:
+                total_ms_list.append(float(st["total"]) * 1000.0)
+            except (TypeError, ValueError):
+                pass
+        if r.get("shared") or r.get("share") or r.get("share_clicked"):
+            m["shares"] += 1
+        try:
+            sv = r.get("saved_u")
+            if sv:
+                m["saved_u"] += int(sv)
+                m["savings_rows"] += 1
+        except (TypeError, ValueError):
+            pass
+        if r.get("inline"):
+            m["inline_rows"] += 1
+        if r.get("feedback"):
+            m["feedback_rows"] += 1
+            if str(r.get("feedback")).lower() == "same":
+                m["feedback_same"] += 1
         idx = next((i for i, x in enumerate(reps)
                     if "О товаре" in (x.get("text") or "")), None)
         if idx is not None:
@@ -339,12 +368,100 @@ def compute_metrics(rows, corpus_map=None, items_map=None):
         out.get("false_accessory_reject", 0) / max(1, len(rows)), 4)
     out["accessory_leak_rate"] = round(
         out.get("accessory_leak", 0) / max(1, exp_acc), 4)
+    # P2: скорость (p50/p90 total, доля >150 с) и виральные/продуктовые.
+    if total_ms_list:
+        xs = sorted(total_ms_list)
+
+        def _pct(q: float) -> float:
+            k = max(0, min(len(xs) - 1, int(round(q * (len(xs) - 1)))))
+            return xs[k]
+
+        out["p50_ms"] = round(_pct(0.50), 1)
+        out["p90_ms"] = round(_pct(0.90), 1)
+        out["slow_share"] = round(
+            sum(1 for x in xs if x > 150000.0) / float(len(xs)), 4)
+        out["speed_n"] = len(xs)
+    else:
+        out["p50_ms"] = 0.0
+        out["p90_ms"] = 0.0
+        out["slow_share"] = 0.0
+        out["speed_n"] = 0
+    out["feedback_share"] = (
+        round(out.get("feedback_same", 0) / float(max(1, out.get("feedback_rows", 0))), 4)
+        if out.get("feedback_rows") else 0.0)
+    if isinstance(live, dict):
+        _fill_product_metrics(out, live)
     return out
+
+
+def _fill_product_metrics(out: dict, live: dict) -> None:
+    """P2: продуктовые и виральные метрики из analytics_overview()."""
+    try:
+        totals = live.get("totals") or {}
+        fnl = live.get("funnel") or {}
+        viral = live.get("viral") or {}
+        sav = live.get("savings") or {}
+        fb = live.get("feedback") or {}
+        tim = live.get("timings") or {}
+        users = int(totals.get("users") or 0)
+        out["product_users"] = users
+        out["product_events"] = int(totals.get("events") or 0)
+        cmp_n = int(fnl.get("compare") or 0)
+        w_n = int(fnl.get("watch_add") or 0)
+        p_n = int(fnl.get("pay_ok") or 0)
+        out["product_compare"] = cmp_n
+        out["product_watch_add"] = w_n
+        out["product_pay_ok"] = p_n
+        out["product_compare_to_watch"] = round(
+            w_n / float(cmp_n), 4) if cmp_n else 0.0
+        out["product_compare_to_pay"] = round(
+            p_n / float(cmp_n), 4) if cmp_n else 0.0
+        out["product_saved_u"] = int(sav.get("saved_u") or 0)
+        out["product_save_count"] = int(sav.get("save_count") or 0)
+        cnt = int(sav.get("save_count") or 0)
+        out["product_avg_saving_u"] = (
+            round(int(sav.get("saved_u") or 0) / float(cnt), 1)
+            if cnt else 0.0)
+        out["viral_shares"] = int(viral.get("shares") or 0)
+        out["viral_share_visits"] = int(viral.get("share_visits") or 0)
+        out["viral_referrals"] = int(viral.get("referrals") or 0)
+        out["viral_k_factor"] = float(viral.get("k_factor") or 0.0)
+        out["viral_inline_queries"] = int(viral.get("inline_queries") or 0)
+        out["feedback_total"] = int(fb.get("total") or 0)
+        out["feedback_same_share"] = float(fb.get("same_share") or 0.0)
+        ab = live.get("ab") or {}
+        for var in ("A", "B"):
+            v = ab.get(var)
+            if isinstance(v, dict):
+                out["ab_%s_same" % var] = int(v.get("same") or 0)
+                out["ab_%s_total" % var] = int(sum(
+                    int(x or 0) for x in v.values()
+                    if isinstance(x, (int, float))))
+            elif isinstance(v, (int, float)):
+                out["ab_%s_total" % var] = int(v)
+        tt = (tim.get("total") or {}) if isinstance(tim, dict) else {}
+        if tt:
+            out["product_p50_ms"] = float(tt.get("p50") or 0.0)
+            out["product_p90_ms"] = float(tt.get("p90") or 0.0)
+    except Exception:  # noqa: BLE001
+        pass
 
 
 GATE_KEYS = ("artifact_rate", "cjk_rate", "trunc_rate", "source_flag_rate",
              "infra_fail_rate", "false_accessory_rate", "accessory_leak_rate",
              "html_bad", "bad_median_label")
+# P2: аддитивные ключи скорости (проверяются, только если есть в baseline).
+GATE_KEYS = GATE_KEYS + ("p50_ms", "p90_ms", "slow_share")
+# Продуктовые/виральные ключи — отчётные (направление «больше лучше»,
+# поэтому в регрессионный гейт «n > b + tol» не входят).
+PRODUCT_KEYS = ("product_users", "product_compare", "product_watch_add",
+                "product_pay_ok", "product_compare_to_watch",
+                "product_compare_to_pay", "product_saved_u",
+                "product_save_count", "product_avg_saving_u",
+                "viral_shares", "viral_share_visits", "viral_referrals",
+                "viral_k_factor", "viral_inline_queries", "feedback_total",
+                "feedback_same_share", "ab_A_total", "ab_B_total",
+                "product_p50_ms", "product_p90_ms")
 
 
 def cmd_results(args) -> int:
@@ -372,7 +489,14 @@ def cmd_results(args) -> int:
                          if x.get("key")}
         except (OSError, ValueError):
             items_map = {}
-    met = compute_metrics(rows, corpus_map, items_map)
+    live = None
+    live_path = getattr(args, "live", "") or ""
+    if live_path:
+        try:
+            live = json.load(io.open(live_path, encoding="utf-8"))
+        except (OSError, ValueError):
+            live = None
+    met = compute_metrics(rows, corpus_map, items_map, live=live)
     print(json.dumps(met, ensure_ascii=False, indent=1))
     if args.out:
         with io.open(args.out, "w", encoding="utf-8") as fo:
@@ -426,6 +550,8 @@ def main() -> int:
                    help="probe_items.json: названия карточек для artifact")
     r.add_argument("--baseline", default="")
     r.add_argument("--out", default="")
+    r.add_argument("--live", default="",
+                   help="JSON analytics_overview() для продуктовых/виральных метрик")
     r.set_defaults(func=cmd_results)
 
     args = ap.parse_args()

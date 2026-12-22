@@ -419,6 +419,10 @@ _DASH_BODY = r"""
   <div class="card"><h2>Подписки и тарифы</h2><div id="subs"></div></div>
   <div class="card"><h2>Семантика, цены и кеши</h2><div id="sem"></div></div>
 </div>
+<div class="grid g2" style="margin-top:14px">
+  <div class="card"><h2>Скорость стадий (p50 / p90, мс)</h2><div id="timings"></div></div>
+  <div class="card"><h2>Фидбек, A/B, виральность</h2><div id="p2stats"></div></div>
+</div>
 <div class="card" style="margin-top:14px"><h2>Последние события</h2>
 <div style="overflow-x:auto"><table id="recent"></table></div></div>
 """
@@ -459,6 +463,21 @@ async function loadStats(){
       <tr><td>Наблюдений истории цен</td><td class="num">${fmtNum(s.price_obs)}</td></tr>
       <tr><td>Товаров в истории цен</td><td class="num">${fmtNum(s.price_concepts)}</td></tr>`+
       Object.entries(d.caches).map(([k,v])=>`<tr><td class="mut">кеш ${esc(k)}</td><td class="num">${fmtNum(v)}</td></tr>`).join('')+`</table>`;
+    const tm=d.timings||{};
+    document.getElementById('timings').innerHTML='<table><tr><th>Стадия</th><th class="num">n</th><th class="num">p50</th><th class="num">p90</th><th class="num">max</th></tr>'+
+      Object.entries(tm).map(([k,v])=>`<tr><td>${esc(k)}</td><td class="num">${fmtNum(v.n)}</td><td class="num">${v.p50}</td><td class="num">${v.p90}</td><td class="num">${v.max}</td></tr>`).join('')+'</table>';
+    const fb=d.feedback||{}, vv=d.viral||{}, rt=d.retention||{}, sv=d.savings||{};
+    document.getElementById('p2stats').innerHTML='<table>'+
+      `<tr><td>Оценок фидбека</td><td class="num">${fmtNum(fb.total||0)}</td></tr>`+
+      `<tr><td>«тот же товар»</td><td class="num">${Math.round((fb.same_share||0)*100)}%</td></tr>`+
+      `<tr><td>По вердиктам</td><td class="num">${esc(Object.entries(fb.by_verdict||{}).map(([k,v])=>k+':'+v).join(' · ')||'—')}</td></tr>`+
+      `<tr><td>A/B (вариант→оценки)</td><td class="num">${esc(Object.entries(d.ab||{}).map(([k,v])=>k+':'+JSON.stringify(v)).join(' · ')||'—')}</td></tr>`+
+      `<tr><td>Шеринги / визиты</td><td class="num">${fmtNum(vv.shares||0)} / ${fmtNum(vv.share_visits||0)}</td></tr>`+
+      `<tr><td>Рефералы / K-factor</td><td class="num">${fmtNum(vv.referrals||0)} / ${vv.k_factor||0}</td></tr>`+
+      `<tr><td>Inline-запросы</td><td class="num">${fmtNum(vv.inline_queries||0)}</td></tr>`+
+      `<tr><td>Экономия: сумма / покупок</td><td class="num">${fmtNum(sv.saved_u||0)} / ${fmtNum(sv.save_count||0)}</td></tr>`+
+      `<tr><td>Retention</td><td class="num">${esc(JSON.stringify(rt))}</td></tr>`+
+      '</table>';
     const evNames={start:'старт',card:'карточка',compare:'сравнение',watch_add:'подписка',
       pay_start:'начало оплаты',pay_ok:'оплата',search:'поиск',income:'доход'};
     document.getElementById('recent').innerHTML='<tr><th>Время</th><th>Пользователь</th><th>Событие</th><th>Площадка</th><th>Метод</th></tr>'+
@@ -790,10 +809,170 @@ async def apple_icon(request: web.Request) -> web.Response:
                         headers={"Cache-Control": "public, max-age=86400"})
 
 
+def _health_compare(window_h: int) -> dict:
+    """Доля успешных сравнений за окно (compare_ok / compare)."""
+    since = time.time() - max(1, int(window_h)) * 3600
+    out = {"compare": 0, "compare_ok": 0, "share": None,
+           "degraded": 0, "feedback": 0}
+    try:
+        con = store.db()
+        try:
+            for ev, cnt in con.execute(
+                    "SELECT event, COUNT(*) FROM events WHERE ts>=? AND "
+                    "event IN ('compare','compare_ok','compare_degraded',"
+                    "'feedback') GROUP BY event", (since,)).fetchall():
+                key = {"compare_ok": "compare_ok",
+                       "compare_degraded": "degraded",
+                       "feedback": "feedback"}.get(str(ev), "compare")
+                out[key] = int(cnt or 0)
+        finally:
+            con.close()
+    except Exception:  # noqa: BLE001
+        return out
+    c = out["compare"]
+    if c > 0:
+        out["share"] = round(out["compare_ok"] / float(c), 3)
+    return out
+
+
+async def _health_alert(payload: dict, reason: str) -> None:
+    """Алерт админу в Telegram при падении доли compare (HEALTH_*)."""
+    if not getattr(config, "HEALTH_ALERT_ENABLED", True):
+        return
+    gap = int(getattr(config, "HEALTH_ALERT_GAP_S", 3600))
+    now = time.time()
+    try:
+        last = store.setting_get("health.last_alert_ts") or {}
+        if now - float((last or {}).get("ts") or 0) < gap:
+            return
+        admins = config.get_admin_ids()
+        token = config.get_bot_token()
+        if not admins or not token:
+            return
+        from aiogram import Bot  # noqa: PLC0415
+        text = ("⚠️ Health алерт: " + reason + "\n"
+                f"compare_ok/compare: {payload.get('compare_ok')}/"
+                f"{payload.get('compare')} (доля {payload.get('share')})\n"
+                f"breaker: {json.dumps(payload.get('breaker'), ensure_ascii=False)}")
+        bot = Bot(token=token)
+        try:
+            for a in admins:
+                await bot.send_message(a, text[:3900])
+        finally:
+            try:
+                await bot.session.close()
+            except Exception:  # noqa: BLE001
+                pass
+        store.setting_set("health.last_alert_ts", {"ts": now})
+    except Exception as e:  # noqa: BLE001
+        log.warning("health alert: %s", e)
+
+
 async def health(request: web.Request) -> web.Response:
-    return _json({"ok": True, "service": "kupl-webadmin",
-                  "ts": int(time.time()),
-                  "version": "1.0"})
+    payload: dict = {"ok": True, "service": "kupl-webadmin",
+                     "ts": int(time.time()), "version": "1.0"}
+    try:
+        import cross  # noqa: PLC0415
+        payload["breaker"] = cross.breaker_status()
+        payload["degraded_last"] = cross.last_degraded()
+    except Exception as e:  # noqa: BLE001
+        payload["breaker"] = {"error": type(e).__name__}
+    try:
+        payload["timings"] = store.stage_stats(1)
+    except Exception as e:  # noqa: BLE001
+        payload["timings"] = {"error": type(e).__name__}
+    try:
+        import verdict  # noqa: PLC0415
+        payload["llm"] = {"enabled": bool(verdict.llm_enabled()),
+                          "risk_review": bool(getattr(config,
+                                                      "LLM_RISK_REVIEW", True))}
+    except Exception:  # noqa: BLE001
+        payload["llm"] = {"enabled": None}
+    try:
+        tok = store.load_token() or {}
+        payload["wb_token"] = {"present": bool(tok),
+                               "fresh": bool(store.fresh_token())}
+    except Exception:  # noqa: BLE001
+        payload["wb_token"] = {"present": False}
+    win = int(getattr(config, "HEALTH_WINDOW_H", 24))
+    payload["compare"] = _health_compare(win)
+    min_share = float(getattr(config, "HEALTH_COMPARE_MIN_SHARE", 0.6))
+    cs = payload["compare"].get("share")
+    payload["alert"] = None
+    if (cs is not None and payload["compare"].get("compare", 0) >= 10
+            and cs < min_share):
+        payload["alert"] = "low_compare_share"
+        try:
+            await _health_alert(payload, f"доля сравнений {cs} < {min_share}")
+        except Exception as e:  # noqa: BLE001
+            log.warning("health alert send: %s", e)
+    return _json(payload)
+
+
+async def page_share(request: web.Request) -> web.Response:
+    """P2: публичная мини-страница сравнения /p/<token> с OG-тегами."""
+    token = request.match_info.get("token", "")
+    sh = None
+    try:
+        sh = store.share_get_by_token(token)
+    except Exception:  # noqa: BLE001
+        sh = None
+    base = (getattr(config, "PUBLIC_BASE_URL", "") or "").rstrip("/")
+    bot_u = getattr(config, "BOT_USERNAME", "") or ""
+    if not sh:
+        body = ("<!doctype html><html lang=\"ru\"><head><meta charset=\"utf-8\">"
+                "<title>Ссылка не найдена</title></head><body>"
+                "<h1>Ссылка не найдена или устарела</h1></body></html>")
+        return web.Response(text=body, content_type="text/html",
+                            status=404)
+    name = html.escape(str(sh.get("name") or "Товар"))
+    pct = int(sh.get("pct") or 0)
+    save = int(sh.get("save_u") or 0)
+    best = int(sh.get("best_price_u") or 0)
+    srcp = int(sh.get("source_price_u") or 0)
+    best_label = html.escape(str(sh.get("best_label") or
+                                 sh.get("best_platform") or "площадка"))
+    src_plat = html.escape(str(sh.get("source_platform") or ""))
+
+    def money(u) -> str:
+        return f"{int(u or 0) / 100:,.0f}".replace(",", " ") + " ₽"
+
+    title = f"Нашёл дешевле на {pct}%: {name[:70]}"
+    desc = (f"{money(best)} вместо {money(srcp)} на {best_label}"
+            f" — экономия {money(save)} ({pct}%)")
+    tok_q = urllib.parse.quote(str(sh.get("token")))
+    page_url = (base + f"/p/{tok_q}") if base else f"/p/{tok_q}"
+    bot_link = (f"https://t.me/{bot_u}?start=share_{sh.get('id')}"
+                if bot_u else "")
+    body = (
+        "<!doctype html><html lang=\"ru\"><head><meta charset=\"utf-8\">"
+        "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
+        f"<title>{html.escape(title)}</title>"
+        f"<meta property=\"og:title\" content=\"{html.escape(title)}\">"
+        f"<meta property=\"og:description\" content=\"{html.escape(desc)}\">"
+        f"<meta property=\"og:url\" content=\"{html.escape(page_url)}\">"
+        f"<meta property=\"og:type\" content=\"website\">"
+        f"<meta name=\"twitter:card\" content=\"summary\">"
+        f"<meta property=\"og:site_name\" content=\"Купить дешевле\">"
+        "<style>body{font-family:system-ui,Segoe UI,Arial,sans-serif;"
+        "max-width:640px;margin:24px auto;padding:0 16px;background:#0b1220;"
+        "color:#e5edf8}h1{font-size:22px}.card{background:#121c30;"
+        "border-radius:14px;padding:18px}.price{font-size:28px;font-weight:700;"
+        "color:#34d399}.old{color:#8ea3c4;text-decoration:line-through}"
+        ".btn{display:inline-block;margin-top:14px;padding:10px 16px;"
+        "background:#38bdf8;color:#062033;border-radius:10px;font-weight:700;"
+        "text-decoration:none}</style></head><body>"
+        f"<div class=\"card\"><h1>{name}</h1>"
+        f"<div class=\"old\">{src_plat} {money(srcp)}</div>"
+        f"<div class=\"price\">{best_label} {money(best)}</div>"
+        f"<div>Экономия: <b>{money(save)}</b> ({pct}%)</div>"
+        + (f"<a class=\"btn\" href=\"{html.escape(bot_link)}\">"
+           "Проверить свою покупку в боте</a>" if bot_link else "")
+        + "</div></body></html>"
+    )
+    return web.Response(text=body, content_type="text/html",
+                        headers={"Cache-Control": "public, max-age=300"})
+
 
 
 async def _income_optional() -> dict:
@@ -974,6 +1153,7 @@ def make_app() -> web.Application:
     app = web.Application(client_max_size=256 * 1024)
     app.on_startup.append(_on_startup)
     app.router.add_get("/health", health)
+    app.router.add_get("/p/{token}", page_share)
     app.router.add_get("/favicon.ico", favicon_ico)
     app.router.add_get("/favicon.svg", favicon_svg)
     app.router.add_get("/favicon-32.png", favicon_png)

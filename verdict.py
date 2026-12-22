@@ -322,6 +322,64 @@ async def _stream_chat(ep: dict, prompt: str, system_prompt: str = SYS_PROMPT,
         return None
 
 
+# P2 (22.12.2026): LLM-ревью только рискованных ответов.
+# Бот/вызывающий код может выставить флаги риска (кросс-площадка, скидка
+# больше порога, no-name, конфликт rule/semantic) — см. set_review_flags().
+_REVIEW_FLAGS: set[str] = set()
+
+
+def set_review_flags(*flags) -> None:
+    for f in flags:
+        if f:
+            _REVIEW_FLAGS.add(str(f))
+
+
+def clear_review_flags() -> None:
+    _REVIEW_FLAGS.clear()
+
+
+def review_risk_reasons(prompt: str = "", text: str = "",
+                        flags=None) -> list[str]:
+    """Причины считать ответ рискованным (пусто = ревью fevm не нужно).
+    При LLM_RISK_REVIEW=0 (старое поведение) ревью идёт всегда."""
+    if not getattr(config, "LLM_RISK_REVIEW", True):
+        return ["review_all"]
+    reasons: list[str] = []
+    fl = list(_REVIEW_FLAGS) + list(flags or [])
+    for f in fl:
+        s = str(f).strip()
+        if s and s not in reasons:
+            reasons.append(s)
+    plow = (prompt or "").lower()
+    low = (text or "").lower()
+    if any(k in plow for k in ("кросс-площад", "другой площадк",
+                               "на других площадк", "межплощадочн")) \
+            or any(k in low for k in ("кросс-площад", "другой площадк",
+                                      "на других площадк")):
+        reasons.append("cross")
+    if any(k in plow for k in ("no-name", "ноунейм", "неизвестный бренд")) \
+            or any(k in low for k in ("no-name", "ноунейм",
+                                      "неизвестный бренд", "бренд неизвестен")):
+        reasons.append("no-name")
+    if any(k in low for k in ("не подтвержд", "конфликт", "спорн")):
+        reasons.append("conflict")
+    th = float(getattr(config, "REVIEW_RISK_DISCOUNT_PCT", 30))
+    for m in re.finditer(r"(\d{1,3})(?:[.,]\d+)?\s?%", low):
+        try:
+            if float(m.group(1)) > th:
+                reasons.append("discount")
+                break
+        except ValueError:
+            continue
+    return list(dict.fromkeys(reasons))
+
+
+def _review_needed(prompt: str, text: str, artifacts: bool = False) -> bool:
+    if artifacts:
+        return True
+    return bool(review_risk_reasons(prompt, text))
+
+
 async def _review_with_fevm(text: str, allowed_text: str = "",
                             force: bool = False) -> str | None:
     """Проверка и правка ответа qwen4 моделью fevm (best-effort, если свободна).
@@ -411,7 +469,9 @@ async def llm_chat(prompt: str, temperature: float = 0.4,
                     # цитирует их латиницу (Flickr, Samsung из отзыва).
                     allowed += "\n" + allowed_extra
                 artifacts = _has_artifacts(text, allowed_text=allowed)
-                if review and name != "fevm" and getattr(config, "LLM_REVIEW", True):
+                if review and name != "fevm" \
+                        and getattr(config, "LLM_REVIEW", True) \
+                        and _review_needed(prompt, text, artifacts):
                     fixed = await _review_with_fevm(
                         text, allowed_text=allowed, force=artifacts)
                     if fixed:
@@ -442,6 +502,7 @@ async def llm_chat(prompt: str, temperature: float = 0.4,
                         art2 = _has_artifacts(text2, allowed_text=allowed)
                         if art2 and review and name != "fevm" \
                                 and getattr(config, "LLM_REVIEW", True):
+                            # артефакты после перегенерации — всегда риск
                             fixed2 = await _review_with_fevm(
                                 text2, allowed_text=allowed, force=True)
                             if fixed2:
@@ -772,10 +833,109 @@ def _brand_model_ok(src_title: str, cand_title: str) -> bool:
     return bool(ba and bb and (ba & bb) and ma and mb and (ma & mb))
 
 
+def _delivery_for(o: dict) -> tuple[int | None, bool]:
+    """(стоимость доставки в *_u, известна ли) — только из данных оффера
+    или env-настроек; ничего не выдумываем."""
+    d = o.get("delivery_u")
+    if isinstance(d, (int, float)) and not isinstance(d, bool) and d >= 0:
+        return int(d), True
+    p = o.get("price_u")
+    base = int(getattr(config, "DELIVERY_BASE_U", 0) or 0)
+    free = int(getattr(config, "DELIVERY_FREE_U", 0) or 0)
+    if base > 0 and p is not None:
+        return (0 if (free > 0 and int(p) >= free) else base), True
+    return None, False
+
+
+def delivery_total_lines(offers: list[dict], city: str | None = None,
+                         limit: int = 3) -> list[str]:
+    """«Итого с доставкой» по городу (P1): доставка/срок из офферов или
+    env-конфига; если данных нет — честная пометка."""
+    rows = []
+    for o in offers or []:
+        if not isinstance(o, dict):
+            continue
+        p = o.get("price_u")
+        if p is None or o.get("suspicious") or o.get("mismatch"):
+            continue
+        d, known = _delivery_for(o)
+        total = int(p) + (int(d) if known and d else 0)
+        rows.append((total, int(p), d if known else None, o))
+    if not rows:
+        return []
+    rows.sort(key=lambda x: x[0])
+    parts = []
+    any_known = False
+    for total, p, d, o in rows[:limit]:
+        label = o.get("label") or o.get("platform") or "площадка"
+        days = o.get("delivery_days")
+        dtext = str(o.get("delivery_text") or "").strip()
+        extra = ""
+        if days:
+            extra = f", {days} дн."
+        elif dtext:
+            extra = f", {dtext[:40]}"
+        if d is None:
+            parts.append(f"{label} {money(p)} (доставка не указана)")
+        elif d == 0:
+            any_known = True
+            parts.append(f"{label} {money(p)}, доставка бесплатно{extra} "
+                         f"→ итого {money(total)}")
+        else:
+            any_known = True
+            parts.append(f"{label} {money(p)} + доставка {money(d)}{extra} "
+                         f"→ итого {money(total)}")
+    head = "🚚 Итого с доставкой" + (f" ({city})" if city else "") + ": "
+    out = [head + "; ".join(parts) + "."]
+    if not any_known:
+        out.append("🚚 Стоимость доставки площадки не отдают — итог считаем "
+                   "по цене товара; уточни доставку в карточке перед оплатой.")
+    return out
+
+
+def wait_or_buy_line(stats: dict | None) -> str | None:
+    """Строка «ждать или брать» по истории цен всех площадок (P2)."""
+    if not isinstance(stats, dict):
+        return None
+    adv = stats.get("advice") or "unknown"
+    if adv == "unknown":
+        return None
+    st = stats.get("d90") if (stats.get("d90") or {}).get("n", 0) >= 3 \
+        else stats.get("d30")
+    if not st or not st.get("n"):
+        return None
+    why = stats.get("why") or ""
+    med = money(st.get("median")) if st.get("median") else "—"
+    mn = money(st.get("min")) if st.get("min") else "—"
+    if adv == "buy":
+        txt = f"пора брать — {why}" if why else "пора брать"
+    elif adv == "wait":
+        txt = f"лучше подождать — {why}" if why else "лучше подождать"
+    else:
+        txt = why or "цена в обычном диапазоне"
+    return (f"⏳ Ждать или брать: {txt} "
+            f"(история {int(st['n'])} набл.: мин {mn}, медиана {med}).")
+
+
+def _is_no_name_uncertain(src_title: str, cand_title: str,
+                          sc: dict | None = None,
+                          cc: dict | None = None) -> bool:
+    if not src_title or not cand_title:
+        return False
+    try:
+        import semantic  # noqa: PLC0415
+        return semantic.identity_unconfirmed(src_title, cand_title, sc, cc)
+    except Exception:  # noqa: BLE001
+        return False
+
+
 def compare_summary(name: str, offers: list[dict],
                     source_price_u: int | None = None,
                     own_dup: dict | None = None,
-                    src_flags: list[str] | None = None) -> list[str]:
+                    src_flags: list[str] | None = None,
+                    city: str | None = None,
+                    history: dict | None = None,
+                    identity_unconfirmed: bool | None = None) -> list[str]:
     """Единый итог сравнения: цифры, а не мнение. Вторая LLM-версия убрана,
     чтобы итог не противоречил карточке (жалоба владельца 12.12.2026:
     «покупайте», а потом «не покупайте»).
@@ -937,4 +1097,25 @@ def compare_summary(name: str, offers: list[dict],
     else:
         lines.append("📋 Итог: не спешить — сначала сверь подозрительные "
                      "лоты вручную.")
+    # P1/P2 (22.12.2026): итого с доставкой по городу, «ждать или брать»,
+    # оговорка no-name. Все три — только при явных данных (без выдумок).
+    if offers and city is not None:
+        try:
+            lines.extend(delivery_total_lines(offers, city))
+        except Exception:  # noqa: BLE001
+            pass
+    if history:
+        try:
+            wl = wait_or_buy_line(history)
+            if wl:
+                lines.append(wl)
+        except Exception:  # noqa: BLE001
+            pass
+    if identity_unconfirmed is True or (
+            identity_unconfirmed is None and best
+            and best.get("title") and not best.get("is_source")
+            and not best.get("own_dup")
+            and _is_no_name_uncertain(name, best.get("title") or "")):
+        lines.append("ℹ️ Тождество товара не подтверждено брендом/моделью — "
+                     "выгода ориентировочная: сверь характеристики и фото.")
     return lines

@@ -380,6 +380,70 @@ AVITO_CITY_MAP = os.getenv("AVITO_CITY_MAP", "")
 # Сколько дней хранить события статистики (таблица events, /stats).
 EVENTS_KEEP_DAYS = int(os.getenv("EVENTS_KEEP_DAYS", "90"))
 
+# --- P1/P2 (22.12.2026, system_research_20261222.md) ---
+# Кэш офферов по 4 площадкам (ключ: concept+город+источник). 0 — выключить.
+OFFERS_CACHE_TTL_S = int(os.getenv("OFFERS_CACHE_TTL_S", "600"))
+OFFERS_NEG_TTL_S = int(os.getenv("OFFERS_NEG_TTL_S", "120"))
+# Таймаут одной площадки в параллельном сборе офферов, сек.
+PLATFORM_TIMEOUT_S = float(os.getenv("PLATFORM_TIMEOUT_S", "45"))
+# Circuit breaker площадок: N подряд отказов → пауза cooldown сек.
+PLATFORM_BREAKER_FAILS = int(os.getenv("PLATFORM_BREAKER_FAILS", "3"))
+PLATFORM_BREAKER_COOLDOWN_S = int(os.getenv("PLATFORM_BREAKER_COOLDOWN_S", "600"))
+# Watch-очередь: размер батча параллельных fetch и «чаще опрос около цели».
+WATCH_BATCH_SIZE = int(os.getenv("WATCH_BATCH_SIZE", "4"))
+WATCH_NEAR_MULT = float(os.getenv("WATCH_NEAR_MULT", "2.0"))
+WATCH_NEAR_INTERVAL_S = int(os.getenv("WATCH_NEAR_INTERVAL_S", "600"))
+# Целевая цена подписки (копейки/рубли? — храним в «копейках» *_u как цены офферов).
+TARGET_PRICE_MIN_U = int(os.getenv("TARGET_PRICE_MIN_U", "10000"))
+TARGET_PRICE_MAX_U = int(os.getenv("TARGET_PRICE_MAX_U", "10000000000"))
+# Фидбек 👍/👎/🤔 и недельный разбор/датасет.
+FEEDBACK_ENABLED = os.getenv("FEEDBACK_ENABLED", "1").strip().lower() not in (
+    "0", "false", "no", "off")
+FEEDBACK_REVIEW_INTERVAL_S = int(os.getenv("FEEDBACK_REVIEW_INTERVAL_S", "604800"))
+# Дайджест подписок (раз в сутки; 0 — выключить).
+DIGEST_ENABLED = os.getenv("DIGEST_ENABLED", "0").strip().lower() in (
+    "1", "true", "yes", "on")
+DIGEST_INTERVAL_S = int(os.getenv("DIGEST_INTERVAL_S", "86400"))
+DIGEST_MIN_PCT = float(os.getenv("DIGEST_MIN_PCT", "5"))
+# Vision-поиск по скриншоту (OpenAI-совместимый endpoint; пусто = выключено).
+VISION_ENABLED = os.getenv("VISION_ENABLED", "0").strip().lower() in (
+    "1", "true", "yes", "on")
+VISION_API_URL = os.getenv("VISION_API_URL", "")
+VISION_API_KEY = os.getenv("VISION_API_KEY", "")
+VISION_MODEL = os.getenv("VISION_MODEL", "")
+VISION_TIMEOUT = float(os.getenv("VISION_TIMEOUT", "40"))
+VISION_MAX_BYTES = int(os.getenv("VISION_MAX_BYTES", "5242880"))
+# Публичная ссылка /p/<token> в веб-панели (OG-превью для мессенджеров).
+PUBLIC_BASE_URL = os.getenv("PUBLIC_BASE_URL", "http://192.168.1.74:8099")
+# A/B промптов/правил: бакет по uid; соль меняет разбиение.
+AB_ENABLED = os.getenv("AB_ENABLED", "0").strip().lower() in (
+    "1", "true", "yes", "on")
+AB_SALT = os.getenv("AB_SALT", "kupl-ab-1")
+# LLM-ревью только рискованных ответов (кросс-площадка, скидка >%, no-name, конфликт).
+LLM_RISK_REVIEW = os.getenv("LLM_RISK_REVIEW", "1").strip().lower() not in (
+    "0", "false", "no", "off")
+REVIEW_RISK_DISCOUNT_PCT = float(os.getenv("REVIEW_RISK_DISCOUNT_PCT", "30"))
+# Доставка: пороги бесплатной доставки и оценка стоимости (0 = неизвестно).
+DELIVERY_FREE_U = int(os.getenv("DELIVERY_FREE_U", "0"))
+DELIVERY_BASE_U = int(os.getenv("DELIVERY_BASE_U", "0"))
+DELIVERY_DAYS_DEFAULT = int(os.getenv("DELIVERY_DAYS_DEFAULT", "0"))
+# Здоровье /health и алерт админу о падении доли compare.
+HEALTH_ALERT_ENABLED = os.getenv("HEALTH_ALERT_ENABLED", "1").strip().lower() in (
+    "1", "true", "yes", "on")
+HEALTH_ALERT_GAP_S = int(os.getenv("HEALTH_ALERT_GAP_S", "3600"))
+HEALTH_COMPARE_MIN_SHARE = float(os.getenv("HEALTH_COMPARE_MIN_SHARE", "0.6"))
+HEALTH_WINDOW_H = int(os.getenv("HEALTH_WINDOW_H", "24"))
+# Retention: хранить события N дней (агрегаты — дольше), старые кэши/инпуты чистить.
+EVENTS_AGG_KEEP_DAYS = int(os.getenv("EVENTS_AGG_KEEP_DAYS", "365"))
+CACHE_KEEP_DAYS = int(os.getenv("CACHE_KEEP_DAYS", "30"))
+PENDING_INPUT_TTL_S = int(os.getenv("PENDING_INPUT_TTL_S", "3600"))
+# Калибровка уверенности семантики: включена, минимальный размер выборки.
+SEMANTIC_CALIBRATE = os.getenv("SEMANTIC_CALIBRATE", "1").strip().lower() not in (
+    "0", "false", "no", "off")
+SEMANTIC_CALIBRATE_MIN_N = int(os.getenv("SEMANTIC_CALIBRATE_MIN_N", "20"))
+# Двухступенчатый выбор no-name: порог сходства для «тождество не подтверждено».
+NO_NAME_MIN_SIM = float(os.getenv("NO_NAME_MIN_SIM", "0.55"))
+
 
 # --- веб-панель администратора (17.12.2026, запрос владельца) ---
 # Встроенный aiohttp-сервер внутри процесса бота (bot.py main): аналитика,

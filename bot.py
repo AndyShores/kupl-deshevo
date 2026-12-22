@@ -19,6 +19,7 @@ import os
 import re
 import time
 from datetime import datetime
+from urllib.parse import quote
 
 import aiohttp
 from aiogram import Bot, Dispatcher, F
@@ -67,6 +68,7 @@ CACHE_NOTE = "🕒 Данные на {t} (кеш), точность может �
 # живых прогонов и метрик eval_gate. На прод-логику не влияет: словарь
 # сбрасывается в начале on_text и заполняется по ходу сценария.
 LAST_TRACE: dict = {}
+BOT_USERNAME = ""
 
 
 def _trace_reset() -> None:
@@ -88,6 +90,23 @@ def _trace_reject(kind: str, **data) -> None:
     LAST_TRACE["reject"] = rec
 
 
+def _trace_stage(name: str, seconds: float) -> None:
+    """22.12.2026 (P0 скорость): длительность стадии сценария в LAST_TRACE."""
+    stages = LAST_TRACE.setdefault("stages", {})
+    stages[name] = round(max(0.0, float(seconds)), 3)
+
+
+def _bot_username(src_bot=None) -> str:
+    u = (getattr(src_bot, "username", None) or BOT_USERNAME
+         or getattr(config, "BOT_USERNAME", ""))
+    return str(u or "").strip().lstrip("@")
+
+
+def _deep_link(src_bot, payload: str) -> str:
+    u = _bot_username(src_bot)
+    return f"https://t.me/{u}?start={payload}" if u else ""
+
+
 def cache_note(ts: float | None) -> str:
     if not ts:
         return ""
@@ -96,12 +115,19 @@ def cache_note(ts: float | None) -> str:
 def md_safe(text: str) -> str:
     """Текст LLM -> безопасный HTML для Telegram: пары ** и * превращаем в
     теги, битые/одиночные звёздочки вычищаем полностью (они не должны быть
-    видны пользователю)."""
+    видны пользователю).
+    22.12.2026: обратные кавычки внутри слова/бренда (JAGUAR`S GRIP) не
+    открывают <code> — экранируем как &#96;, иначе пары кавычек из разных
+    мест текста ломали разметку и склеивали слова (JAGUARS)."""
     out = html.escape(text or "", quote=False)
     out = out.replace("***", "")                       # тройные — в корзину сразу
+    out = re.sub(r"(?<=[A-Za-zА-Яа-яЁё0-9])`(?=[A-Za-zА-Яа-яЁё0-9])",
+                 "&#96;", out)
     out = re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", out, flags=re.S)
     out = re.sub(r"(?<!\*)\*([^*\s][^*\n]*?)\*(?!\*)", r"<i>\1</i>", out)
-    out = re.sub(r"`([^`\n]+)`", r"<code>\1</code>", out)
+    out = re.sub(r"(?<![A-Za-zА-Яа-яЁё0-9])`([^`\n]+)`"
+                 r"(?![A-Za-zА-Яа-яЁё0-9])", r"<code>\1</code>", out)
+    out = out.replace("`", "&#96;")                    # остатки — безопасно
     out = out.replace("*", "")                         # любые остатки звёздочек
     out = re.sub(r"^#{1,6}\s*", "", out, flags=re.M)
     out = re.sub(r"[ \t]{2,}", " ", out)
@@ -111,8 +137,9 @@ def md_safe(text: str) -> str:
 
 def esc(s) -> str:
     # Только <, >, &: кавычки в тексте Telegram HTML не требуют экранирования,
-    # иначе апострофы брендов (O'STIN, Q'bit) приходят как &#x27;.
-    return html.escape(str(s or ""), quote=False)
+    # иначе апострофы брендов (O'STIN, Q'bit) приходят как &#x27;. Обратная
+    # кавычка — в &#96;, чтобы бренд JAGUAR`S не ломал разметку.
+    return html.escape(str(s or ""), quote=False).replace("`", "&#96;")
 
 
 def catalog_url(nm) -> str:
@@ -1095,13 +1122,54 @@ def start_kb() -> InlineKeyboardMarkup:
     ])
 
 
-async def cmd_start(message: Message) -> None:
+async def cmd_start(message: Message,
+                    command: CommandObject | None = None) -> None:
     uid = message.from_user.id
     _pending_inputs_clear(uid)
+    arg = ((getattr(command, "args", None) if command else "") or "").strip()
+    ref_ok = False
+    share = None
+    if arg.startswith("ref_"):
+        try:
+            ref_id = int(arg[4:].split("_", 1)[0])
+        except (TypeError, ValueError):
+            ref_id = 0
+        if ref_id:
+            try:
+                ref_ok = store.referral_register(uid, ref_id)
+            except Exception:  # noqa: BLE001 — реферал не должен ломать /start
+                ref_ok = False
+    elif arg.startswith("share_"):
+        try:
+            share = store.share_get(int(arg[6:].split("_", 1)[0]))
+        except Exception:  # noqa: BLE001
+            share = None
     await message.answer(START_TEXT, parse_mode=ParseMode.HTML,
                          reply_markup=start_kb(),
                          disable_web_page_preview=True)
-    store.event_log(uid, "start", city=store.user_city_get(uid))
+    store.event_log(uid, "start", city=store.user_city_get(uid),
+                    payload=(arg[:200] if arg else None))
+    if share:
+        try:
+            store.event_log(uid, "share_visit", payload=str(share["id"]))
+        except Exception:  # noqa: BLE001
+            pass
+        kb_share = InlineKeyboardMarkup(inline_keyboard=[[
+            InlineKeyboardButton(text="🔎 Сравнить этот товар",
+                                 callback_data=f"shc:{share['id']}")]])
+        await message.answer(
+            f"👋 Друг нашёл дешевле на <b>{int(share.get('pct') or 0)} %</b>: "
+            f"<b>{money(share.get('best_price_u'))}</b> вместо "
+            f"{money(share.get('source_price_u'))} — "
+            f"«{esc((share.get('name') or '')[:70])}».\n"
+            "Проверь свою покупку: пришли ссылку на товар или нажми кнопку.",
+            parse_mode=ParseMode.HTML, reply_markup=kb_share,
+            disable_web_page_preview=True)
+    if ref_ok:
+        plus = int(getattr(config, "REF_BONUS_SLOTS", 1))
+        await message.answer(
+            "🎁 Тебя пригласил друг. Сравни первый товар — и вы оба получите "
+            f"+{plus} слот отслеживания.")
     # Знакомство: спрашиваем город один раз (решение владельца 12.12.2026) —
     # он понадобится для сравнения доставки и сроков. Не пристаём повторно.
     if not store.user_city_get(uid) and not store.user_city_asked(uid):
@@ -1641,6 +1709,26 @@ async def on_start_cb(query: CallbackQuery) -> None:
                     await _render_cb(query, text, kb, toast="Не найдено")
             else:
                 await query.answer()
+        elif data == "s:invite":
+            st = store.user_stats_get(uid)
+            plus = int(getattr(config, "REF_BONUS_SLOTS", 1))
+            link = _deep_link(getattr(query, "bot", None), f"ref_{uid}")
+            lines = [
+                "👥 <b>Пригласить друга</b>",
+                "",
+                "За каждого друга, который впервые сравнит товар, вы оба "
+                f"получите +{plus} слот отслеживания цены.",
+            ]
+            if link:
+                lines += ["", "Твоя ссылка:", f"<code>{esc(link)}</code>"]
+            lines += [
+                "",
+                f"💰 Сэкономлено с ботом: <b>{money(st['saved_u'])}</b> "
+                f"({st['save_count']} сравн.)",
+                f"👥 Приглашено: {st['invites']} · начислено бонусов: "
+                f"{st['invites_ok']} · бонусных слотов: {st['bonus_slots']}",
+            ]
+            await _render_cb(query, "\n".join(lines), _nav_kb("s:home"))
         else:
             await query.answer()
     except Exception as e:  # noqa: BLE001 — кнопка не должна вешать бота
@@ -1650,6 +1738,88 @@ async def on_start_cb(query: CallbackQuery) -> None:
                                show_alert=True)
         except Exception:  # noqa: BLE001
             pass
+
+
+async def on_share_cb(query: CallbackQuery) -> None:
+    """Кнопка «📤 Поделиться выгодой» (sh:<id>, 22.12.2026).
+
+    Присылает автору готовый текст с ссылкой share_<id> — его можно
+    переслать другу; получатель откроет бота с тем же сравнением."""
+    data = query.data or ""
+    uid = query.from_user.id
+    try:
+        sid = int(data.split(":", 1)[1].split("_", 1)[0])
+    except (IndexError, ValueError):
+        await query.answer()
+        return
+    sh = store.share_get(sid)
+    if not sh:
+        await query.answer("Ссылка устарела", show_alert=True)
+        return
+    try:
+        await query.answer("Готово — перешли другу")
+    except Exception:  # noqa: BLE001
+        pass
+    qbot = getattr(query, "bot", None)
+    link = _deep_link(qbot, f"share_{sid}")
+    ref_link = _deep_link(qbot, f"ref_{uid}")
+    pct = int(sh.get("pct") or 0)
+    src_name = (sh.get("name") or "")[:70]
+    lines = [
+        "📤 <b>Поделиться выгодой</b>",
+        "",
+        f"Нашёл дешевле на <b>{pct} %</b>: "
+        f"<b>{money(sh.get('best_price_u'))}</b> вместо "
+        f"{money(sh.get('source_price_u'))} — «{esc(src_name)}».",
+    ]
+    if link:
+        lines += ["", f"Проверь сам: <code>{esc(link)}</code>"]
+    if ref_link:
+        lines += [
+            "",
+            "А если хочешь получать такие находки — бот «Купи дешевле»:",
+            f"<code>{esc(ref_link)}</code>",
+        ]
+    kb = None
+    if link:
+        kb = InlineKeyboardMarkup(inline_keyboard=[[
+            InlineKeyboardButton(text="🔎 Открыть сравнение", url=link)]])
+    msg = query.message
+    if msg is not None and hasattr(msg, "answer"):
+        await msg.answer("\n".join(lines), parse_mode=ParseMode.HTML,
+                         reply_markup=kb, disable_web_page_preview=True)
+    store.event_log(uid, "share", payload=str(sid))
+
+
+async def on_share_compare_cb(query: CallbackQuery) -> None:
+    """Кнопка «Сравнить этот товар» из приветствия по ссылке share_<id>."""
+    data = query.data or ""
+    uid = query.from_user.id
+    try:
+        sid = int(data.split(":", 1)[1].split("_", 1)[0])
+    except (IndexError, ValueError):
+        await query.answer()
+        return
+    sh = store.share_get(sid)
+    if not sh:
+        await query.answer("Ссылка устарела", show_alert=True)
+        return
+    try:
+        await query.answer("Сравниваю…")
+    except Exception:  # noqa: BLE001
+        pass
+    msg = query.message
+    if msg is None:
+        return
+    store.event_log(uid, "share_compare",
+                    platform=sh.get("source_platform") or "",
+                    payload=str(sid))
+    await _send_compare(
+        msg, sh.get("name") or "",
+        source_platform=sh.get("source_platform") or None,
+        source_price_u=sh.get("source_price_u"),
+        source_url=sh.get("source_url") or "",
+        echo_name=True, uid_override=uid)
 
 
 async def cmd_price(message: Message, command: CommandObject) -> None:
@@ -1841,13 +2011,25 @@ async def on_yandex_watch_cb(query: CallbackQuery) -> None:
 CMP_PLATFORMS = {"wb": "wb", "oz": "ozon", "ym": "yandex", "av": "avito"}
 
 
+def _unit_price_note(title: str, price_u: int | None) -> str:
+    """Подсказка цены за шт/л/кг рядом с ценой оффера (22.12.2026)."""
+    up = cross.unit_price(title or "", price_u)
+    if not up:
+        return ""
+    unit, val = up
+    if not val or val <= 0:
+        return ""
+    return f" · {money(int(round(val)))}/{esc(unit)}"
+
+
 def _compare_kb(offers: list[dict], best: dict | None,
                 watch_cb: str | None, source_url: str = "",
-                source_label: str = "", src_key: str = "") -> InlineKeyboardMarkup | None:
+                source_label: str = "", src_key: str = "",
+                share_cb: str | None = None) -> InlineKeyboardMarkup | None:
     """Кнопки ПОД ПОСЛЕДНИМ ПОСТОМ сценария (сообщение сравнения): следить
-    за ценой исходной карточки + купить на площадке лучшего предложения и
-    на следующей дешёвой площадке (решение владельца 13.12.2026: «купить на
-    авито + купить на одной из платформ где дешевле»).
+    за ценой исходной карточки + поделиться выгодой + купить на площадке
+    лучшего предложения и на следующей дешёвой площадке (решение владельца
+    13.12.2026: «купить на авито + купить на одной из платформ где дешевле»).
 
     17.12.2026: для исходной площадки кнопка ведёт на карточку пользователя
     (source_url), а не на первый попавшийся SKU того же цвета/варианта."""
@@ -1855,6 +2037,9 @@ def _compare_kb(offers: list[dict], best: dict | None,
     if watch_cb:
         rows.append([InlineKeyboardButton(text="🔔 Следить за ценой",
                                           callback_data=watch_cb)])
+    if share_cb:
+        rows.append([InlineKeyboardButton(text="📤 Поделиться выгодой",
+                                          callback_data=share_cb)])
     buys: list[dict] = []
     if best is not None:
         buys.append(best)
@@ -1920,62 +2105,64 @@ async def _send_compare(message, name: str,
                         echo_name: bool = False,
                         watch_cb: str | None = None,
                         own_dup: dict | None = None,
-                        src_flags: list[str] | None = None) -> None:
+                        src_flags: list[str] | None = None,
+                        uid_override: int | None = None) -> None:
+    t_all = time.monotonic()
     src_key = CMP_PLATFORMS.get(source_platform or "", source_platform)
-    # 17.12.2026: семантика (LLM-карточка товара, кэш в БД) уточняет, что это —
-    # самостоятельный товар, аксессуар/деталь или реплика. При недоступности
-    # LLM работают прежние детерминированные правила. Семантика ДОБАВЛЯЕТ
-    # отказ для новых аксессуаров/реплик (при высокой уверенности), но не
-    # отменяет отказ правил: политика A2 по чехлам/стёклам/держателям/
-    # зарядкам (решение владельца) остаётся в силе, даже если LLM считает
-    # зарядное устройство самостоятельным товаром.
-    sem = None
+    src_label = {"wb": "Wildberries", "ozon": "Ozon", "avito": "Авито",
+                 "yandex": "Яндекс Маркет"}.get(src_key or "", "")
+    uid = (uid_override if uid_override is not None
+           else getattr(message.from_user, "id", None))
+    # 22.12.2026 (P0 скорость): быстрый rule-чек до LLM и поиска — отказ по
+    # правилам мгновенный. Исключение (P0 точность): если LLM ранее уверенно
+    # (>= SEMANTIC_CONFLICT_MIN) сказала «product», одно правило не отказывает
+    # — спорный случай идёт в сравнение/LLM-проверку кандидатов.
+    rule_acc = cross.is_source_accessory(name)
+    rule_rep = cross.is_replica(name)
+    conflict_min = float(getattr(config, "SEMANTIC_CONFLICT_MIN", 0.85))
+    peek = None
     if getattr(config, "SEMANTIC_ENABLED", True):
         try:
-            sem = await semantic.source_kind(name)
+            peek = semantic.peek_source_kind(name)
         except Exception:  # noqa: BLE001
-            sem = None
-    sem_k = (sem or {}).get("kind")
-    sem_c = float((sem or {}).get("conf") or 0.0)
-    rule_acc = cross.is_source_accessory(name)
-    sem_acc = (sem_k == "accessory" and sem_c >= float(
-        getattr(config, "SEMANTIC_ACC_ADD_MIN", 0.85)))
-    is_acc = rule_acc or sem_acc
-    rule_rep = cross.is_replica(name)
-    sem_rep = (sem_k == "replica" and sem_c >= 0.7)
-    is_rep = rule_rep or sem_rep
-    if is_acc:
+            peek = None
+    conflict = bool(rule_acc and peek and peek.get("kind") == "product"
+                    and float(peek.get("conf") or 0.0) >= conflict_min)
+    eff_rule_acc = bool(rule_acc and not conflict)
+    if eff_rule_acc:
         _trace_reject(
-            "accessory",
-            source=("both" if (rule_acc and sem_acc)
-                    else ("rule" if rule_acc else "semantic")),
-            rule_acc=bool(rule_acc), sem_acc=bool(sem_acc),
-            sem_kind=sem_k, sem_conf=sem_c,
+            "accessory", source="rule", rule_acc=True, sem_acc=False,
+            sem_kind=(peek or {}).get("kind"),
+            sem_conf=float((peek or {}).get("conf") or 0.0),
             sem_min=float(getattr(config, "SEMANTIC_ACC_ADD_MIN", 0.85)))
+        _trace_stage("rule", time.monotonic() - t_all)
+        _trace_stage("total", time.monotonic() - t_all)
         # Статистика сравнения пишется и для отказов (чтобы /stats не терял
         # попытки), поэтому событие логируется ДО раннего возврата.
-        store.event_log(getattr(message.from_user, "id", None), "compare",
-                        platform=src_key)
+        store.event_log(uid, "compare", platform=src_key)
         await message.answer(
             f"🚫 «{esc(name[:70])}» — это не сам товар (аксессуар, запчасть, "
             "арт-объект или печатная продукция). Сравниваю только целые товары: "
             "на аксессуары, запчасти и карточки-картины аналоги не подбираю.")
         return
-    if is_rep:
-        _trace_reject(
-            "replica",
-            source=("both" if (rule_rep and sem_rep)
-                    else ("rule" if rule_rep else "semantic")),
-            rule_rep=bool(rule_rep), sem_rep=bool(sem_rep),
-            sem_kind=sem_k, sem_conf=sem_c)
-        store.event_log(getattr(message.from_user, "id", None), "compare",
-                        platform=src_key)
+    if rule_rep:
+        _trace_reject("replica", source="rule", rule_rep=True, sem_rep=False,
+                      sem_kind=(peek or {}).get("kind"),
+                      sem_conf=float((peek or {}).get("conf") or 0.0))
+        _trace_stage("rule", time.monotonic() - t_all)
+        _trace_stage("total", time.monotonic() - t_all)
+        store.event_log(uid, "compare", platform=src_key)
         await message.answer(
             f"🚫 «{esc(name[:70])}» — реплика или «по мотивам»: это не оригинал. "
             "Сравниваю только оригинальные товары — у копий другая цена, "
             "комплектация и качество, подбирать к ним аналоги оригинала "
             "некорректно.")
         return
+    if conflict:
+        LAST_TRACE["conflict"] = {
+            "rule_acc": True, "sem_kind": peek.get("kind"),
+            "sem_conf": float(peek.get("conf") or 0.0),
+            "min": conflict_min, "action": "llm_check"}
     if echo_name:
         await message.answer(
             f"🔀 Ищу «{esc(name[:70])}» на WB, Ozon, Авито и Яндекс Маркете. "
@@ -1990,20 +2177,99 @@ async def _send_compare(message, name: str,
         source = {"platform": src_key, "price_u": source_price_u,
                   "url": source_url or "", "title": name,
                   "params": specs_text or ""}
-    uid = getattr(message.from_user, "id", None)
-    try:
-        offers = await cross.offers(
-            name, source,
-            city=store.user_city_get(uid) if uid else None)
-    except cross.Refusal as r:
-        store.event_log(getattr(message.from_user, "id", None), "compare",
-                        platform=src_key)
-        await message.answer(f"🤷 «{esc(name[:70])}» — {r}")
+    # 22.12.2026 (P0 скорость): семантика и поиск по площадкам идут
+    # параллельно (раньше LLM-классификация блокировала старт поиска).
+    sem_res = None
+    sem_elapsed = 0.0
+    offers_elapsed = 0.0
+
+    async def _sem_job() -> None:
+        nonlocal sem_res, sem_elapsed
+        st = time.monotonic()
+        try:
+            if getattr(config, "SEMANTIC_ENABLED", True):
+                sem_res = await semantic.source_kind(name)
+        except Exception:  # noqa: BLE001
+            sem_res = None
+        finally:
+            sem_elapsed = time.monotonic() - st
+
+    async def _offers_job():
+        nonlocal offers_elapsed
+        st = time.monotonic()
+        try:
+            return await cross.offers(
+                name, source,
+                city=store.user_city_get(uid) if uid else None)
+        finally:
+            offers_elapsed = time.monotonic() - st
+
+    if getattr(config, "SEMANTIC_ENABLED", True):
+        _res = await asyncio.gather(_sem_job(), _offers_job(),
+                                    return_exceptions=True)
+        offers_res = _res[1]
+    else:
+        try:
+            offers_res = await _offers_job()
+        except BaseException as e:  # noqa: BLE001
+            offers_res = e
+    _trace_stage("semantic", sem_elapsed)
+    _trace_stage("offers", offers_elapsed)
+    if isinstance(offers_res, cross.Refusal):
+        _trace_stage("total", time.monotonic() - t_all)
+        store.event_log(uid, "compare", platform=src_key)
+        await message.answer(f"🤷 «{esc(name[:70])}» — {offers_res}")
+        return
+    if isinstance(offers_res, BaseException):
+        raise offers_res
+    offers = offers_res
+    # 17.12.2026: семантика уточняет, что это — самостоятельный товар,
+    # аксессуар/деталь или реплика; при недоступности LLM работают правила.
+    # 22.12.2026: конфликт rule_acc vs cached product >= порога уже снят выше
+    # (conflict=True → продолжаем сравнение и LLM-проверку кандидатов).
+    sem = sem_res or (peek if conflict else None)
+    sem_k = (sem or {}).get("kind")
+    sem_c = float((sem or {}).get("conf") or 0.0)
+    sem_acc = (sem_k == "accessory" and sem_c >= float(
+        getattr(config, "SEMANTIC_ACC_ADD_MIN", 0.85)))
+    is_acc = eff_rule_acc or sem_acc
+    sem_rep = (sem_k == "replica" and sem_c >= 0.7)
+    is_rep = rule_rep or sem_rep
+    if is_acc:
+        _trace_reject(
+            "accessory",
+            source=("both" if (eff_rule_acc and sem_acc)
+                    else ("rule" if eff_rule_acc else "semantic")),
+            rule_acc=bool(eff_rule_acc), sem_acc=bool(sem_acc),
+            sem_kind=sem_k, sem_conf=sem_c,
+            sem_min=float(getattr(config, "SEMANTIC_ACC_ADD_MIN", 0.85)))
+        _trace_stage("total", time.monotonic() - t_all)
+        store.event_log(uid, "compare", platform=src_key)
+        await message.answer(
+            f"🚫 «{esc(name[:70])}» — это не сам товар (аксессуар, запчасть, "
+            "арт-объект или печатная продукция). Сравниваю только целые товары: "
+            "на аксессуары, запчасти и карточки-картины аналоги не подбираю.")
+        return
+    if is_rep:
+        _trace_reject(
+            "replica",
+            source=("both" if (rule_rep and sem_rep)
+                    else ("rule" if rule_rep else "semantic")),
+            rule_rep=bool(rule_rep), sem_rep=bool(sem_rep),
+            sem_kind=sem_k, sem_conf=sem_c)
+        _trace_stage("total", time.monotonic() - t_all)
+        store.event_log(uid, "compare", platform=src_key)
+        await message.answer(
+            f"🚫 «{esc(name[:70])}» — реплика или «по мотивам»: это не оригинал. "
+            "Сравниваю только оригинальные товары — у копий другая цена, "
+            "комплектация и качество, подбирать к ним аналоги оригинала "
+            "некорректно.")
         return
     head: list[str] = ["🔍 " + cross.spec_line(name, specs_text or "",
                                                  cross.matching_warnings())]
     best: dict | None = None
     eff_best: dict | None = None  # для кнопок: дубликат из карточки тоже кандидат
+    t_verdict = time.monotonic()
     if offers:
         # 17.12.2026: аномалии по своей накопленной истории цен (считаем до
         # записи текущих наблюдений, чтобы не влиять на сами себя).
@@ -2138,7 +2404,8 @@ async def _send_compare(message, name: str,
             link = (f"<a href=\"{href}\">открыть</a> " if href else "")
             price_txt = (money(o["price_u"]) if o["price_u"] is not None
                          else "цена не указана")
-            head.append(f"• {o['label']}: <b>{price_txt}</b>{mark} — "
+            unit_txt = _unit_price_note(o.get("title") or "", o.get("price_u"))
+            head.append(f"• {o['label']}: <b>{price_txt}</b>{unit_txt}{mark} — "
                         f"{link}(найдено {o.get('count', 0)}){extra}{src}")
             if ad:
                 head.append(f"   <i>{esc(ad)}</i>")
@@ -2158,7 +2425,8 @@ async def _send_compare(message, name: str,
                           if t_href else "")
                 t_price = (money(t["price_u"]) if t["price_u"] is not None
                            else "цена не указана")
-                head.append(f"   └ {t_price}{t_link}{t_extra}")
+                t_unit = _unit_price_note(t.get("title") or "", t.get("price_u"))
+                head.append(f"   └ {t_price}{t_unit}{t_link}{t_extra}")
                 if t_ad:
                     head.append(f"      <i>{esc(t_ad)}</i>")
         head.append("\n📋 <b>Итог</b>")
@@ -2177,17 +2445,66 @@ async def _send_compare(message, name: str,
                                        src_key or "")
     except Exception:  # noqa: BLE001
         pass
+    _trace_stage("verdict", time.monotonic() - t_verdict)
+    # 22.12.2026 (P0 виральность): экономия и кнопка «Поделиться выгодой» —
+    # только из финальных чисел вердикта (не из текста LLM), и только если
+    # рекомендация реально дешевле источника на SHARE_MIN_PCT и больше.
+    rec_offer = eff_best or best
+    save_u, save_pct = 0, 0
+    if rec_offer and not rec_offer.get("is_source") and source_price_u:
+        save_u, save_pct = verdict.saving_pair(
+            source_price_u, rec_offer.get("price_u"))
+    share_cb = None
+    if uid and save_u > 0 and save_pct >= int(
+            getattr(config, "SHARE_MIN_PCT", 5)):
+        try:
+            _sid = store.share_add(
+                uid, name, src_key or "", source_url or "", source_price_u,
+                rec_offer.get("platform") or "",
+                rec_offer.get("label") or "",
+                int(rec_offer["price_u"]), rec_offer.get("url") or "",
+                save_u, save_pct)
+            share_cb = f"sh:{_sid}"
+        except Exception as e:  # noqa: BLE001 — шеринг не должен ломать ответ
+            log.warning("share_add: %s", e)
     # Без превью ссылок: Telegram иначе рисует под сообщением огромную
     # карточку-превью первой ссылки («открыть»), и текст «съезжает»
     # (жалоба владельца 12.12.2026).
-    src_label = {"wb": "Wildberries", "ozon": "Ozon", "avito": "Авито",
-                 "yandex": "Яндекс Маркет"}.get(src_key or "", "")
-    kb = _compare_kb(offers, eff_best or best, watch_cb, source_url or "",
-                     src_label, src_key)
+    kb = _compare_kb(offers, rec_offer, watch_cb, source_url or "",
+                     src_label, src_key, share_cb=share_cb)
     await message.answer("\n".join(head), parse_mode=ParseMode.HTML,
                          disable_web_page_preview=True, reply_markup=kb)
-    store.event_log(getattr(message.from_user, "id", None), "compare",
-                    platform=src_key)
+    store.event_log(uid, "compare", platform=src_key)
+    # Личная экономия и реферальная награда — после успешного сравнения
+    # (отказы/ошибки сюда не доходят, накрутка отсекается в store).
+    if save_u > 0:
+        try:
+            store.user_saving_add(uid, save_u)
+            store.event_log(uid, "saving", platform=src_key,
+                            payload=f"{save_u}:{save_pct}")
+        except Exception:  # noqa: BLE001
+            pass
+    try:
+        ref_uid = store.referral_reward(uid)
+    except Exception:  # noqa: BLE001
+        ref_uid = None
+    if ref_uid:
+        plus = int(getattr(config, "REF_BONUS_SLOTS", 1))
+        b = getattr(message, "bot", None)
+        if b is not None and hasattr(b, "send_message"):
+            try:
+                await b.send_message(
+                    ref_uid, "🎁 Друг завершил первое сравнение — тебе "
+                    f"начислено +{plus} слот отслеживания.")
+            except Exception:  # noqa: BLE001
+                pass
+        try:
+            await message.answer(
+                "🎁 Первое сравнение засчитано: тебе начислено "
+                f"+{plus} слот отслеживания.")
+        except Exception:  # noqa: BLE001
+            pass
+    _trace_stage("total", time.monotonic() - t_all)
 
 
 async def _auto_compare(message: Message, name: str, platform: str,
@@ -2327,6 +2644,8 @@ def _tariff_text(uid: int) -> str:
         "",
         "Повторная оплата продлевает тариф ещё на "
         f"{config.TARIFF_DAYS} дней.",
+        f"🎁 Или пригласи друга: +{int(getattr(config, 'REF_BONUS_SLOTS', 1))} "
+        "слот отслеживания после его первого сравнения.",
     ]
     if tbank_api.enabled():
         head.append("Оплата: СБП — QR прямо в чате, карта — на странице "
@@ -2344,7 +2663,16 @@ async def _tariff_screen_kb(bot: Bot) -> InlineKeyboardMarkup:
     except Exception as e:  # noqa: BLE001 — экран тарифа не должен падать
         log.warning("tariff invoice links: %s", e)
         urls = {}
-    return tariff_kb(urls)
+    kb = tariff_kb(urls)
+    rows = list(kb.inline_keyboard)
+    invite = [InlineKeyboardButton(
+        text="👥 Пригласить друга — ещё слот", callback_data="s:invite")]
+    # Навигация «Главное меню» остаётся последней строкой (тест меню).
+    if rows and rows[-1] and rows[-1][-1].callback_data == "s:home":
+        rows.insert(len(rows) - 1, invite)
+    else:
+        rows.append(invite)
+    return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
 async def cmd_tariff(message: Message) -> None:
@@ -2385,16 +2713,27 @@ async def _send_rub_invoices(message: Message) -> None:
         log.warning("RUB invoice unlim: %s", e)
 
 
+def _with_invite_kb(kb: InlineKeyboardMarkup | None) -> InlineKeyboardMarkup:
+    """Добавить к клавиатуре кнопку «Пригласить друга» (бонусный слот)."""
+    rows = list(kb.inline_keyboard) if kb is not None else []
+    rows.append([InlineKeyboardButton(text="👥 Пригласить друга — ещё слот",
+                                      callback_data="s:invite")])
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
 async def _tariff_blocked_message(message: Message, used: int,
                                   limit: int) -> None:
     urls = await _tariff_invoice_links(message.bot)
     extra = ("\nОплата рублями (карта/СБП) — в /tariff."
              if config.YOOKASSA_PROVIDER_TOKEN
              else "\nОплата — звёздами Telegram.")
+    plus = int(getattr(config, "REF_BONUS_SLOTS", 1))
     await message.answer(
         f"🚫 Лимит твоего тарифа — {limit} отслеживаний, занято {used}. "
-        f"Чтобы добавить ещё, расширь тариф.{extra}",
-        parse_mode=ParseMode.HTML, reply_markup=tariff_kb(urls))
+        f"Чтобы добавить ещё, расширь тариф или пригласи друга "
+        f"(+{plus} слот после его первого сравнения).{extra}",
+        parse_mode=ParseMode.HTML,
+        reply_markup=_with_invite_kb(tariff_kb(urls)))
 
 
 async def _tariff_blocked_cb(query: CallbackQuery, used: int,
@@ -2402,10 +2741,13 @@ async def _tariff_blocked_cb(query: CallbackQuery, used: int,
     await query.answer(f"Лимит тарифа {limit} — занято {used}",
                        show_alert=True)
     urls = await _tariff_invoice_links(query.bot)
+    plus = int(getattr(config, "REF_BONUS_SLOTS", 1))
     await query.message.answer(
         f"🚫 Лимит твоего тарифа — {limit} отслеживаний, занято {used}. "
-        "Расширь тариф (оплата звёздами Telegram):",
-        parse_mode=ParseMode.HTML, reply_markup=tariff_kb(urls))
+        "Расширь тариф (оплата звёздами Telegram) или пригласи друга "
+        f"(+{plus} слот после его первого сравнения):",
+        parse_mode=ParseMode.HTML,
+        reply_markup=_with_invite_kb(tariff_kb(urls)))
 
 
 # ---------------- оплата СБП через Т-Банк (QR прямо в чате) ----------------
@@ -3190,6 +3532,8 @@ async def main() -> None:
     bot = make_bot()
     me = await bot.get_me()
     print("BOT:", me.username)
+    global BOT_USERNAME
+    BOT_USERNAME = str(getattr(me, "username", "") or "").strip().lstrip("@")
     if TEST:
         await bot.session.close()
         return
@@ -3220,6 +3564,9 @@ async def main() -> None:
     dp.callback_query.register(on_avito_watch_cb, F.data.startswith("av:"))
     dp.callback_query.register(on_yandex_watch_cb, F.data.startswith("ym:"))
     dp.callback_query.register(on_start_cb, F.data.startswith("s:"))
+    dp.callback_query.register(on_share_cb, F.data.startswith("sh:"))
+    dp.callback_query.register(on_share_compare_cb,
+                               F.data.startswith("shc:"))
     dp.callback_query.register(on_tariff_sbp_check_cb,
                                F.data.startswith("tariff:sbpcheck:"))
     dp.callback_query.register(on_tariff_sbp_cb,

@@ -153,7 +153,8 @@ l_ok = "\n".join(verdict.compare_summary("Ноутбук игровой 64ГБ+2
 check("C: no-name карточка — не «брать можно»", "брать можно" in l_ok, False)
 l_ok2 = "\n".join(verdict.compare_summary(
     "Кроссовки Nike Wildhorse 10", [{"platform": "wb", "label": "Wildberries",
-                                     "price_u": 1604100, "match_ok": True}], 1790700))
+                                     "price_u": 1604100, "match_ok": True,
+                                     "title": "Nike Wildhorse 10"}], 1790700))
 check("B: подтверждённая проверка — «сверены»", "сверены" in l_ok2, True)
 l_nomodel = "\n".join(verdict.compare_summary(
     "Наушники беспроводные TOFURA", [{"platform": "wb", "label": "Wildberries",

@@ -80,14 +80,14 @@ def _html_ok(text: str) -> bool:
 
 # ---------------- корпус ----------------
 
-def _expected_rule(title: str) -> str:
-    # 21.12.2026: метка = решение бота для карточки-источника
-    # (cross.is_source_accessory: кабели/микрофоны/объективы — товары, A2 — отказ).
-    if cross.is_source_accessory(title):
-        return "accessory"
-    if cross.is_replica(title):
-        return "replica"
-    return "product"
+def _explicit_kind(it: dict) -> str:
+    """Метка из входных данных (ручная/источник) БЕЗ прогона через правила:
+    строить kind_expected через _expected_rule циркулярно нельзя (22.12.2026)."""
+    for key in ("kind_expected", "expected", "kind", "label", "class"):
+        v = str(it.get(key) or "").strip().lower()
+        if v in ("product", "accessory", "replica"):
+            return v
+    return ""
 
 
 def cmd_build_corpus(args) -> int:
@@ -101,6 +101,7 @@ def cmd_build_corpus(args) -> int:
         except (OSError, ValueError):
             base = []
     by_key = {it["key"]: it for it in base}
+    unlabeled = 0
     for it in items or []:
         title = it.get("title") or ""
         if not title or not it.get("key"):
@@ -108,18 +109,25 @@ def cmd_build_corpus(args) -> int:
         k = it["key"]
         if k in by_key:
             continue  # нарастающий итог: старые метки не перетираем
+        want = _explicit_kind(it)
+        if not want:
+            # Без явной метки не подставляем предсказание правил (циркулярность):
+            # такой кейс ждёт ручной разметки и в метриках не учитывается.
+            unlabeled += 1
         by_key[k] = {"key": k, "platform": it.get("platform") or "",
                      "cat": it.get("cat") or "", "title": title,
                      "input": it.get("input") or "",
-                     "kind_expected": _expected_rule(title)}
+                     "kind_expected": want}
     out = {"items": sorted(by_key.values(), key=lambda x: x["key"])}
     _od = os.path.dirname(os.path.abspath(args.out))
     if _od and not os.path.isdir(_od):
         os.makedirs(_od, exist_ok=True)
     with io.open(args.out, "w", encoding="utf-8") as fo:
         json.dump(out, fo, ensure_ascii=False, indent=1)
-    cnt = Counter(x.get("kind_expected") for x in out["items"])
+    cnt = Counter(x.get("kind_expected") or "unlabeled" for x in out["items"])
     print("corpus: %d items (%s) -> %s" % (len(out["items"]), dict(cnt), args.out))
+    if unlabeled:
+        print("  unlabeled (нужна ручная метка): %d" % unlabeled)
     return 0
 
 
@@ -143,7 +151,9 @@ async def _corpus_run(items, semantic: bool):
     errs = []
     cnt = Counter()
     for it in items:
-        want = it.get("kind_expected") or "product"
+        want = it.get("kind_expected")
+        if want not in ("product", "accessory", "replica"):
+            continue  # без ручной метки кейс не оценивается
         if semantic:
             got = await _sem_pred(it["title"])
         else:
@@ -180,12 +190,18 @@ def cmd_corpus(args) -> int:
 # ---------------- метрики живого прогона ----------------
 
 def _kind(row, text):
+    """Класс ответа. 22.12.2026: сначала trace.reject.kind и признаки сравнения,
+    только потом текстовый маркер «не сам товар» — иначе отказ с упоминанием
+    сравнения в тексте считался ложным отказом."""
     if "Не удалось получить карточку" in text or "Не смог разобрать карточку" in text:
         return "CARD_FAIL"
+    rej = row.get("reject") or (row.get("trace") or {}).get("reject") or {}
+    if isinstance(rej, dict) and rej.get("kind") == "accessory":
+        return "ACCESSORY_REJECT"
+    if "Где дешевле" in text or "Сравниваю цены" in text:
+        return "COMPARE"
     if "не сам товар" in text:
         return "ACCESSORY_REJECT"
-    if "Где дешевле" in text:
-        return "COMPARE"
     if "Нечего посоветовать" in text:
         return "SEARCH_EMPTY"
     return "OTHER"
@@ -210,7 +226,9 @@ def _has_trunc(iv: str) -> bool:
 
 
 def _card_allowed(r, items_map):
-    """Текст карточки, который LLM законно цитирует в «О товаре»."""
+    """Текст карточки, который LLM законно цитирует в «О товаре»: поля
+    карточки + тексты отзывов (22.12.2026: «Flickr»/«Samsung» из отзыва —
+    не артефакт)."""
     parts = []
     it = (items_map or {}).get(r.get("key")) or {}
     if it.get("title"):
@@ -224,6 +242,24 @@ def _card_allowed(r, items_map):
             v = card.get(k)
             if v:
                 parts.append(str(v))
+        for rv in card.get("reviews") or []:
+            if isinstance(rv, dict) and rv.get("text"):
+                parts.append(str(rv["text"]))
+            elif isinstance(rv, str):
+                parts.append(rv)
+    for src in (r, tr, card if isinstance(card, dict) else {}):
+        if not isinstance(src, dict):
+            continue
+        for k in ("reviews", "review_texts", "feedbacks_text", "reviews_txt"):
+            v = src.get(k)
+            if isinstance(v, str):
+                parts.append(v)
+            elif isinstance(v, list):
+                for rv in v:
+                    if isinstance(rv, dict) and rv.get("text"):
+                        parts.append(str(rv["text"]))
+                    elif isinstance(rv, str):
+                        parts.append(rv)
     return "\n".join(parts)
 
 

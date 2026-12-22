@@ -81,7 +81,8 @@ sec("2. F2: is_accessory (матрица 22 случая)")
 _ACC_TRUE = [
     "Чехол-книжка для iPhone 15 Pro Max",
     "Чехлы для iPhone 15",
-    "Сумка для ноутбука 15.6",
+    "Сумка-конверт для ноутбука 14",
+    "Кейс для ноутбука 15.6",
     "Коврик для мыши",
     "Блок питания для ноутбука HP",
     "Запчасти для роботов-пылесосов Dreame",
@@ -94,6 +95,9 @@ _ACC_TRUE = [
     "Защитное стекло для iPhone 15",
     "Фильтр HEPA для робота-пылесоса Xiaomi",
     "Зарядка для iPhone",
+    "Ремешок для фитнес-браслета Xiaomi",
+    "Тонер для картриджа HP 106A",
+    "Футляр для очков",
 ]
 _ACC_FALSE = [
     "Ноутбук ASUS VivoBook 15 с зарядным устройством в комплекте",
@@ -103,6 +107,7 @@ _ACC_FALSE = [
     "Пылесос вертикальный с насадкой для ковров",
     "Зарядная станция EcoFlow 1000",
     "Стеклянный чайник 1.7 л",
+    "Сумка для ноутбука 15.6",
 ]
 for t in _ACC_TRUE:
     v = cross.is_accessory(t)
@@ -110,7 +115,7 @@ for t in _ACC_TRUE:
 for t in _ACC_FALSE:
     v = cross.is_accessory(t)
     check(f"FALSE : {t!r}", v is False, f"got {v}")
-check("матрица: 15 TRUE + 7 FALSE", len(_ACC_TRUE) == 15 and len(_ACC_FALSE) == 7)
+check("матрица: 19 TRUE + 8 FALSE", len(_ACC_TRUE) == 19 and len(_ACC_FALSE) == 8)
 
 # ---------------- 3) F3: classify (алиасы pixel/buds) ----------------
 

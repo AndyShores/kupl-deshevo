@@ -1009,7 +1009,9 @@ def _tail_extension(title: str, cand: str) -> bool:
 # число с единицей; в сравнение идёт каноническое значение (л→мл, кг→г), а
 # не единица: «50 мл» и «50 г» у косметики — одна и та же упаковка.
 _VOLUME_RE = re.compile(
-    r"(\d+(?:[.,]\d+)?)\s*(мл|ml|мг|mg|кг|kg|гр|г|g|л|l)(?![а-яa-z])", re.I)
+    r"(\d+(?:[.,]\d+)?)\s*(миллилитр(?:а|ов|ы)?|килограмм(?:а|ов)?|"
+    r"литр(?:а|ов|ы)?|грамм(?:а|ов)?|мл|ml|мг|mg|кг|kg|гр|г|g|л|l)"
+    r"(?![а-яa-z])", re.I)
 
 
 def _fmt_num(val: float) -> str:
@@ -1025,9 +1027,9 @@ def _volume_tokens(text: str) -> set[str]:
         except ValueError:
             continue
         unit = m.group(2).lower()
-        if unit in ("л", "l"):
+        if unit in ("л", "l") or unit.startswith("литр"):
             val *= 1000
-        elif unit in ("кг", "kg"):
+        elif unit in ("кг", "kg") or unit.startswith("килограмм"):
             val *= 1000
         elif unit in ("мг", "mg"):
             val /= 1000
@@ -1047,28 +1049,137 @@ def _volume_conflict(title: str, cand: str) -> bool:
 
 
 # Волна 8A: набор/комплект отличается от одиночной единицы.
+# 22.12.2026 (единое правило p/a/r, прогон i): «N шт/штук/пар/компл» —
+# тоже количество в упаковке (кейс «лонгслив 70 шт vs 1 шт»).
 _PACK_RE = re.compile(r"набор|комплект|pack\s+\d", re.I)
+_QTY_RE = re.compile(
+    r"(?<![\d.,])(\d{1,4})\s*(?:шт\.?|штук[аи]?|pcs|пар[аы]?|компл\.?)"
+    r"(?![а-яa-z])", re.I)
+
+
+def _qty_n(text: str) -> set[int]:
+    out: set[int] = set()
+    for m in _QTY_RE.finditer(text or ""):
+        try:
+            n = int(m.group(1))
+        except ValueError:
+            continue
+        if n > 0:
+            out.add(n)
+    return out
+
+
+def unit_price(title: str, price_u: int | None) -> tuple[str, float] | None:
+    """Цена за единицу для выдачи: (единица, значение). «70 шт» → за шт,
+    «1,5 л» → за л, «500 г» → за кг. None, если фасовка/объём не указаны.
+    22.12.2026 (P0 точность/польза): покупатель видит реальную цену за шт/л."""
+    if not price_u or not title:
+        return None
+    q = _qty_n(title)
+    if q:
+        n = max(q)
+        if n > 1:
+            return "шт", float(price_u) / n
+    for m in _VOLUME_RE.finditer(title):
+        try:
+            val = float(m.group(1).replace(",", "."))
+        except ValueError:
+            continue
+        if val <= 0:
+            continue
+        u = (m.group(2) or "").lower()
+        if u in ("л", "l") or u.startswith("литр"):
+            return "л", float(price_u) / val
+        if u in ("мл", "ml"):
+            return "л", float(price_u) / (val / 1000.0)
+        if u in ("кг", "kg") or u.startswith("килограмм"):
+            return "кг", float(price_u) / val
+        if u in ("г", "гр", "g") or u.startswith("грамм"):
+            return "кг", float(price_u) / (val / 1000.0)
+        if u in ("мг", "mg"):
+            return "кг", float(price_u) / (val / 1000000.0)
+    return None
 
 
 def _pack_conflict(title: str, cand: str) -> bool:
     """«Набор N шт» ≠ «одна штука» — разное количество в упаковке."""
-    tp = bool(_PACK_RE.search(title or ""))
-    cp = bool(_PACK_RE.search(cand or ""))
-    # Асимметрия: у одной «набор», у другой нет → разное количество
-    if tp != cp:
-        return True
-    # У обеих «набор» — проверяем числа: 2 шт ≠ 4 шт
-    if tp and cp:
-        def pack_n(text: str) -> set[int]:
-            out: set[int] = set()
-            for m in re.finditer(r"(\d{1,3})\s*(?:шт|pcs)", (text or "").lower()):
-                try:
-                    out.add(int(m.group(1)))
-                except ValueError:
-                    pass
-            return out
-        tn, cn = pack_n(title), pack_n(cand)
-        if tn and cn and not (tn & cn):
+    ts, cs = title or "", cand or ""
+    tp = bool(_PACK_RE.search(ts))
+    cp = bool(_PACK_RE.search(cs))
+    tn, cn = _qty_n(ts), _qty_n(cs)
+    # У обеих указано количество — числа должны пересечься (70 шт ≠ 1 шт).
+    if tn and cn:
+        return not (tn & cn)
+    # Количество указано только с одной стороны: явная упаковка (>1) против
+    # одиночной единицы. «1 шт» односторонне не отказ (это обычный товар),
+    # и «набор/комплект» на другой стороне тоже снимает конфликт.
+    if tn or cn:
+        one = tn or cn
+        other_pack = cp if tn else tp
+        return min(one) > 1 and not other_pack
+    # Асимметрия «набор/комплект» без чисел: набор ≠ одиночная единица.
+    return tp != cp
+
+
+# 22.12.2026 (report_i §6): диагонали/диаметры/дюймы и мощность — жёсткие
+# параметры SKU. Кейс: сабвуфер 15″ vs 12″; колонка 20 Вт vs 30 Вт.
+_INCH_RE = re.compile(
+    r'(?<![\d.,])(\d{1,3}(?:[.,]\d{1,2})?)\s*'
+    r'(?:"|”|″|дюйм(?:а|ов|ы|ах)?|inch(?:es)?)', re.I)
+_DIM_RE = re.compile(
+    r"(?:диаметр[а-я]*|диагонал[ьи][а-я]*|[Ø⌀ø])\s*[:\-]?\s*"
+    r"(\d+(?:[.,]\d+)?)\s*(мм|см|м|mm|cm|m)(?![а-яa-z])", re.I)
+_WATT_RE = re.compile(
+    r"(?<![\d.,])(\d{1,5}(?:[.,]\d+)?)\s*"
+    r"(?:вт|w|ватт[а-я]*)(?![а-яa-z])", re.I)
+
+
+def _inch_tokens(text: str) -> set[str]:
+    out: set[str] = set()
+    for m in _INCH_RE.finditer(text or ""):
+        try:
+            v = float(m.group(1).replace(",", "."))
+        except ValueError:
+            continue
+        if 1 <= v <= 120:
+            out.add(_fmt_num(v))
+    return out
+
+
+def _dim_tokens(text: str) -> set[str]:
+    """Диаметр/диагональ в мм: «диаметр 15 см»→150, «Ø 200 мм»→200."""
+    out: set[str] = set()
+    for m in _DIM_RE.finditer(text or ""):
+        try:
+            v = float(m.group(1).replace(",", "."))
+        except ValueError:
+            continue
+        unit = m.group(2).lower()
+        if unit in ("м", "m"):
+            v *= 1000
+        elif unit in ("см", "cm"):
+            v *= 10
+        out.add(_fmt_num(v))
+    return out
+
+
+def _watt_tokens(text: str) -> set[str]:
+    out: set[str] = set()
+    for m in _WATT_RE.finditer(text or ""):
+        try:
+            v = float(m.group(1).replace(",", "."))
+        except ValueError:
+            continue
+        out.add(_fmt_num(v))
+    return out
+
+
+def _dim_conflict(title: str, cand: str) -> bool:
+    """Разные дюймы/диаметр/диагональ или мощность при указании у обеих
+    сторон — другой SKU. Однобокое указание конфликтом не считается."""
+    for fn in (_inch_tokens, _dim_tokens, _watt_tokens):
+        a, b = fn(title), fn(cand)
+        if a and b and not (a & b):
             return True
     return False
 
@@ -1923,6 +2034,9 @@ def _similar(title: str, cand: str, cand_brand: str = "",
         return False
     # 1д. набор/комплект ≠ одиночная единица — разное количество (волна 8A).
     if _pack_conflict(title, cand):
+        return False
+    # 1д2. разные дюймы/диаметр/мощность — другой SKU (22.12.2026).
+    if _dim_conflict(title, cand):
         return False
     # 1е. разная концентрация парфюма (EDP vs EDT) — другой SKU (волна 6A).
     if _conc_conflict(title, cand):

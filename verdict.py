@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import html
 import json
 import logging
 import re
@@ -103,13 +104,17 @@ def _latin_allowed(word: str, low_allowed: str) -> bool:
 
 def _has_artifacts(text: str, allowed_text: str = "") -> bool:
     """Есть ли в ответе иероглифы/иностранные вставки (латиница, которой не
-    было во входных данных, кроме брендов/моделей/единиц)."""
+    было во входных данных, кроме брендов/моделей/единиц).
+    22.12.2026: HTML-сущности (`A&amp;D`) разворачиваем ДО разбора — иначе
+    «amp» считался иноязычной вставкой."""
     if not text:
         return False
-    if _FOREIGN_SCRIPT_RE.search(text):
+    plain = html.unescape(text)
+    if _FOREIGN_SCRIPT_RE.search(plain):
         return True
-    low_allowed = (allowed_text or "").lower() + " " + SYS_PROMPT.lower()
-    for w in _LATIN_WORD_RE.findall(text):
+    low_allowed = (html.unescape(allowed_text or "").lower() + " "
+                   + SYS_PROMPT.lower())
+    for w in _LATIN_WORD_RE.findall(plain):
         if not _latin_allowed(w, low_allowed):
             return True
     return False
@@ -119,9 +124,9 @@ def _strip_foreign(text: str, allowed_text: str = "") -> str:
     """Последний рубеж: убрать иероглифы/иностранные алфавиты и мусорные
     пробелы, если и review, и повтор не помогли. Если передан allowed_text —
     выкидываем и латинские слова не из входа (qwen4: recognised, Dead Pixel)."""
-    t = _FOREIGN_SCRIPT_RE.sub("", text or "")
+    t = _FOREIGN_SCRIPT_RE.sub("", html.unescape(text or ""))
     if allowed_text:
-        low_allowed = allowed_text.lower() + " " + SYS_PROMPT.lower()
+        low_allowed = html.unescape(allowed_text).lower() + " " + SYS_PROMPT.lower()
 
         def _repl(m: re.Match) -> str:
             w = m.group(0)
@@ -207,7 +212,7 @@ async def _ep_busy(ep: dict) -> bool:
 
 
 def _clean_llm_text(content: str) -> str:
-    content = (content or "").strip()
+    content = html.unescape((content or "").strip())
     # gpt-oss иногда оборачивает в служебные теги — чистим
     for tag in ("<|end|>", "<|channel|>analysis<|message|>"):
         content = content.replace(tag, "")
@@ -357,7 +362,8 @@ async def _review_with_fevm(text: str, allowed_text: str = "",
 
 async def llm_chat(prompt: str, temperature: float = 0.4,
                    max_tokens: int = 500, review: bool = True,
-                   total_timeout: float | None = None) -> str | None:
+                   total_timeout: float | None = None,
+                   allowed_extra: str = "") -> str | None:
     """Чат по цепочке моделей: fevm2 → scout (4070) → tesla (V100×2) → по кругу.
 
     Занятый/недоступный endpoint пропускается; общий дедлайн — LLM_TOTAL_TIMEOUT
@@ -400,6 +406,10 @@ async def llm_chat(prompt: str, temperature: float = 0.4,
             )
             if text:
                 allowed = prompt + " " + SYS_PROMPT
+                if allowed_extra:
+                    # 22.12.2026: отзывы/описание в полном виде — LLM законно
+                    # цитирует их латиницу (Flickr, Samsung из отзыва).
+                    allowed += "\n" + allowed_extra
                 artifacts = _has_artifacts(text, allowed_text=allowed)
                 if review and name != "fevm" and getattr(config, "LLM_REVIEW", True):
                     fixed = await _review_with_fevm(
@@ -539,7 +549,11 @@ async def item_verdict(name, brand, rating, feedbacks, price_u, min_price_u,
     reviews_txt = " / ".join(r.get("text", "") for r in (reviews_list or [])[:4])
     prompt = build_item_prompt(name, brand, rating, feedbacks, price_u,
                                min_price_u, history, reviews_txt, params_text)
-    text = await llm_chat(prompt, max_tokens=480)
+    # 22.12.2026: все тексты отзывов (не только усечённые 600 символов промпта)
+    # разрешены как источник латиницы — иначе «Flickr»/«Samsung» из отзыва
+    # считались артефактом LLM.
+    _extra = reviews_txt + "\n" + (params_text or "") + "\n" + (brand or "")
+    text = await llm_chat(prompt, max_tokens=480, allowed_extra=_extra)
     if text:
         return text
     return fallback_item_verdict(name, brand, rating, feedbacks, price_u,
@@ -730,6 +744,34 @@ def avito_small_saving(best: dict | None, source_price_u: int | None) -> bool:
     return save_ratio < float(getattr(config, "AVITO_MIN_SAVING_RATIO", 0.15))
 
 
+def saving_pair(source_price_u: int | None, price_u: int | None) -> tuple[int, int]:
+    """(экономия в копейках, процент) из финальных чисел; 0,0 если выгоды нет.
+    22.12.2026: единый источник цифр для вердикта и кнопки «Поделиться» —
+    экономия никогда не берётся из текста LLM."""
+    if not source_price_u or price_u is None:
+        return 0, 0
+    src, p = int(source_price_u), int(price_u)
+    if p >= src or src <= 0:
+        return 0, 0
+    save = src - p
+    pct = max(1, round(save / float(src) * 100))
+    return save, pct
+
+
+def _brand_model_ok(src_title: str, cand_title: str) -> bool:
+    """«Сверено моделью» допустимо только при бренде и модели У ОБОИХ товаров
+    и совпавшем бренде (22.12.2026): иначе — формулировка «похожий товар»."""
+    a, b = str(src_title or ""), str(cand_title or "")
+    if not a or not b:
+        return False
+    try:
+        ba, bb = cross.brand_tokens(a), cross.brand_tokens(b)
+        ma, mb = cross.model_tokens(a), cross.model_tokens(b)
+    except Exception:  # noqa: BLE001
+        return False
+    return bool(ba and bb and (ba & bb) and ma and mb and (ma & mb))
+
+
 def compare_summary(name: str, offers: list[dict],
                     source_price_u: int | None = None,
                     own_dup: dict | None = None,
@@ -781,6 +823,15 @@ def compare_summary(name: str, offers: list[dict],
                     "price_u": int(own_p), "own_dup": True,
                     "who": own_dup.get("who") or ""}
             own_is_best = True
+    # 22.12.2026 (валидатор вердикта): рекомендация не дороже эффективной
+    # цены источника. Если лучший «надёжный» оффер дороже или равен своей
+    # карточке — рекомендации чужой площадки нет, остаёмся на своей.
+    if best and not best.get("is_source") and not best.get("own_dup") \
+            and source_price_u and best.get("price_u") is not None \
+            and int(best["price_u"]) >= int(source_price_u):
+        best = {"label": "своя карточка", "platform": "",
+                "price_u": int(source_price_u), "is_source": True,
+                "title": name, "near_offer": best}
     # Б/у Авито не рекомендуем, если выгода против своей карточки мала.
     avito_small = avito_small_saving(best, source_price_u)
     lines: list[str] = []
@@ -788,12 +839,16 @@ def compare_summary(name: str, offers: list[dict],
         if best.get("is_source"):
             lines.append("✅ Твоя карточка и так лучшая из надёжных: "
                          f"{money(best['price_u'])}.")
+            near = best.get("near_offer")
+            if near and near.get("price_u") is not None:
+                lines.append("ℹ️ Дешевле твоей карточки не нашлось: "
+                             f"ближайшее — {near.get('label') or 'площадка'} "
+                             f"{money(near['price_u'])}.")
         elif best.get("own_dup"):
             lines.append(f"🏆 Дешевле у другого продавца на {best['label']}: "
                          f"{money(best['price_u'])}.")
-            if source_price_u and best["price_u"] < source_price_u:
-                save = source_price_u - best["price_u"]
-                pct = max(1, round(save / source_price_u * 100))
+            save, pct = saving_pair(source_price_u, best["price_u"])
+            if save:
                 lines.append(f"💡 Против твоей карточки "
                              f"({money(source_price_u)}) экономия "
                              f"{money(save)} (−{pct}%).")
@@ -809,9 +864,8 @@ def compare_summary(name: str, offers: list[dict],
                              "низкая цена может означать б/у состояние, "
                              "проверь лот и продавца перед покупкой.")
             if source_price_u:
-                if best["price_u"] < source_price_u:
-                    save = source_price_u - best["price_u"]
-                    pct = max(1, round(save / source_price_u * 100))
+                save, pct = saving_pair(source_price_u, best["price_u"])
+                if save:
                     lines.append(f"💡 Против твоей карточки "
                                  f"({money(source_price_u)}) экономия "
                                  f"{money(save)} (−{pct}%).")
@@ -864,13 +918,13 @@ def compare_summary(name: str, offers: list[dict],
             lines.append(f"📋 Итог: брать можно — {bl} {bp} (другой продавец); "
                          "сверь продавца и комплектацию перед оплатой.")
         elif best.get("match_ok"):
-            if cross.model_tokens(name):
+            if _brand_model_ok(name, best.get("title") or ""):
                 lines.append(f"📋 Итог: брать можно — {bl} {bp}; модель и "
                              "характеристики сверены.")
             else:
                 lines.append(f"📋 Итог: брать можно — {bl} {bp}; название и "
-                             "характеристики сверены моделью — сверь фото "
-                             "вручную.")
+                             "характеристики сверены — похожий товар, "
+                             "проверь характеристики и фото вручную.")
         elif cross.model_tokens(name):
             lines.append(f"📋 Итог: брать можно — {bl} {bp}; модель совпала "
                          "по названию — сверь характеристики и фото.")

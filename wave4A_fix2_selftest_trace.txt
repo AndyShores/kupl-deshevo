@@ -8,7 +8,8 @@
 === 2. F2: is_accessory (матрица 22 случая) ===
 [OK] TRUE  : 'Чехол-книжка для iPhone 15 Pro Max' :: got True
 [OK] TRUE  : 'Чехлы для iPhone 15' :: got True
-[OK] TRUE  : 'Сумка для ноутбука 15.6' :: got True
+[OK] TRUE  : 'Сумка-конверт для ноутбука 14' :: got True
+[OK] TRUE  : 'Кейс для ноутбука 15.6' :: got True
 [OK] TRUE  : 'Коврик для мыши' :: got True
 [OK] TRUE  : 'Блок питания для ноутбука HP' :: got True
 [OK] TRUE  : 'Запчасти для роботов-пылесосов Dreame' :: got True
@@ -21,6 +22,9 @@
 [OK] TRUE  : 'Защитное стекло для iPhone 15' :: got True
 [OK] TRUE  : 'Фильтр HEPA для робота-пылесоса Xiaomi' :: got True
 [OK] TRUE  : 'Зарядка для iPhone' :: got True
+[OK] TRUE  : 'Ремешок для фитнес-браслета Xiaomi' :: got True
+[OK] TRUE  : 'Тонер для картриджа HP 106A' :: got True
+[OK] TRUE  : 'Футляр для очков' :: got True
 [OK] FALSE : 'Ноутбук ASUS VivoBook 15 с зарядным устройством в комплекте' :: got False
 [OK] FALSE : 'Робот-пылесос Dreame с насадками для мебели' :: got False
 [OK] FALSE : 'Смартфон Samsung Galaxy S24 с чехлом в подарок' :: got False
@@ -28,7 +32,8 @@
 [OK] FALSE : 'Пылесос вертикальный с насадкой для ковров' :: got False
 [OK] FALSE : 'Зарядная станция EcoFlow 1000' :: got False
 [OK] FALSE : 'Стеклянный чайник 1.7 л' :: got False
-[OK] матрица: 15 TRUE + 7 FALSE
+[OK] FALSE : 'Сумка для ноутбука 15.6' :: got False
+[OK] матрица: 19 TRUE + 8 FALSE
 
 === 3. F3: classify (алиасы pixel/buds/airpods, galaxy z) ===
 [OK] classify 'Galaxy Buds 3 Pro' → naushniki :: got 'naushniki'
@@ -46,6 +51,6 @@
 [OK] Refusal поднят при пустой WB-выдаче :: Wildberries отдал слишком мало результатов — не могу честно сравнить. Попробуй чуть позже.
 
 === ИТОГ ===
-    всего проверок: 35
+    всего проверок: 40
     упало: 0
     РЕЗУЛЬТАТ: OK

@@ -294,7 +294,7 @@ check("semantic prompt: патрон с датчиком — товар p, ре�
        and "самостоятельный товар p, а не a" in _sem._CARD_SYSTEM_RULES
        and "чехол для мешка — тоже a" in _sem._CARD_SYSTEM_RULES), True)
 check("semantic prompt: версия обновлена после правки ремешков/патронов",
-      _sem._PROMPT_VERSION, "2026-12-21-2")
+      _sem._PROMPT_VERSION, "2026-12-22-1")
 check("semantic cache keys: версия промпта входит в ключ",
       _sem.card_key("Кабель type-c") != "card:" + _sem._h(_sem.norm_title("Кабель type-c"))
       and _sem.kind_key("Кабель type-c") != "kind:" + _sem._h(_sem.norm_title("Кабель type-c")), True)

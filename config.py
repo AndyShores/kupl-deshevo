@@ -298,6 +298,16 @@ SEMANTIC_BATCH_MAX = int(os.getenv("SEMANTIC_BATCH_MAX", "4"))
 # Порог уверенности, при котором семантика дополнительно ставит отказ
 # «не сам товар» (отказ правил семантика не отменяет — политика A2).
 SEMANTIC_ACC_ADD_MIN = float(os.getenv("SEMANTIC_ACC_ADD_MIN", "0.85"))
+# 22.12.2026 (P0 точность): конфликт rule_acc vs semantic product с
+# уверенностью >= порога — не отказывать одним правилом, считать спорным и
+# отдавать в LLM-проверку кандидатов.
+SEMANTIC_CONFLICT_MIN = float(os.getenv("SEMANTIC_CONFLICT_MIN", "0.85"))
+# 22.12.2026 (P0 виральность): минимальная выгода для кнопки «Поделиться» и
+# бонусных слотов за приглашённого друга (после его первого сравнения).
+SHARE_MIN_PCT = int(os.getenv("SHARE_MIN_PCT", "5"))
+REF_BONUS_SLOTS = int(os.getenv("REF_BONUS_SLOTS", "1"))
+# Имя бота для deep-link (заполняется из get_me при старте; env — фолбэк).
+BOT_USERNAME = os.getenv("BOT_USERNAME", "").strip().lstrip("@")
 # Ценовая аномалия по своей истории цен: минимум наблюдений и окно (дни).
 PRICE_HIST_MIN_N = int(os.getenv("PRICE_HIST_MIN_N", "5"))
 PRICE_HIST_DAYS = int(os.getenv("PRICE_HIST_DAYS", "90"))

@@ -258,6 +258,43 @@ CREATE TABLE IF NOT EXISTS app_settings(
     value_json TEXT NOT NULL,
     ts REAL NOT NULL
 );
+-- 22.12.2026 (P0 виральность): публикации «Поделиться выгодой» и рефералы.
+-- share_id — короткий числовой id в deep-link t.me/<bot>?start=share_<id>.
+CREATE TABLE IF NOT EXISTS shares(
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts REAL NOT NULL,
+    user_id INTEGER NOT NULL,
+    name TEXT NOT NULL,
+    source_platform TEXT,
+    source_url TEXT,
+    source_price_u INTEGER,
+    best_platform TEXT,
+    best_label TEXT,
+    best_price_u INTEGER,
+    best_url TEXT,
+    save_u INTEGER NOT NULL DEFAULT 0,
+    pct INTEGER NOT NULL DEFAULT 0
+);
+-- referrals: приглашённый user_id → referrer_id; rewarded=1 только после
+-- первого успешного сравнения приглашённого (защита от накрутки).
+CREATE TABLE IF NOT EXISTS referrals(
+    user_id INTEGER PRIMARY KEY,
+    referrer_id INTEGER NOT NULL,
+    ts REAL NOT NULL,
+    rewarded INTEGER NOT NULL DEFAULT 0,
+    rewarded_ts REAL
+);
+-- user_stats: счётчики личной экономии/приглашений и бонусные слоты
+-- отслеживания (реферальная награда +1 слот обоим).
+CREATE TABLE IF NOT EXISTS user_stats(
+    user_id INTEGER PRIMARY KEY,
+    saved_u INTEGER NOT NULL DEFAULT 0,
+    save_count INTEGER NOT NULL DEFAULT 0,
+    invites INTEGER NOT NULL DEFAULT 0,
+    invites_ok INTEGER NOT NULL DEFAULT 0,
+    bonus_slots INTEGER NOT NULL DEFAULT 0,
+    ts REAL NOT NULL
+);
 """
 
 
@@ -929,16 +966,34 @@ def tariff_get(user_id: int) -> dict | None:
             "paid_ts": row[2], "expires_ts": row[3]}
 
 
+def bonus_slots_get(user_id: int) -> int:
+    """Бонусные слоты отслеживания (рефералы): +1 к лимиту за друга."""
+    con = db()
+    try:
+        row = con.execute(
+            "SELECT bonus_slots FROM user_stats WHERE user_id=?",
+            (int(user_id),)).fetchone()
+    finally:
+        con.close()
+    return int(row[0] or 0) if row else 0
+
+
 def tariff_limit(user_id: int) -> int:
-    """Лимит отслеживаний: 0 — безлимит, иначе число. Без тарифа — free-лимит."""
+    """Лимит отслеживаний: 0 — безлимит, иначе число. Без тарифа — free-лимит.
+    22.12.2026: бонусные слоты (рефералы) прибавляются к платному/бесплатному
+    лимиту; безлимит (0) бонусом не становится."""
     row = tariff_get(user_id)
     if not row:
-        return config.TARIFF_FREE_LIMIT
-    if row["plan"] == "unlim":
+        base = int(config.TARIFF_FREE_LIMIT)
+    elif row["plan"] == "unlim":
         return 0
-    if row["plan"] == "pro5":
-        return config.TARIFF_PRO5_LIMIT
-    return config.TARIFF_FREE_LIMIT
+    elif row["plan"] == "pro5":
+        base = int(config.TARIFF_PRO5_LIMIT)
+    else:
+        base = int(config.TARIFF_FREE_LIMIT)
+    if base <= 0:
+        return 0
+    return base + bonus_slots_get(user_id)
 
 
 def tariff_watch_count(user_id: int) -> int:
@@ -1314,6 +1369,163 @@ def event_log(user_id: int | None, event: str, platform: str | None = None,
 def _events_since(days: int) -> int:
     """Unix-граница периода «последние N дней»."""
     return int(time.time()) - int(days) * 86400
+
+
+# ---------------- шеринг выгоды и рефералы (22.12.2026) ----------------
+
+def share_add(user_id: int, name: str, source_platform: str | None,
+              source_url: str, source_price_u: int | None,
+              best_platform: str | None, best_label: str,
+              best_price_u: int | None, best_url: str,
+              save_u: int, pct: int) -> int:
+    """Сохранить снимок выгодного сравнения для deep-link share_<id>."""
+    con = db()
+    try:
+        cur = con.execute(
+            "INSERT INTO shares(ts, user_id, name, source_platform, "
+            "source_url, source_price_u, best_platform, best_label, "
+            "best_price_u, best_url, save_u, pct) "
+            "VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+            (time.time(), int(user_id), (name or "")[:200],
+             source_platform or "", (source_url or "")[:1000],
+             source_price_u, best_platform or "", best_label or "",
+             best_price_u, (best_url or "")[:1000], int(save_u or 0),
+             int(pct or 0)))
+        con.commit()
+        return int(cur.lastrowid)
+    finally:
+        con.close()
+
+
+def share_get(share_id: int) -> dict | None:
+    con = db()
+    try:
+        row = con.execute(
+            "SELECT id, ts, user_id, name, source_platform, source_url, "
+            "source_price_u, best_platform, best_label, best_price_u, "
+            "best_url, save_u, pct FROM shares WHERE id=?",
+            (int(share_id),)).fetchone()
+    finally:
+        con.close()
+    if not row:
+        return None
+    keys = ("id", "ts", "user_id", "name", "source_platform", "source_url",
+            "source_price_u", "best_platform", "best_label", "best_price_u",
+            "best_url", "save_u", "pct")
+    return dict(zip(keys, row))
+
+
+def user_stats_get(user_id: int) -> dict:
+    """Личные счётчики: экономия, приглашения, бонусные слоты."""
+    con = db()
+    try:
+        row = con.execute(
+            "SELECT saved_u, save_count, invites, invites_ok, bonus_slots "
+            "FROM user_stats WHERE user_id=?", (int(user_id),)).fetchone()
+    finally:
+        con.close()
+    if not row:
+        return {"saved_u": 0, "save_count": 0, "invites": 0,
+                "invites_ok": 0, "bonus_slots": 0}
+    return {"saved_u": int(row[0] or 0), "save_count": int(row[1] or 0),
+            "invites": int(row[2] or 0), "invites_ok": int(row[3] or 0),
+            "bonus_slots": int(row[4] or 0)}
+
+
+def user_saving_add(user_id: int | None, save_u: int) -> None:
+    """Учесть личную экономию пользователя (рекомендация дешевле источника)."""
+    if not user_id or not save_u or int(save_u) <= 0:
+        return
+    now = time.time()
+    con = db()
+    try:
+        con.execute(
+            "INSERT INTO user_stats(user_id, saved_u, save_count, ts) "
+            "VALUES(?,?,1,?) ON CONFLICT(user_id) DO UPDATE SET "
+            "saved_u=user_stats.saved_u+excluded.saved_u, "
+            "save_count=user_stats.save_count+1, ts=excluded.ts",
+            (int(user_id), int(save_u), now))
+        con.commit()
+    finally:
+        con.close()
+
+
+def referral_register(user_id: int | None, referrer_id: int | None) -> bool:
+    """Записать реферальную связь. Только новый пользователь и только если
+    пригласивший уже пользовался ботом (есть событие start). Повторно/себе —
+    False. Награда здесь НЕ начисляется (после первого сравнения)."""
+    try:
+        uid, ref = int(user_id or 0), int(referrer_id or 0)
+    except (TypeError, ValueError):
+        return False
+    if not uid or not ref or uid == ref:
+        return False
+    con = db()
+    try:
+        if con.execute("SELECT 1 FROM events WHERE user_id=? LIMIT 1",
+                       (ref,)).fetchone() is None:
+            return False
+        if con.execute("SELECT 1 FROM events WHERE user_id=? LIMIT 1",
+                       (uid,)).fetchone() is not None:
+            return False
+        if con.execute("SELECT 1 FROM referrals WHERE user_id=?",
+                       (uid,)).fetchone() is not None:
+            return False
+        con.execute(
+            "INSERT INTO referrals(user_id, referrer_id, ts, rewarded) "
+            "VALUES(?,?,?,0)", (uid, ref, time.time()))
+        con.execute(
+            "INSERT INTO user_stats(user_id, invites, ts) VALUES(?,1,?) "
+            "ON CONFLICT(user_id) DO UPDATE SET "
+            "invites=user_stats.invites+1, ts=excluded.ts",
+            (ref, time.time()))
+        con.commit()
+    finally:
+        con.close()
+    event_log(uid, "ref_start", payload=str(ref))
+    event_log(ref, "invite", payload=str(uid))
+    return True
+
+
+def referral_reward(user_id: int | None) -> int | None:
+    """Первое успешное сравнение приглашённого: +1 бонусный слот обоим.
+    Идемпотентно (rewarded=0 → 1 атомарно). Возвращает referrer_id или None."""
+    try:
+        uid = int(user_id or 0)
+    except (TypeError, ValueError):
+        return None
+    if not uid:
+        return None
+    now = time.time()
+    con = db()
+    try:
+        row = con.execute(
+            "SELECT referrer_id, rewarded FROM referrals WHERE user_id=?",
+            (uid,)).fetchone()
+        if not row or int(row[1] or 0):
+            return None
+        ref = int(row[0])
+        cur = con.execute(
+            "UPDATE referrals SET rewarded=1, rewarded_ts=? "
+            "WHERE user_id=? AND rewarded=0", (now, uid))
+        if cur.rowcount != 1:
+            con.rollback()
+            return None
+        bonus = max(1, int(getattr(config, "REF_BONUS_SLOTS", 1)))
+        for target, ok_inc in ((uid, 0), (ref, 1)):
+            con.execute(
+                "INSERT INTO user_stats(user_id, invites_ok, bonus_slots, ts) "
+                "VALUES(?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET "
+                "invites_ok=user_stats.invites_ok+excluded.invites_ok, "
+                "bonus_slots=user_stats.bonus_slots+excluded.bonus_slots, "
+                "ts=excluded.ts",
+                (target, ok_inc, bonus, now))
+        con.commit()
+    finally:
+        con.close()
+    event_log(uid, "ref_bonus", payload=str(ref))
+    event_log(ref, "ref_bonus", payload=str(uid))
+    return ref
 
 
 def stats_period(days: int) -> dict:

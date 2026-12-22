@@ -17,6 +17,22 @@ log = logging.getLogger(__name__)
 
 _lock = threading.RLock()
 
+# R4 (22.12.2026): потерянные записи в SQLite не глотаем молча — каждый
+# молчаливый except вокруг db WRITE логируется и считается; счётчик
+# store_lost_writes() отдаётся в /health. Чтения остаются тихими.
+_store_lost_writes: int = 0
+
+
+def _write_lost(op: str) -> None:
+    global _store_lost_writes
+    _store_lost_writes += 1
+    log.warning("store write lost: %s", op)
+
+
+def store_lost_writes() -> int:
+    """Число потерянных (не записанных) db-операций с момента старта."""
+    return _store_lost_writes
+
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS price_history(
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -319,6 +335,15 @@ CREATE TABLE IF NOT EXISTS stage_timings(
     ms REAL NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_stage_ts ON stage_timings(stage, ts);
+-- R3 (22.12.2026): метрики площадок (offers per-platform): pid=platform,
+-- ms=длительность, ok=успех сбора; агрегаты p50/p90/err_share в /health.
+CREATE TABLE IF NOT EXISTS platform_metrics(
+    pid TEXT NOT NULL,
+    ts REAL NOT NULL,
+    ms REAL NOT NULL,
+    ok INT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_pm_pid_ts ON platform_metrics(pid, ts);
 CREATE TABLE IF NOT EXISTS feedback(
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     ts REAL NOT NULL,
@@ -680,7 +705,7 @@ def offers_cache_set(key: str, payload) -> None:
         finally:
             con.close()
     except Exception:  # noqa: BLE001
-        pass
+        _write_lost("offers_cache_set")
 
 
 def offers_cache_clear() -> int:
@@ -693,6 +718,7 @@ def offers_cache_clear() -> int:
         finally:
             con.close()
     except Exception:  # noqa: BLE001
+        _write_lost("offers_cache_clear")
         return 0
 
 
@@ -745,7 +771,7 @@ def match_cache_set(key: str, verdict: str) -> None:
         finally:
             con.close()
     except Exception:  # noqa: BLE001
-        pass
+        _write_lost("match_cache_set")
 
 
 # ---------------- история цен ----------------
@@ -1625,7 +1651,7 @@ def event_log(user_id: int | None, event: str, platform: str | None = None,
         finally:
             con.close()
     except Exception:  # noqa: BLE001
-        pass
+        _write_lost("event_log")
 
 
 def _events_since(days: int) -> int:
@@ -1933,7 +1959,7 @@ def prune_events(keep_days: int) -> None:
         finally:
             con.close()
     except Exception:  # noqa: BLE001
-        pass
+        _write_lost("prune_events")
 
 
 # ---------------- P1/P2 (22.12.2026): тайминги, фидбек, retention ----------------
@@ -1970,7 +1996,7 @@ def stage_timing_add(stages: dict | None, total_ms: float | None = None,
         finally:
             con.close()
     except Exception:  # noqa: BLE001
-        pass
+        _write_lost("stage_timing_add")
 
 
 def _pct(values: list[float], q: float) -> float:
@@ -2011,6 +2037,55 @@ def stage_stats(days: int = 7) -> dict:
             "p90": round(_pct(xs, 0.90), 1),
             "avg": round(sum(xs) / n, 1) if n else 0.0,
             "max": round(max(xs), 1) if n else 0.0,
+        }
+    return out
+
+
+def platform_metric_add(pid: str, ms: float, ok: bool) -> None:
+    """R3 (22.12.2026): запись метрики площадки (ms, ok). Не бросает."""
+    if not pid:
+        return
+    try:
+        con = db()
+        try:
+            con.execute(
+                "INSERT INTO platform_metrics(pid, ts, ms, ok) "
+                "VALUES(?,?,?,?)",
+                (str(pid)[:40], time.time(), float(ms), 1 if ok else 0))
+            con.commit()
+        finally:
+            con.close()
+    except Exception:  # noqa: BLE001
+        _write_lost("platform_metric_add")
+
+
+def platform_stats(hours: int = 24) -> dict:
+    """R3 (22.12.2026): p50/p90/err_share/n по площадкам за период.
+    err_share = доля отказов (ok=0); n = 0 — площадка молчала."""
+    since = time.time() - max(1, int(hours)) * 3600
+    out: dict = {}
+    try:
+        con = db()
+        try:
+            rows = con.execute(
+                "SELECT pid, ms, ok FROM platform_metrics WHERE ts>=?",
+                (since,)).fetchall()
+        finally:
+            con.close()
+    except Exception:  # noqa: BLE001
+        return out
+    by: dict[str, list] = {}
+    for pid, ms, ok in rows:
+        by.setdefault(str(pid), []).append((float(ms or 0), int(ok or 0)))
+    for pid, pairs in by.items():
+        xs = [ms for ms, _ in pairs]
+        n = len(xs)
+        errs = sum(1 for _, ok in pairs if not ok)
+        out[pid] = {
+            "n": n,
+            "p50": round(_pct(xs, 0.50), 1),
+            "p90": round(_pct(xs, 0.90), 1),
+            "err_share": round(errs / n, 3) if n else 0.0,
         }
     return out
 
@@ -2167,7 +2242,7 @@ def day_stats_rollup(days_back: int = 2) -> None:
         finally:
             con.close()
     except Exception:  # noqa: BLE001
-        pass
+        _write_lost("day_stats_rollup")
 
 
 def day_stats_get(days: int = 30) -> list[dict]:
@@ -2201,7 +2276,7 @@ def prune_caches(keep_days: int | None = None) -> int:
         "reviews_cache", "ozon_card_cache", "ozon_sellers_cache",
         "ozon_reviews_cache", "ozon_search_cache", "avito_item_cache",
         "avito_search_cache", "yandex_item_cache", "yandex_search_cache",
-        "takprodam_cache", "offers_cache", "match_cache")
+        "takprodam_cache", "offers_cache", "match_cache", "platform_metrics")
     total = 0
     try:
         con = db()
@@ -2212,6 +2287,7 @@ def prune_caches(keep_days: int | None = None) -> int:
                         "DELETE FROM %s WHERE ts<?" % t, (cutoff,))
                     total += int(cur.rowcount or 0)
                 except Exception:  # noqa: BLE001
+                    _write_lost("prune_caches:%s" % t)
                     continue
             try:
                 cur = con.execute(
@@ -2220,12 +2296,12 @@ def prune_caches(keep_days: int | None = None) -> int:
                         config, "PENDING_INPUT_TTL_S", 3600))),))
                 total += int(cur.rowcount or 0)
             except Exception:  # noqa: BLE001
-                pass
+                _write_lost("prune_caches:pending_inputs")
             con.commit()
         finally:
             con.close()
     except Exception:  # noqa: BLE001
-        pass
+        _write_lost("prune_caches")
     return total
 
 

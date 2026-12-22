@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+from contextvars import ContextVar
 import html
 import io
 import logging
@@ -67,19 +68,95 @@ CACHE_NOTE = "🕒 Данные на {t} (кеш), точность может �
 
 
 # 21.12.2026: трассировка последнего решения (карточка + причина отказа) для
-# живых прогонов и метрик eval_gate. На прод-логику не влияет: словарь
+# живых прогонов и метрик eval_gate. На прод-логику не влияет: трасса
 # сбрасывается в начале on_text и заполняется по ходу сценария.
-LAST_TRACE: dict = {}
+# R1 (22.12.2026): per-compare трасса через contextvars — одновременные
+# сравнения больше не смешиваются в один словарь. LAST_TRACE — обратная
+# совместимость: dict-вид, делегирующий в get_trace() (старые тесты и
+# ручные прогоны не меняем). Фолбэк без контекста — _FALLBACK_TRACE.
 BOT_USERNAME = ""
+
+_trace_var: ContextVar[dict | None] = ContextVar("kupl_trace", default=None)
+_FALLBACK_TRACE: dict = {}
+
+
+def get_trace() -> dict:
+    """Трасса текущего сравнения: словарь из contextvar; без контекста —
+    фолбэк _FALLBACK_TRACE. Все чтения/записи стадий идут через неё."""
+    t = _trace_var.get()
+    return _FALLBACK_TRACE if t is None else t
+
+
+def set_stage(name: str, seconds: float) -> None:
+    """R1 (22.12.2026): длительность стадии сценария (сек) в трассу
+    текущего сравнения."""
+    stages = get_trace().setdefault("stages", {})
+    stages[name] = round(max(0.0, float(seconds)), 3)
+
+
+class _TraceProxy:
+    """Dict-вид трассы: каждое чтение/запись делегирует в get_trace(),
+    поэтому конкурентные сравнения видят только свою трассу."""
+
+    __slots__ = ()
+
+    def __getitem__(self, k):
+        return get_trace()[k]
+
+    def __setitem__(self, k, v):
+        get_trace()[k] = v
+
+    def __delitem__(self, k):
+        del get_trace()[k]
+
+    def __contains__(self, k):
+        return k in get_trace()
+
+    def __len__(self):
+        return len(get_trace())
+
+    def __iter__(self):
+        return iter(get_trace())
+
+    def __bool__(self):
+        return bool(get_trace())
+
+    def get(self, k, default=None):
+        return get_trace().get(k, default)
+
+    def setdefault(self, k, default=None):
+        return get_trace().setdefault(k, default)
+
+    def pop(self, k, *default):
+        return get_trace().pop(k, *default)
+
+    def keys(self):
+        return get_trace().keys()
+
+    def values(self):
+        return get_trace().values()
+
+    def items(self):
+        return get_trace().items()
+
+    def copy(self):
+        return dict(get_trace())
+
+    def clear(self):
+        get_trace().clear()
+
+
+LAST_TRACE = _TraceProxy()
 
 
 def _trace_reset() -> None:
-    LAST_TRACE.clear()
+    """Начать новую трассу сравнения: свежий пустой словарь в контексте."""
+    _trace_var.set({})
 
 
 def _trace_card(platform: str, title: str, brand: str = "",
                 params: str = "", price_u: int | None = None) -> None:
-    LAST_TRACE["card"] = {
+    get_trace()["card"] = {
         "platform": platform, "title": title or "",
         "brand": brand or "", "params": (params or "")[:4000],
         "price_u": price_u,
@@ -89,20 +166,20 @@ def _trace_card(platform: str, title: str, brand: str = "",
 def _trace_reject(kind: str, **data) -> None:
     rec = {"kind": kind}
     rec.update(data)
-    LAST_TRACE["reject"] = rec
+    get_trace()["reject"] = rec
 
 
 def _trace_stage(name: str, seconds: float) -> None:
-    """22.12.2026 (P0 скорость): длительность стадии сценария в LAST_TRACE."""
-    stages = LAST_TRACE.setdefault("stages", {})
-    stages[name] = round(max(0.0, float(seconds)), 3)
+    """22.12.2026 (P0 скорость): длительность стадии сценария в трассе
+    текущего сравнения."""
+    set_stage(name, seconds)
 
 
 def _timing_save(uid) -> None:
-    """P1 (22.12.2026): длительности стадий LAST_TRACE → stage_timings (мс).
-    Не бросает и не влияет на ответ пользователю."""
+    """P1 (22.12.2026): длительности стадий трассы сравнения →
+    stage_timings (мс). Не бросает и не влияет на ответ пользователю."""
     try:
-        stages = LAST_TRACE.get("stages") or {}
+        stages = get_trace().get("stages") or {}
         if not stages:
             return
         ms = {}
@@ -2685,7 +2762,7 @@ async def _send_compare(message, name: str,
             "некорректно.")
         return
     if conflict:
-        LAST_TRACE["conflict"] = {
+        get_trace()["conflict"] = {
             "rule_acc": True, "sem_kind": peek.get("kind"),
             "sem_conf": float(peek.get("conf") or 0.0),
             "min": conflict_min, "action": "llm_check"}
@@ -2758,7 +2835,7 @@ async def _send_compare(message, name: str,
     offers = offers_res
     _degraded = list(offers_meta.get("degraded") or [])
     if _degraded:
-        LAST_TRACE["degraded"] = _degraded
+        get_trace()["degraded"] = _degraded
         try:
             store.event_log(uid, "compare_degraded", platform=src_key,
                             payload=",".join(_degraded)[:100])

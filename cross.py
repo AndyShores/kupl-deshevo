@@ -2497,9 +2497,14 @@ def _mark_source(item: dict | None, source: dict | None,
 # ---------------- P1/P2 (22.12.2026): breaker, кэш офферов, параллельный сбор ----------------
 
 # Circuit breaker площадок: N подряд отказов → пауза cooldown сек.
+# R2 (22.12.2026): состояния closed → open → half-open. По истечении
+# cooldown разрешён ОДИН probe-запрос (half-open): успех → closed
+# (fails=0); отказ → open с cooldown*2 (кап 3600 с). Пока probe не
+# разрешился, остальные конкурентные запросы ждут (open).
 _BREAKER: dict[str, dict] = {}
 _last_degraded: list[str] = []
 PLATFORMS = ("wb", "ozon", "avito", "yandex")
+_BREAKER_COOLDOWN_CAP_S = 3600
 
 
 def breaker_reset(platform: str | None = None) -> None:
@@ -2512,37 +2517,70 @@ def breaker_reset(platform: str | None = None) -> None:
 
 def _breaker_open(platform: str) -> bool:
     st = _BREAKER.get(platform)
-    if not st or not st.get("open_until"):
+    if not st:
         return False
-    if time.monotonic() >= float(st["open_until"]):
+    ou = float(st.get("open_until") or 0.0)
+    if ou:
+        if time.monotonic() < ou:
+            return True                      # open: ждём cooldown
+        # cooldown истёк → half-open: разрешён один probe
         st["open_until"] = 0.0
-        st["fails"] = 0
+        st["probe"] = True
         return False
-    return True
+    if st.get("probe"):
+        return True                          # probe в полёте — остальные ждут
+    return False                             # closed
 
 
 def _breaker_ok(platform: str) -> None:
-    st = _BREAKER.setdefault(platform, {"fails": 0, "open_until": 0.0})
+    st = _BREAKER.setdefault(platform, {"fails": 0, "open_until": 0.0,
+                                         "probe": False, "cooldown": 0.0})
     st["fails"] = 0
     st["open_until"] = 0.0
+    st["probe"] = False
 
 
 def _breaker_fail(platform: str) -> None:
-    st = _BREAKER.setdefault(platform, {"fails": 0, "open_until": 0.0})
+    st = _BREAKER.setdefault(platform, {"fails": 0, "open_until": 0.0,
+                                         "probe": False, "cooldown": 0.0})
     st["fails"] = int(st.get("fails", 0)) + 1
     if st["fails"] >= max(1, int(getattr(config, "PLATFORM_BREAKER_FAILS", 3))):
-        st["open_until"] = (time.monotonic()
-                            + float(getattr(config, "PLATFORM_BREAKER_COOLDOWN_S", 600)))
+        base = float(getattr(config, "PLATFORM_BREAKER_COOLDOWN_S", 600))
+        prev = float(st.get("cooldown") or 0.0)
+        if prev > 0 and st.get("probe"):
+            # half-open probe провалился → удваиваем cooldown (кап 3600)
+            base = min(prev * 2, float(_BREAKER_COOLDOWN_CAP_S))
+        st["cooldown"] = base
+        st["open_until"] = time.monotonic() + base
+        st["probe"] = False
 
 
 def breaker_status() -> dict:
-    """Состояние breaker по площадкам (для /health и дашборда)."""
+    """Состояние breaker по площадкам (для /health и дашборда).
+    R2: state = closed|open|half-open. READ-ONLY: отображаемое состояние
+    вычисляется из probe/fails/open_until БЕЗ мутаций — lazy-переход в
+    half-open живёт только в запросном пути (_breaker_open), поэтому
+    повторный опрос /health не потребляет единственный probe."""
     now = time.monotonic()
     out: dict = {}
     for p in PLATFORMS:
         st = _BREAKER.get(p) or {}
         ou = float(st.get("open_until") or 0.0)
-        out[p] = {"open": bool(ou and now < ou),
+        probe = bool(st.get("probe"))
+        is_open = bool(ou and now < ou)
+        if is_open:
+            state = "open"
+        elif ou:
+            # cooldown истёк, probe ещё не захвачен запросом → eligible
+            state = "half-open"
+        elif probe:
+            # probe захвачен, запрос в полёте
+            state = "half-open"
+        else:
+            state = "closed"
+        out[p] = {"open": is_open,
+                  "state": state,
+                  "probe": probe,
                   "fails": int(st.get("fails", 0) or 0),
                   "cooldown_left_s": int(max(0.0, ou - now))}
     return out
@@ -2550,6 +2588,18 @@ def breaker_status() -> dict:
 
 def last_degraded() -> list[str]:
     return list(_last_degraded)
+
+
+def _platform_metric(pname: str, seconds: float, ok: bool) -> None:
+    """R3 (22.12.2026): метрика площадки одного сбора офферов →
+    stage_timings(offers:<platform>) + platform_metrics (мс). Не бросает."""
+    try:
+        import store  # noqa: PLC0415
+        ms = max(0.0, float(seconds)) * 1000.0
+        store.stage_timing_add({f"offers:{pname}": ms}, None, None)
+        store.platform_metric_add(pname, ms, ok)
+    except Exception:  # noqa: BLE001
+        pass
 
 
 def _offers_cache_key(title: str, source: dict | None, city: str | None) -> str:
@@ -2645,6 +2695,10 @@ async def _wb_offers(title: str, source: dict | None, src_spec: str,
         # перестанут приходить троттлированные алерты).
         global _last_token_alert
         log.warning("cross wb: токен WB мёртв: %s", e)
+        _wb_st = _BREAKER.get("wb")
+        if _wb_st and _wb_st.get("probe"):
+            _wb_st["probe"] = False   # R2: half-open probe разрешён (TokenDead
+            # не отказ площадки), чтобы breaker не залип в half-open
         now = time.monotonic()
         if now - _last_token_alert >= config.WB_TOKEN_ALERT_GAP_S:
             _last_token_alert = now
@@ -2832,20 +2886,43 @@ async def offers(title: str, source: dict | None = None,
 
     timeout = float(getattr(config, "PLATFORM_TIMEOUT_S", 25) or 25)
 
-    async def _run(coro):
+    async def _run(pname: str, coro):
+        st = time.monotonic()
+        ok = True
+        deg = False
+        cancelled = False
         try:
-            return await asyncio.wait_for(coro, timeout=timeout)
+            r = await asyncio.wait_for(coro, timeout=timeout)
+            if isinstance(r, tuple) and len(r) >= 2:
+                deg = bool(r[1])
         except asyncio.TimeoutError:
-            return None
+            # wait_for отменил задание: probe не разрешён запросом → отказ
+            r = None
+            ok = False
+        except asyncio.CancelledError:
+            r = None
+            ok = False
+            cancelled = True
         except Exception as e:  # noqa: BLE001
             log.info("cross: площадка упала (%s)", type(e).__name__)
-            return None
+            r = None
+            ok = False
+        if not ok:
+            # FIX2: очистка probe + учёт отказа (иначе breaker залипает)
+            _breaker_fail(pname)
+        _platform_metric(pname, time.monotonic() - st, ok and not deg)
+        if cancelled:
+            # gather-семантика: отмена пробрасывается после очистки
+            raise asyncio.CancelledError
+        return r
 
     res = await asyncio.gather(
-        _run(_wb_offers(title, source, src_spec, cmp_name, label)),
-        _run(_ozon_offers(q_oz, source, src_spec, cmp_name, label)),
-        _run(_avito_offers(q_other, source, city, src_spec, cmp_name, label)),
-        _run(_yandex_offers(q_other, source, src_spec, cmp_name, label)),
+        _run("wb", _wb_offers(title, source, src_spec, cmp_name, label)),
+        _run("ozon", _ozon_offers(q_oz, source, src_spec, cmp_name, label)),
+        _run("avito", _avito_offers(q_other, source, city, src_spec,
+                                    cmp_name, label)),
+        _run("yandex", _yandex_offers(q_other, source, src_spec, cmp_name,
+                                      label)),
         return_exceptions=False,
     )
     degraded: list[str] = []

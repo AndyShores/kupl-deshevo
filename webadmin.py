@@ -881,6 +881,15 @@ async def health(request: web.Request) -> web.Response:
         payload["timings"] = store.stage_stats(1)
     except Exception as e:  # noqa: BLE001
         payload["timings"] = {"error": type(e).__name__}
+    # R3/R4 (22.12.2026): метрики площадок за 24ч + счётчик потерянных записей.
+    try:
+        payload["platform"] = store.platform_stats(24)
+    except Exception as e:  # noqa: BLE001
+        payload["platform"] = {"error": type(e).__name__}
+    try:
+        payload["store_lost_writes"] = store.store_lost_writes()
+    except Exception:  # noqa: BLE001
+        payload["store_lost_writes"] = None
     try:
         import verdict  # noqa: PLC0415
         payload["llm"] = {"enabled": bool(verdict.llm_enabled()),

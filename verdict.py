@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import html
 import json
+from contextvars import ContextVar
 import logging
 import re
 
@@ -325,17 +326,32 @@ async def _stream_chat(ep: dict, prompt: str, system_prompt: str = SYS_PROMPT,
 # P2 (22.12.2026): LLM-ревью только рискованных ответов.
 # Бот/вызывающий код может выставить флаги риска (кросс-площадка, скидка
 # больше порога, no-name, конфликт rule/semantic) — см. set_review_flags().
-_REVIEW_FLAGS: set[str] = set()
+# R1 (22.12.2026): per-compare флаги через contextvars — одновременные
+# сравнения больше не смешиваются в один _REVIEW_FLAGS. Фолбэк без
+# контекста — _FALLBACK_FLAGS (старая семантика).
+_FALLBACK_FLAGS: set[str] = set()
+_REVIEW_FLAGS: set[str] = _FALLBACK_FLAGS
+
+_review_var: ContextVar[set[str] | None] = ContextVar(
+    "kupl_review_flags", default=None)
+
+
+def get_review_flags() -> set[str]:
+    """Флаги риска текущего сравнения: множество из contextvar; без
+    контекста — фолбэк _FALLBACK_FLAGS."""
+    s = _review_var.get()
+    return _FALLBACK_FLAGS if s is None else s
 
 
 def set_review_flags(*flags) -> None:
     for f in flags:
         if f:
-            _REVIEW_FLAGS.add(str(f))
+            get_review_flags().add(str(f))
 
 
 def clear_review_flags() -> None:
-    _REVIEW_FLAGS.clear()
+    """Сбросить флаги: свежее множество в контексте текущего сравнения."""
+    _review_var.set(set())
 
 
 def review_risk_reasons(prompt: str = "", text: str = "",
@@ -345,7 +361,7 @@ def review_risk_reasons(prompt: str = "", text: str = "",
     if not getattr(config, "LLM_RISK_REVIEW", True):
         return ["review_all"]
     reasons: list[str] = []
-    fl = list(_REVIEW_FLAGS) + list(flags or [])
+    fl = list(get_review_flags()) + list(flags or [])
     for f in fl:
         s = str(f).strip()
         if s and s not in reasons:

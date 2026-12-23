@@ -150,7 +150,10 @@ _UNIT_FACTORS = {
     "mm": ("len", 1.0), "cm": ("len", 10.0), "in": ("len", 25.4),
     "w": ("power", 1.0),
 }
-_ATTR_TOL = {"diag": 0.06, "size": 0.06, "weight": 0.02, "volume": 0.02,
+# 23.12.2026 (ретест 999i, W7): допуск 0.06 склеивал 55″ и 52″ (5.4%) и
+# размеры 42 и 43 (2.3%), хотя rule-слой _dim_conflict требует точности.
+# Диагональ — 1% (55 vs 54.6 ещё равны, 55 vs 54 уже нет), размер — точно.
+_ATTR_TOL = {"diag": 0.01, "size": 0.0, "weight": 0.02, "volume": 0.02,
              "power": 0.02, "ram": 0.0, "storage": 0.0, "qty": 0.0}
 
 
@@ -569,13 +572,25 @@ def score_pair(src_title: str, cand_title: str,
             reasons.append("type-")
     bs = _brand_set(src_title, sc)
     bc = _brand_set(cand_title, cc)
+    brand_conflict = False
     if bs and bc:
         if bs & bc:
             score += 1
             reasons.append("brand+")
         else:
             score -= 2
+            brand_conflict = True
             reasons.append("brand-")
+    # 23.12.2026: явные бренды карточек расходятся (Samsung vs Xiaomi) —
+    # вето, даже если в тайтлах есть общее слово линейки («Galaxy»). Суббренд
+    # вроде Redmi при Xiaomi в названии другой стороны конфликтом не считаем.
+    bs_card = re.sub(r"[^a-z0-9]", "", str(sc.get("b") or "").strip().lower())
+    bc_card = re.sub(r"[^a-z0-9]", "", str(cc.get("b") or "").strip().lower())
+    if len(bs_card) >= 3 and len(bc_card) >= 3 and bs_card != bc_card \
+            and not (bs_card in bc_card or bc_card in bs_card
+                     or bs_card in bc or bc_card in bs):
+        brand_conflict = True
+        reasons.append("brand-card-")
     sa, ca = sc.get("s") or {}, cc.get("s") or {}
     for key in _CRITICAL_ATTRS:
         if key not in sa or key not in ca:
@@ -596,6 +611,11 @@ def score_pair(src_title: str, cand_title: str,
     # Явное расхождение характеристики (память/размер/диагональ) — другой SKU,
     # даже если модель/тип совпали.
     if attr_conflict and not same_attrs and (model_same or type_same):
+        return False, " ".join(reasons)
+    # 23.12.2026 (W6): конфликт бренда — вето. Раньше model+type+ (+3+2)
+    # перевешивали brand− (−2), и «Samsung Galaxy S24» ≡ «Xiaomi Galaxy S24»
+    # получало True при score≥1.
+    if brand_conflict:
         return False, " ".join(reasons)
     if model_same and score >= 1:
         return True, " ".join(reasons)

@@ -1548,6 +1548,41 @@ def _head_latin(text: str) -> str:
     return words[0] if words else ""
 
 
+def _modelless_title_match(title: str, cand: str, mt: set[str]) -> bool:
+    """Кандидат без модели при модели у источника (W10, 23.12.2026).
+
+    Требуем повторить все значимые слова исходного названия (как
+    _strict_title_match), вычтя модельные токены и чистые числа: «Ноутбук
+    Honor MagicBook X16 16/512» ≡ «Ноутбук Honor MagicBook 16/512» (бренд и
+    название линейки на месте, модель на площадке потерялась в заголовке).
+    Мало оставшихся значимых слов (<2) — не рискуем, отказ.
+    """
+    bare_t = _strip_parens(title)
+    sig = _sig_words(_syn_normalize(bare_t)) - _GATE_SKIP
+    if _perfum_like(title):
+        sig -= _PERFUM_CAT_WORDS
+    _cat = strategies.classify(title=title or "")
+    if not strategies.get(_cat).get("color_affects_identity") \
+            and not _garment_types(title):
+        sig = {w for w in sig if w not in _COLOR_CANON}
+
+    def _is_model_word(w: str) -> bool:
+        wl = w.lower()
+        if wl in mt or re.fullmatch(r"\d+", wl):
+            return True
+        return any(len(tok) >= 3 and (tok in wl or wl in tok) for tok in mt)
+
+    sig = {w for w in sig if not _is_model_word(w)}
+    cl = _syn_normalize(_strip_parens(cand)).lower()
+    head = _head_latin(bare_t)
+    if head in sig and head in brand_tokens(bare_t) and head not in cl \
+            and len(sig) > 2:
+        sig.discard(head)
+    if len(sig) < 2:
+        return False
+    return all(_stem(w) in cl for w in sig)
+
+
 def _strict_title_match(title: str, cand: str) -> bool:
     """Для товара БЕЗ модели: кандидат повторяет все значимые слова исходного
     названия (стемы терпят падежи), кроме категории/цветов/спеков из
@@ -2126,10 +2161,19 @@ def _similar(title: str, cand: str, cand_brand: str = "",
     # 5. точное совпадение модельного индекса — сильнейший сигнал «same»
     if model_match:
         return True
-    # 5b. у источника ЕСТЬ модель, но кандидат её не несёт или несёт другую —
-    # другой товар (мягкая is_similar тут бы дала ложный «same» по 2 общим словам).
+    # 5b. у источника ЕСТЬ модель, а кандидат несёт ДРУГУЮ модель — другой
+    # товар. Если у кандидата модели нет вовсе (частая потеря на Ozon/ЯМ),
+    # 23.12.2026 (W10): допускаем совпадение только при общем бренде и
+    # повторении всех остальных значимых слов названия (модель вычтена).
     if mt:
-        return False
+        if cmt:
+            return False
+        if not (bt and (bt & (brand_tokens(cand)
+                              | brand_tokens(cand_brand)))):
+            return False
+        if not _modelless_title_match(title, cand, mt):
+            return False
+        return True
     # 6. модели у источника нет — мягкая проверка названия
     try:
         if not _soft_similar(title, cand):
@@ -2312,6 +2356,48 @@ def _ym_unavailable_alert() -> None:
         log.warning("ЯМ: нет выдачи (проверь куки/релей)")
 
 
+def _num_or_none(v) -> float | None:
+    """Число из поля rating/reviews («4,8», «1 234», 0) или None."""
+    if v is None or isinstance(v, bool):
+        return None
+    if isinstance(v, (int, float)):
+        return float(v)
+    s = str(v).strip().lower().replace(",", ".").replace("\u00a0", "")
+    s = s.replace(" ", "")
+    m = re.search(r"-?\d+(?:\.\d+)?", s)
+    if not m:
+        return None
+    try:
+        return float(m.group(0))
+    except ValueError:
+        return None
+
+
+def _offer_rank_key(price, obj) -> tuple:
+    """Ключ сортировки офферов: цена + мягкий бонус за отзывы/рейтинг.
+
+    23.12.2026 (W9): _finish ранжировал только ценой. Теперь лот с явным
+    «0 отзывов» не выигрывает у проверенного в пределах ~5% цены, а рейтинг
+    ≥4.5 / <3.5 сдвигает оценку на −2% / +2%. Это не фильтр: при заметной
+    разнице цен выбор по-прежнему за ценой.
+    """
+    if price is None:
+        return (1, 0.0, 0)
+    p = float(price)
+    mult = 1.0
+    if isinstance(obj, dict):
+        rev = _num_or_none(obj.get("reviews"))
+        if rev is not None and rev <= 0:
+            mult += 0.05
+        rat = _num_or_none(obj.get("rating"))
+        if rat is not None and rat > 0:
+            if rat >= 4.5:
+                mult -= 0.02
+            elif rat < 3.5:
+                mult += 0.02
+    return (0, p * mult, int(price))
+
+
 def _finish(platform: str, label: str,
             matches: list[tuple[int | None, dict]],
             title_key: str = "title") -> dict | None:
@@ -2322,16 +2408,17 @@ def _finish(platform: str, label: str,
     suspicious считаются только по ценам; count — по всем офферам,
     count_priced — только с ценой.
 
-    Кроме минимума возвращает top — до TOP_PER_PLATFORM лучших предложений
-    (без дублей по номеру в URL и по паре цена+название), каждое со своим
-    флагом suspicious (цена ниже половины медианы похожих).
+    Кроме лучшего (по _offer_rank_key: цена + мягкий бонус за отзывы/рейтинг)
+    возвращает top — до TOP_PER_PLATFORM лучших предложений (без дублей по
+    номеру в URL и по паре цена+название), каждое со своим флагом suspicious
+    (цена ниже половины медианы похожих).
     """
     if not matches:
         return None
-    matches.sort(key=lambda x: (x[0] is None, x[0] or 0))
+    matches.sort(key=lambda x: _offer_rank_key(x[0], x[1]))
     priced = [p for p, _ in matches if p is not None]
-    price_u = min(priced) if priced else None
-    best = next((obj for p, obj in matches if p == price_u),
+    price_u = priced[0] if priced else None
+    best = next((obj for p, obj in matches if p is not None),
                 matches[0][1])
     med = _median(priced)
     top: list[dict] = []

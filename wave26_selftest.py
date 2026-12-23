@@ -1,0 +1,111 @@
+# -*- coding: utf-8 -*-
+"""Wave 26 (23.12.2026): точность поиска/распознавания по итогам ретестов.
+
+Проверки:
+  W6  семантика: конфликт бренда — вето (в т.ч. по полю b карточек), суббренд
+      Redmi при Xiaomi — не конфликт;
+  W7  допуски diag/size: 55″ ≠ 52″, 42 ≠ 43, 55″ ≡ 55″;
+  W9  ранжирование _finish: мягкий бонус за отзывы/рейтинг (лот с 0 отзывов
+      не выигрывает при близкой цене, при большой разнице выбор по цене);
+  W10 _similar 5b: кандидат без модели при модели у источника — only при
+      общем бренде и совпадении остальных значимых слов.
+"""
+import io
+import os
+import sys
+
+sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8",
+                              errors="replace")
+REPO = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, REPO)
+
+import cross  # noqa: E402
+import semantic  # noqa: E402
+
+CHECKS = 0
+FAILS = []
+
+
+def check(name, ok, detail=""):
+    global CHECKS
+    CHECKS += 1
+    if ok:
+        print("OK   " + name)
+    else:
+        FAILS.append(name)
+        print("FAIL " + name + (" :: " + str(detail) if detail else ""))
+
+
+# --- W7: допуски атрибутов ---
+check("W7 diag 55 vs 52 — разные",
+      semantic._attr_equal("diag", "55in", "52in") is False)
+check("W7 diag 55 vs 55 — равны",
+      semantic._attr_equal("diag", "55in", "55in"), True)
+check("W7 diag 55 vs 54.6 — равны (округление)",
+      semantic._attr_equal("diag", "55in", "54.6in"), True)
+check("W7 diag 55 vs 54 — разные",
+      semantic._attr_equal("diag", "55in", "54in") is False)
+check("W7 size 42 vs 43 — разные",
+      semantic._attr_equal("size", "42", "43") is False)
+check("W7 size 42 vs 42 — равны",
+      semantic._attr_equal("size", "42", "42"), True)
+
+# --- W6: конфликт бренда — вето ---
+sc = {"k": "product", "b": "Samsung", "t": "смартфон", "m": "S24",
+      "s": {"ram": "8 GB", "storage": "256 GB"}}
+cc = {"k": "product", "b": "Xiaomi", "t": "смартфон", "m": "S24",
+      "s": {"ram": "8 GB", "storage": "256 GB"}}
+v, why = semantic.score_pair("Samsung Galaxy S24 8/256",
+                             "Xiaomi Galaxy S24 8/256", sc, cc)
+check("W6 бренд-вето: Samsung vs Xiaomi → False", v is False, (v, why))
+cc_ok = dict(cc, b="Samsung")
+v2, why2 = semantic.score_pair("Samsung Galaxy S24 8/256",
+                               "Samsung Galaxy S24 8/256", sc, cc_ok)
+check("W6 тот же бренд — True", v2 is True, (v2, why2))
+sc_r = {"k": "product", "b": "Xiaomi", "t": "смартфон", "m": "Note 13", "s": {}}
+cc_r = {"k": "product", "b": "Redmi", "t": "смартфон", "m": "Note 13", "s": {}}
+v3, why3 = semantic.score_pair("Xiaomi Redmi Note 13", "Redmi Note 13",
+                               sc_r, cc_r)
+check("W6 суббренд Redmi/Xiaomi — не вето", v3 is True, (v3, why3))
+
+# --- W9: мягкий бонус за отзывы/рейтинг в _finish ---
+it = cross._finish("wb", "Wildberries", [
+    (1500, {"title": "A", "url": "https://w/1", "rating": 0, "reviews": 0}),
+    (1600, {"title": "B", "url": "https://w/2", "rating": 4.8, "reviews": 120}),
+])
+check("W9 близкая цена: проверенный лот (4.8/120) лучше 0 отзывов",
+      it["price_u"] == 1600 and it["title"] == "B", it)
+check("W9 top[0] — выбранный лучший",
+      it["top"][0]["title"] == "B" and it["top"][1]["title"] == "A",
+      [x["title"] for x in it["top"]])
+it2 = cross._finish("wb", "Wildberries", [
+    (1000, {"title": "C", "url": "https://w/3", "rating": 0, "reviews": 0}),
+    (1600, {"title": "B", "url": "https://w/2", "rating": 4.8, "reviews": 120}),
+])
+check("W9 большая разница цен: выбор по цене (1000)",
+      it2["price_u"] == 1000 and it2["title"] == "C", it2)
+it3 = cross._finish("ozon", "Ozon", [
+    (2000, {"title": "Low", "url": "https://o/1", "rating": 3.0, "reviews": 5}),
+    (2000, {"title": "High", "url": "https://o/2", "rating": 4.8, "reviews": 50}),
+])
+check("W9 равная цена: выше рейтинг — первый",
+      it3["title"] == "High", it3)
+
+# --- W10: модель у источника, кандидат без модели ---
+check("W10 Honor MagicBook X16 ≡ MagicBook 16/512 — True",
+      cross._similar("Ноутбук Honor MagicBook X16 16/512",
+                     "Ноутбук Honor MagicBook 16/512"), True)
+check("W10 другая модель X14 — False",
+      cross._similar("Ноутбук Honor MagicBook X16 16/512",
+                     "Ноутбук Honor MagicBook X14 16/512") is False)
+check("W10 нет бренда — False",
+      cross._similar("Ноутбук Honor MagicBook X16 16/512",
+                     "Ноутбук MagicBook 16/512") is False)
+check("W10 generic-кандидат — False",
+      cross._similar("Наушники Sony WH-1000XM5",
+                     "Наушники Sony беспроводные") is False)
+
+print("\nCHECKS=%d FAILS=%d" % (CHECKS, len(FAILS)))
+if FAILS:
+    print("FAILED:", ", ".join(FAILS))
+sys.exit(1 if FAILS else 0)

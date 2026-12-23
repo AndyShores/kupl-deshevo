@@ -36,6 +36,25 @@ LLM gptoss20b становится localhost:8081, внешний IP тот же
   релей + демон для отладки без второго поллинга Telegram (двойной поллинг
   одним токеном даёт конфликт 409).
 
+## Автодеплой низкорисковых фиксов (23.12.2026)
+
+Владелец разрешил автодеплой низкорисковых фиксов из отзывов после зелёных
+тестов. Механика на srv:
+
+- `systemd` `kupl-autodeploy.timer` (каждые 5 минут) запускает
+  `/opt/kupl/deploy/autodeploy.sh`.
+- Деплоятся только коммиты, у которых КАЖДЫЙ новый заголовок помечен
+  `[autodeploy]` (например: `fix(ux): [autodeploy] ...`), и только если среди
+  изменённых файлов нет защищённых: `deploy/`, `.env*`, `config.py`,
+  `webadmin.py`, `store.py`, `tbank_api.py`, `pay_email_selftest.py`,
+  `token_daemon.py`, `relay.py`.
+- Перед деплоем на чистой копии `origin/main` запускается `deploy/autotest.py`
+  в контейнере `kupl-bot` (офлайн-самотесты + `eval/golden_check.py`, ~100 с;
+  исключены зависающая wave4C и зависящая от /proc хоста wave24).
+- После `systemctl restart kupl-docker` проверяются `/health` = ok и Up;
+  при провале — автоматический откат на предыдущий HEAD.
+- Журнал: `/var/log/kupl-autodeploy.log`.
+
 ## Чего не переносили
 
 - edge-relay-profile (853 МБ) — создан заново: сессии релея анонимные,

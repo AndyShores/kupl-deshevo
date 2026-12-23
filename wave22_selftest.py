@@ -2,10 +2,11 @@
 """Wave 22 (23.12.2026): бюджет = диапазон поиска, а не только фильтр сверху.
 
 Жалоба владельца: «порог 15000, а система ищет наушники за косарь».
-Проверяет без сети:
-  B1  _budget_band: 20% низа, только для cap >= 1000 ₽;
-  B2  scenario_search шлёт в WB серверный priceU (<низ>;<cap>) и cap в вердикт;
-  B3  пусто в нижней полосе → повтор по всему бюджету (0..cap);
+Решение владельца 23.12.2026: «до 15000» → искать ~9000–15500 (низ 60%,
+верх +3,33%). Проверяет без сети:
+  B1  _budget_band: 60% низа и +3,33% верха, только для cap >= 1000 ₽;
+  B2  scenario_search шлёт в WB серверный priceU (<низ>;<верх>) и cap в вердикт;
+  B3  пусто в полосе → повтор по всему бюджету (0..верх);
   B4  подпись «Топ-5 по цене в бюджете»;
   B5  промпт и fallback вердикта учитывают бюджет как потолок;
   B6  wb_api.cache_key и URL search: priceU в запросе и в ключе кэша.
@@ -109,12 +110,12 @@ try:
     store.init_db()
 
     # ---------------- B1: _budget_band ----------------
-    check("B1 _budget_band: 15000 → полоса 3000–15000",
-          bot._budget_band(15000) == (3000, 15000),
+    check("B1 _budget_band: 15000 → полоса 9000–15500",
+          bot._budget_band(15000) == (9000, 15500),
           bot._budget_band(15000))
-    check("B1 _budget_band: 5000 → 1000–5000, 1000 → 200–1000",
-          bot._budget_band(5000) == (1000, 5000)
-          and bot._budget_band(1000) == (200, 1000),
+    check("B1 _budget_band: 5000 → 3000–5167, 1000 → 600–1033",
+          bot._budget_band(5000) == (3000, 5167)
+          and bot._budget_band(1000) == (600, 1033),
           [bot._budget_band(5000), bot._budget_band(1000)])
     check("B1 _budget_band: малый бюджет/None → без нижней границы",
           bot._budget_band(500) is None and bot._budget_band(999) is None
@@ -123,9 +124,10 @@ try:
     # ---------------- B2+B4: range в WB, cap в вердикт ----------------
     prods = [
         _prod(1, "Наушники Дешёвые Реплика", "", 900, 4.8, 500),
-        _prod(2, "Наушники Sven", "Sven", 3500, 4.8, 3565),
-        _prod(3, "Наушники Marshall Major", "Marshall", 8500, 4.9, 94),
+        _prod(2, "Наушники Sven", "Sven", 9500, 4.8, 3565),
+        _prod(3, "Наушники Marshall Major", "Marshall", 12000, 4.9, 94),
         _prod(4, "Наушники Дорогие", "Sony", 20000, 5.0, 100),
+        _prod(5, "Наушники Верх Полосы", "JBL", 15400, 4.8, 200),
     ]
 
     def h_range(query, force, kw):
@@ -139,9 +141,9 @@ try:
     with m:
         run(bot.scenario_search(msg, "Наушники до 15000"))
     kw0 = m.search_calls[0][2]
-    check("B2 в WB ушёл серверный диапазон 3000–15000 ₽ (копейки)",
-          kw0.get("price_min_u") == 300000
-          and kw0.get("price_max_u") == 1500000,
+    check("B2 в WB ушёл серверный диапазон 9000–15500 ₽ (копейки)",
+          kw0.get("price_min_u") == 900000
+          and kw0.get("price_max_u") == 1550000,
           m.search_calls)
     check("B2 в вердикт передан price_cap=15000",
           m.verdict_calls and m.verdict_calls[0][3].get("price_cap") == 15000,
@@ -152,7 +154,7 @@ try:
           and "Наушники Дешёвые Реплика" not in txt
           and "Наушники Sven" in txt and "Наушники Marshall" in txt, txt[:400])
 
-    # ---------------- B3: пусто в полосе → повтор 0..cap ----------------
+    # ---------------- B3: пусто в полосе → повтор 0..верх ----------------
     calls = []
 
     def h_fallback(query, force, kw):
@@ -160,7 +162,9 @@ try:
         if kw.get("price_min_u"):
             return []
         if kw.get("price_max_u"):
-            return [_prod(10, "Наушники Бюджетные", "Sven", 1200, 4.7, 800)]
+            return [_prod(10, "Наушники Бюджетные", "Sven",
+                          9500 if kw.get("price_max_u", 0) > 1550000 else 1200,
+                          4.7, 800)]
         return []
 
     m3 = _Mocks(h_fallback)
@@ -168,11 +172,11 @@ try:
     with m3:
         run(bot.scenario_search(msg3, "наушники до 15000"))
     txt3 = msg3.sent[0][0] + "\n".join(t for t, _ in msg3.sent[0][2].edits)
-    check("B3 после пустой полосы — повтор без нижней границы (0..15000)",
+    check("B3 после пустой полосы — повтор без нижней границы (0..15500)",
           len(m3.search_calls) == 2
-          and m3.search_calls[0][2].get("price_min_u") == 300000
+          and m3.search_calls[0][2].get("price_min_u") == 900000
           and "price_min_u" not in m3.search_calls[1][2]
-          and m3.search_calls[1][2].get("price_max_u") == 1500000
+          and m3.search_calls[1][2].get("price_max_u") == 1550000
           and "Наушники Бюджетные" in txt3,
           (m3.search_calls, txt3[:300]))
 

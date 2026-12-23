@@ -5,13 +5,16 @@
 Покрывает:
   Y1  выключенный флаг: без сети, ссылка исходная, маркировки нет;
   Y2  is_market_url: только карточки Маркета, не /cc/ и не с clid/refid;
-  Y3  включён: короткая ссылка + маркировка «Реклама. ООО «Яндекс Маркет»…»,
-      в API уходят url/clid/erid, повтор берётся из кэша ym_partner_cache;
-  Y4  ошибка API → исходный URL без маркировки (бот не падает);
-  Y5  _partner_link: yandex подменяется и при флаге suspicious, лог события;
+  Y3  включён: короткая ссылка с erid (без строки «Реклама…» — решение
+      владельца 23.12.2026), в API уходят url/clid/erid, повтор из кэша;
+  Y4  ошибка API → исходный URL (бот не падает);
+  Y5  _partner_link: yandex подменяется и при флаге suspicious, лог события,
+      маркировки в возврате нет;
   Y6  _compare_kb: кнопка «Купить» получает короткую ссылку из url_map;
-  Y7  карточка Яндекс Маркета (AUTO_COMPARE=0): маркировка в тексте, кнопка —
-      короткая реферальная ссылка.
+  Y7  карточка Яндекс Маркета (AUTO_COMPARE=0): маркировки в тексте нет,
+      кнопка — короткая реферальная ссылка;
+  Y8  LLM-эндпоинты: scout → .77 (2 слота 8097/8098, busy_when=all),
+      tesla → .74.
 """
 import asyncio
 import io
@@ -37,7 +40,7 @@ FAILS = []
 
 MARKET_URL = "https://market.yandex.ru/card/naushniki-marshall/123456789"
 SHORT_URL = "https://market.yandex.ru/cc/AbCdEf?erid=TESTERID"
-AD_MARK = "Реклама. ООО «Яндекс Маркет», ИНН 9704254424"
+OLD_MARK = "Реклама. ООО «Яндекс Маркет», ИНН 9704254424"
 
 
 def check(name, ok, detail=""):
@@ -81,7 +84,8 @@ orig_db = config.DB_FILE
 tmpdir = tempfile.mkdtemp(prefix="wave23_")
 saved = {k: getattr(config, k) for k in (
     "YM_PARTNER_ENABLED", "YM_PARTNER_TOKEN", "YM_PARTNER_CLID",
-    "YM_PARTNER_ERID", "YM_PARTNER_TTL", "AUTO_COMPARE")}
+    "YM_PARTNER_ERID", "YM_PARTNER_TTL", "AUTO_COMPARE",
+    "YM_PARTNER_AD_MARK")}
 try:
     config.DB_FILE = Path(tmpdir) / "test.db"
     store.init_db()
@@ -89,6 +93,7 @@ try:
     config.YM_PARTNER_TOKEN = ""
     config.YM_PARTNER_CLID = 0
     config.YM_PARTNER_ERID = ""
+    config.YM_PARTNER_AD_MARK = ""
 
     # ---------------- Y1: выключен ----------------
     calls = []
@@ -132,10 +137,10 @@ try:
     config.YM_PARTNER_ERID = "TESTERID"
     calls.clear()
     rec = run(ym_partner.partner_for(MARKET_URL, "Наушники"))
-    check("Y3 enabled()=True, ссылка shortUrl и маркировка",
+    check("Y3 enabled()=True, shortUrl с erid, строки маркировки нет",
           ym_partner.enabled() is True and rec
           and rec.get("url") == SHORT_URL
-          and rec.get("ad_mark") == AD_MARK
+          and rec.get("ad_mark") == ""
           and rec.get("erid") == "TESTERID", rec)
     p0 = calls[0] if calls else ("", {})
     check("Y3 в API ушли partner/link/create, url, clid, erid",
@@ -166,8 +171,8 @@ try:
             log_event=True))
     finally:
         store.event_log = orig_event_log
-    check("Y5 yandex подменяется при любых флагах, маркировка есть, лог",
-          href == SHORT_URL and ad == AD_MARK
+    check("Y5 yandex подменяется при любых флагах, маркировки нет, лог",
+          href == SHORT_URL and ad == ""
           and any(e == "partner_link_replaced"
                   and kw.get("platform") == "yandex"
                   for _, e, kw in logged), logged)
@@ -194,7 +199,7 @@ try:
     ym_partner._get = bad_get
     href_bad, ad_bad = run(bot._partner_link(
         {"url": MARKET_URL + "?v=2", "platform": "yandex"}, "Наушники"))
-    check("Y4 ошибка API: исходный URL, без маркировки, без исключения",
+    check("Y4 ошибка API: исходный URL, без исключения",
           href_bad == MARKET_URL + "?v=2" and ad_bad == "",
           (href_bad, ad_bad))
     ym_partner._get = fake_get
@@ -239,10 +244,21 @@ try:
     rm = card_kw.get("reply_markup")
     if rm is not None:
         kb_urls = [b.url for row in rm.inline_keyboard for b in row]
-    check("Y7 карточка: маркировка в тексте и короткая ссылка в кнопке",
-          "Marshall" in card_text and AD_MARK in card_text
-          and SHORT_URL in kb_urls,
+    check("Y7 карточка: короткая ссылка в кнопке, строки «Реклама» нет",
+          "Marshall" in card_text and "Реклама" not in card_text
+          and OLD_MARK not in card_text and SHORT_URL in kb_urls,
           ([t[:80] for t, _, _ in msg.sent], card_text[-200:], kb_urls))
+
+    # ---------------- Y8: эндпоинты LLM (scout .77, tesla .74) ----------
+    ep = config.LLM_ENDPOINTS
+    check("Y8 scout → .77 (2 слота 8097/8098, busy_when=all), tesla → .74",
+          ep["scout"]["base_url"].startswith("http://192.168.1.77:8081")
+          and ep["scout"]["busy_when"] == "all"
+          and len(ep["scout"]["slots_urls"]) == 2
+          and all("192.168.1.77:809" in u for u in ep["scout"]["slots_urls"])
+          and ep["tesla"]["base_url"].startswith("http://192.168.1.74:8081"),
+          (ep["scout"]["base_url"], ep["scout"]["slots_urls"],
+           ep["scout"]["busy_when"], ep["tesla"]["base_url"]))
 
 finally:
     ym_partner._get = orig_get

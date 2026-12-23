@@ -198,9 +198,9 @@ YM_PARTNER_USE_DISCOUNT = os.getenv("YM_PARTNER_USE_DISCOUNT", "0") == "1"
 # Необязательный VID для отдельной аналитики ссылок в кабинете
 YM_PARTNER_VID = os.getenv("YM_PARTNER_VID", "")
 YM_PARTNER_ALERT_GAP_S = int(os.getenv("YM_PARTNER_ALERT_GAP_S", "1800"))
-YM_PARTNER_AD_MARK = os.getenv(
-    "YM_PARTNER_AD_MARK",
-    "Реклама. ООО «Яндекс Маркет», ИНН 9704254424")
+# 23.12.2026 (решение владельца): строку рекламной маркировки в сообщениях не
+# выводим. ERID по-прежнему передаётся в API и остаётся в реферальной ссылке.
+YM_PARTNER_AD_MARK = os.getenv("YM_PARTNER_AD_MARK", "")
 
 # TTL куки-токена (фактическая жизнь 25–35 мин; берём консервативно)
 TOKEN_TTL_SEC = int(os.getenv("TOKEN_TTL_SEC", "1200"))
@@ -211,6 +211,13 @@ DAEMON_REFRESH_INTERVAL = int(os.getenv("DAEMON_REFRESH_INTERVAL", "720"))
 # (демон проверяет флаг раз в 30 с + 8 с навигация Edge).
 WB_TOKEN_WAIT_SEC = float(os.getenv("WB_TOKEN_WAIT_SEC", "45"))
 
+# --- Бюджет поиска (23.12.2026, решение владельца): «до 15000» = полоса
+# ~9000–15500, а не «ищи от нуля». Низ — 60% бюджета, верх — +3,33% (запас
+# на товары у верхней границы). Действует только для бюджета от 1000 ₽.
+SEARCH_BUDGET_FLOOR_RATIO = float(os.getenv("SEARCH_BUDGET_FLOOR_RATIO", "0.6"))
+SEARCH_BUDGET_TOP_RATIO = float(os.getenv("SEARCH_BUDGET_TOP_RATIO", "1.0333"))
+SEARCH_BUDGET_FLOOR_MIN_CAP = int(os.getenv("SEARCH_BUDGET_FLOOR_MIN_CAP", "1000"))
+
 # --- LLM (OpenAI-совместимая, прямой HTTP без прокси) ---
 # 17.12.2026 (владелец): цепочка моделей бота — сначала fevm2 (Qwen3.8-Flash-Next),
 # если занята — scout (Qwen4-35B-A3B на RTX 4070), если занята — tesla (V100×2,
@@ -218,6 +225,11 @@ WB_TOKEN_WAIT_SEC = float(os.getenv("WB_TOKEN_WAIT_SEC", "45"))
 # проверяет и правит fevm. Всё переопределяется через .env.
 LLM_BASE_URL = os.getenv("LLM_BASE_URL", "http://192.168.1.74:8081/v1")
 LLM_MODEL = os.getenv("LLM_MODEL", "qwen4-bel-scout")
+# 23.12.2026 (владелец): скауты переехали на .77 (2× RTX 4070, роутер 8081,
+# bel-slot-gate 18001, слоты 8097/8098), на .74 остались только V100 (tesla:
+# ревьюеры и кодеры, qwen4-bel-iq3). Отдельный base_url для scout, иначе
+# .74-роутер отвечает 404 «unknown model: qwen4-bel-scout».
+SCOUT_BASE_URL = os.getenv("SCOUT_BASE_URL", "http://192.168.1.77:8081/v1")
 GPT_API_KEY = os.getenv("GPT_API_KEY", "")
 LLM_TIMEOUT = float(os.getenv("LLM_TIMEOUT", "120"))
 # Общий дедлайн цепочки (секунды): после него — шаблонный фолбэк.
@@ -240,10 +252,17 @@ FEVM_REASONING_EFFORT = os.getenv("FEVM_REASONING_EFFORT", "off")
 FEVM_MODELS_URL = os.getenv("FEVM_MODELS_URL",
                             FEVM_BASE_URL.rstrip("/") + "/models")
 
-# tesla (роутер 8081): scout = 4070 (8097), tesla = пара V100 (8095/8096).
+# tesla (.74, роутер 8081): пара V100 (8095/8096).
+# scout (.77, роутер 8081): 2× RTX 4070 (8097/8098), занятость — по обоим слотам.
 TESLA_MODEL = os.getenv("TESLA_MODEL", "qwen4-bel-iq3")
 TESLA_REASONING_EFFORT = os.getenv("TESLA_REASONING_EFFORT", "off")
-SCOUT_SLOTS_URL = os.getenv("SCOUT_SLOTS_URL", "http://192.168.1.74:8097/slots")
+SCOUT_SLOTS_URLS = [u.strip() for u in os.getenv(
+    "SCOUT_SLOTS_URLS",
+    "http://192.168.1.77:8097/slots,http://192.168.1.77:8098/slots"
+).split(",") if u.strip()]
+# Устаревшая одиночная переменная (совместимость со старыми .env); если задана
+# и список SCOUT_SLOTS_URLS не переопределён явно — используется как один слот.
+SCOUT_SLOTS_URL = os.getenv("SCOUT_SLOTS_URL", "")
 TESLA_SLOTS_URLS = [u.strip() for u in os.getenv(
     "TESLA_SLOTS_URLS",
     "http://192.168.1.74:8095/slots,http://192.168.1.74:8096/slots"
@@ -271,13 +290,15 @@ LLM_ENDPOINTS = {
     },
     "scout": {
         "name": "scout",
-        "base_url": LLM_BASE_URL,
+        "base_url": SCOUT_BASE_URL,
         "model": LLM_MODEL,
         "api_key": GPT_API_KEY,
         "effort": LLM_REASONING_EFFORT,
         "status_url": "",
-        "slots_urls": [SCOUT_SLOTS_URL] if SCOUT_SLOTS_URL else [],
-        "busy_when": "any",
+        "slots_urls": (SCOUT_SLOTS_URLS if os.getenv("SCOUT_SLOTS_URLS")
+                       else ([SCOUT_SLOTS_URL] if SCOUT_SLOTS_URL
+                             else SCOUT_SLOTS_URLS)),
+        "busy_when": "all",
         "queue_wait": 0.0,
     },
     "tesla": {

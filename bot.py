@@ -918,8 +918,8 @@ async def scenario_yandex_item(message: Message, url: str) -> None:
     for f in flags:
         head.append("⚠️ " + esc(f))
 
-    # 23.12.2026: ссылка на Яндекс Маркете — реферальная (ym_partner) с
-    # обязательной маркировкой рекламы; при ошибке API — исходная ссылка.
+    # 23.12.2026: ссылка на Яндекс Маркете — реферальная (ym_partner);
+    # при ошибке API — исходная ссылка; маркировку в текст не выводим.
     kb = None
     if not config.AUTO_COMPARE:
         ym_href, ym_ad = await _ym_link(it["url"], name, log_event=True)
@@ -1175,12 +1175,13 @@ def _split_price_cap(query: str) -> tuple[str, int | None]:
     return rest, cap
 
 
-# 23.12.2026 (wave F7): бюджет «до 15000» — это потолок, а не «ищи самое
-# дешёвое». Без нижней границы WB по популярности отдаёт копеечные реплики
-# (418–15 233 ₽, медиана 1 665 ₽), а не наушники за 3–15 тыс. Нижняя
-# граница — 20% бюджета; действует только для бюджетов от 1000 ₽.
-_BUDGET_FLOOR_RATIO = 0.2
-_BUDGET_FLOOR_MIN_CAP = 1000
+# 23.12.2026 (wave F7): бюджет «до 15000» — это осмысленная полоса, а не
+# «ищи от нуля». Без нижней границы WB по популярности отдаёт копеечные
+# реплики; решение владельца (23.12.2026): «до 15000» → искать ~9000–15500.
+# Низ — 60% бюджета, верх — +3,33% (коэффициенты в config/env).
+_BUDGET_FLOOR_RATIO = float(getattr(config, "SEARCH_BUDGET_FLOOR_RATIO", 0.6))
+_BUDGET_TOP_RATIO = float(getattr(config, "SEARCH_BUDGET_TOP_RATIO", 1.0333))
+_BUDGET_FLOOR_MIN_CAP = int(getattr(config, "SEARCH_BUDGET_FLOOR_MIN_CAP", 1000))
 
 
 def _budget_band(price_cap: int | None) -> tuple[int, int] | None:
@@ -1188,8 +1189,9 @@ def _budget_band(price_cap: int | None) -> tuple[int, int] | None:
     if not price_cap:
         return None
     floor = int(round(price_cap * _BUDGET_FLOOR_RATIO))
-    if price_cap >= _BUDGET_FLOOR_MIN_CAP and floor >= 100 and floor < price_cap:
-        return floor, price_cap
+    top = int(round(price_cap * _BUDGET_TOP_RATIO))
+    if price_cap >= _BUDGET_FLOOR_MIN_CAP and floor >= 100 and floor < top:
+        return floor, top
     return None
 
 
@@ -1211,12 +1213,13 @@ async def scenario_search(message: Message, query: str) -> None:
     search_q = q_clean or query
     band = _budget_band(price_cap)
     lo_rub = band[0] if band else None
+    hi_rub = band[1] if band else price_cap
 
     async def _wb_fetch(force: bool = False, with_floor: bool = True):
         """23.12.2026 (wave F7): поиск WB в ценовом диапазоне бюджета."""
         kw: dict = {}
         if price_cap:
-            kw["price_max_u"] = int(price_cap) * 100
+            kw["price_max_u"] = int(hi_rub) * 100
             if with_floor and lo_rub:
                 kw["price_min_u"] = int(lo_rub) * 100
         return await wb_api.search(search_q, force=force, **kw)
@@ -1254,8 +1257,8 @@ async def scenario_search(message: Message, query: str) -> None:
         cached = None
         attempts: list[tuple[int | None, int | None]] = []
         if price_cap:
-            attempts.append((lo_rub, price_cap))
-            attempts.append((None, price_cap))
+            attempts.append((lo_rub, hi_rub))
+            attempts.append((None, hi_rub))
         attempts.append((None, None))
         for _lo, _cap in attempts:
             kw: dict = {}
@@ -1286,7 +1289,7 @@ async def scenario_search(message: Message, query: str) -> None:
         except wb_api.WbError:
             pass
     if price_cap and lo_rub and not rel:
-        # 23.12.2026 (wave F7): в полосе 20–100% бюджета пусто (товар дешевле
+        # 23.12.2026 (wave F7): в бюджетной полосе пусто (товар дешевле
         # полосы, напр. «чехол до 15000») — ищем по всему бюджету.
         try:
             products, src_ts = await _wb_fetch(with_floor=False)
@@ -1311,9 +1314,11 @@ async def scenario_search(message: Message, query: str) -> None:
         await _edit("Ничего не нашлось по этому запросу. "
                     "Попробуй другими словами.")
         return
-    # 22.12.2026 (wave F1): фильтр по бюджету — лоты дороже cap не показываем.
+    # 22.12.2026 (wave F1): фильтр по бюджету — лоты дороже верхней границы
+    # полосы (cap * 1.0333 при заданной полосе) не показываем.
     if price_cap:
-        under = [r for r in rows if (r["price_u"] or 0) <= price_cap * 100]
+        cap_hi_u = int(hi_rub) * 100
+        under = [r for r in rows if (r["price_u"] or 0) <= cap_hi_u]
         if not under:
             await _edit(
                 f"🤷 В бюджете до {money(price_cap * 100)} по запросу "
@@ -2749,9 +2754,9 @@ async def _ym_link(url: str, title: str = "",
 
     Реферальная ссылка API Дистрибуции (ym_partner): ведёт на ТУ ЖЕ карточку
     Маркета с атрибуцией clid/erid. Выключено флагом YM_PARTNER_ENABLED; при
-    ошибке/429/таймауте — исходный URL без маркировки (бот не падает).
-    Маркировка «Реклама. ООО «Яндекс Маркет», ИНН 9704254424» обязательна
-    рядом со ссылкой (закон о рекламе); награду покупателю не показываем.
+    ошибке/429/таймауте — исходный URL (бот не падает).
+    23.12.2026 (решение владельца): строку рекламной маркировки в сообщениях
+    не выводим (второй элемент кортежа — всегда пустая строка).
     """
     url = (url or "").strip()
     if not url or not ym_partner.enabled() or not ym_partner.is_market_url(url):
@@ -2767,7 +2772,9 @@ async def _ym_link(url: str, title: str = "",
             store.event_log(None, "partner_link_replaced", platform="yandex")
         except Exception:
             pass
-    return rec["url"], (rec.get("ad_mark") or ym_partner.ad_mark())
+    # 23.12.2026 (решение владельца): строку рекламной маркировки в сообщениях
+    # не выводим; ERID остаётся в самой реферальной ссылке (параметр erid).
+    return rec["url"], ""
 
 
 async def _partner_link(o: dict, title: str, log_event: bool = False,
@@ -2784,7 +2791,7 @@ async def _partner_link(o: dict, title: str, log_event: bool = False,
 
     23.12.2026: Яндекс Маркет — отдельный канал (ym_partner): API оборачивает
     ровно переданный URL карточки (подмены товара нет), поэтому флаги оффера
-    не блокируют атрибуцию; маркировка обязательна всегда.
+    не блокируют атрибуцию; маркировка в текст не выводится (решение владельца).
     """
     url = (o or {}).get("url") or ""
     if not url:
@@ -4541,8 +4548,8 @@ async def watch_loop(bot: Bot) -> None:
                                      mult))
             base = w["base_price_u"] or price_u
             pct = _sub_threshold_pct(w["user_id"], w.get("drop_pct"))
-            # 23.12.2026: ссылка уведомления — реферальная (ym_partner) с
-            # маркировкой рекламы; при ошибке API — исходный URL.
+            # 23.12.2026: ссылка уведомления — реферальная (ym_partner);
+            # при ошибке API — исходный URL; маркировку не выводим.
             ym_href, ym_ad = await _ym_link(w["url"],
                                             it.get("title") or "Товар",
                                             log_event=True)

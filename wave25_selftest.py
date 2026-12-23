@@ -283,14 +283,17 @@ try:
     check("C1 RSS содержит пост", "<rss" in rss and "example.test/post/" in rss
           and "Ноутбук" in rss, rss[:300])
     sm = content_gen.build_sitemap("https://example.test")
-    check("C1 sitemap: /top?q= и /post/", "https://example.test/top?q=" in sm
-          and "https://example.test/post/" in sm, sm[:300])
+    check("C1 sitemap: /top?q=, /post/ и /privacy",
+          "https://example.test/top?q=" in sm
+          and "https://example.test/post/" in sm
+          and "https://example.test/privacy" in sm, sm[:300])
     tp = content_gen.top_products("ноутбук до 50000")
     check("C1 /top?q= отдаёт товары запроса",
           tp and tp["items"] and tp["items"][0]["nm"] == 367356138, tp)
 
     # ---------------- W1: веб-панель ----------------
     config.WEBADMIN_PASSWORD = "testpass123"
+    config.BOT_USERNAME = "kupl_deshevo_bot"
 
     async def _web():
         app = webadmin.make_app()
@@ -371,18 +374,32 @@ try:
             check("W1 POST ручного триажа",
                   r.status == 200 and j.get("ok") is True
                   and "processed" in j.get("result", {}), j)
-            for path in ("/about", "/top", "/rss.xml", "/sitemap.xml",
-                         "/robots.txt", "/post/%d" % npid,
+            for path in ("/about", "/privacy", "/top", "/rss.xml",
+                         "/sitemap.xml", "/robots.txt", "/post/%d" % npid,
                          "/top?q=%D0%BD%D0%BE%D1%83%D1%82%D0%B1%D1%83%D0%BA"):
                 r = await client.get(path)
                 check("W1 публичный " + path + " → 200", r.status, 200)
+            r = await client.get("/about")
+            abut = await r.text()
+            check("W1 лендинг: CTA, тарифы, FAQ, ссылка на политику",
+                  "start=seo_landing" in abut and "Pro5" in abut
+                  and "Частые вопросы" in abut
+                  and 'href="/privacy"' in abut
+                  and "Купи дешевле" in abut, abut[:200])
+            r = await client.get("/privacy")
+            pvt = await r.text()
+            check("W1 политика: оператор, РКН, права субъекта",
+                  "77-26-584806" in pvt and "Береговский" in pvt
+                  and "152-ФЗ" in pvt and "Права пользователя" in pvt,
+                  pvt[:200])
             r = await client.get("/top?q=%D0%BD%D0%BE%D1%83%D1%82%D0%B1%D1%83%D0%BA")
             html_t = await r.text()
             check("W1 /top?q= показывает товар из выдачи",
                   "Термос" in html_t or "Ноутбук" in html_t, html_t[:200])
             r = await client.get("/robots.txt")
-            check("W1 robots: Sitemap",
-                  "Sitemap:" in await r.text(), True)
+            rb = await r.text()
+            check("W1 robots: Sitemap и /privacy",
+                  "Sitemap:" in rb and "Allow: /privacy" in rb, rb[:200])
         finally:
             await client.close()
 

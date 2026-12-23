@@ -344,7 +344,7 @@ def build_rss(base_url: str | None = None, limit: int = 20) -> str:
 def build_sitemap(base_url: str | None = None) -> str:
     base = str(base_url or getattr(config, "PUBLIC_BASE_URL", "")
                or "").rstrip("/")
-    urls = [base + "/about", base + "/top"]
+    urls = [base + "/about", base + "/privacy", base + "/top"]
     for c in top_categories(60, 200):
         urls.append(base + "/top?q=" + quote(c["key"]))
     for p in store.content_post_list(200):

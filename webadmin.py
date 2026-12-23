@@ -1359,13 +1359,34 @@ async def api_password(request: web.Request) -> web.Response:
 _PUBLIC_CSS = (
     "body{font-family:system-ui,Segoe UI,Arial,sans-serif;max-width:860px;"
     "margin:24px auto;padding:0 16px;background:#0b1220;color:#e5edf8}"
-    "a{color:#38bdf8}h1{font-size:26px}h2{font-size:19px;margin-top:22px}"
+    "a{color:#38bdf8}h1{font-size:26px;line-height:1.25}"
+    "h2{font-size:19px;margin-top:22px}"
     ".card{background:#121c30;border-radius:14px;padding:18px;margin:14px 0}"
     ".btn{display:inline-block;margin-top:12px;padding:10px 16px;background:"
     "#38bdf8;color:#062033;border-radius:10px;font-weight:700;"
     "text-decoration:none}table{width:100%;border-collapse:collapse;"
     "font-size:14px}td,th{padding:7px 6px;border-bottom:1px solid #22345a;"
     "text-align:left}.mut{color:#8ea3c4}.price{font-weight:700;color:#34d399}"
+    ".hero{padding:6px 0 2px}.lead{font-size:18px;line-height:1.55;"
+    "color:#d6e4f7}.badges{display:flex;flex-wrap:wrap;gap:8px;margin:14px 0 4px}"
+    ".badge{background:#16233d;border:1px solid #22345a;border-radius:999px;"
+    "padding:5px 11px;font-size:13px;color:#cfe3ff}"
+    ".btn2{display:inline-block;margin:12px 8px 0 0;padding:10px 16px;"
+    "border:1px solid #38bdf8;color:#38bdf8;border-radius:10px;"
+    "font-weight:600;text-decoration:none}"
+    ".grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));"
+    "gap:12px}.grid .card{margin:0}.grid h3{font-size:16px;margin:0 0 6px;"
+    "color:#eaf2ff}.grid p{margin:0;color:#c7d6ee;line-height:1.5}"
+    ".cta{background:#122a44;border:1px solid #1e4a6b;border-radius:14px;"
+    "padding:20px;margin:24px 0;text-align:center}"
+    ".cta h2{margin:0 0 8px;font-size:21px}"
+    ".footer{margin:28px 0 12px;padding-top:14px;border-top:1px solid #22345a;"
+    "color:#8ea3c4;font-size:13px;line-height:1.6}"
+    ".footer a{color:#8ea3c4;text-decoration:underline}"
+    "details{background:#121c30;border-radius:12px;padding:12px 16px;margin:8px 0}"
+    "summary{cursor:pointer;font-weight:600}details p{margin:8px 0 0;"
+    "color:#c7d6ee;line-height:1.5}ul{margin:8px 0 0 18px;padding:0}"
+    "li{margin:4px 0}"
 )
 
 
@@ -1382,8 +1403,11 @@ def _public_page(title: str, desc: str, body: str, url: str = "") -> str:
         + (f"<meta property=\"og:url\" content=\"{html.escape(og_url)}\">"
            if og_url else "")
         + "<meta property=\"og:type\" content=\"website\">"
+        "<meta property=\"og:locale\" content=\"ru_RU\">"
         "<meta property=\"og:site_name\" content=\"Купи дешевле\">"
-        "<style>" + _PUBLIC_CSS + "</style></head><body>"
+        + (f"<link rel=\"canonical\" href=\"{html.escape(og_url)}\">"
+           if og_url else "")
+        + "<style>" + _PUBLIC_CSS + "</style></head><body>"
         + body + "</body></html>"
     )
 
@@ -1400,28 +1424,212 @@ def _price(u) -> str:
         return "—"
 
 
+def _channel_link() -> str:
+    ch = str(getattr(config, "TG_CHANNEL_ID", "") or "").strip()
+    if ch.startswith("@") and len(ch) > 1:
+        return "https://t.me/" + ch[1:]
+    return "https://t.me/kupl_deshevo"
+
+
+def _bot_username() -> str:
+    return str(getattr(config, "BOT_USERNAME", "") or "").strip().lstrip("@") \
+        or "kupl_deshevo_bot"
+
+
 async def page_about(request: web.Request) -> web.Response:
     """Публичный лендинг (SEO/органика), ведёт в бота start=seo_landing."""
     link = _bot_deep_link("seo_landing")
+    ch = _channel_link()
+    inline = "@" + _bot_username()
+    btn = (f'<a class="btn" href="{html.escape(link)}">Открыть бота в '
+           'Telegram</a>' if link else "")
     body = (
-        "<h1>Купи дешевле — сравнение цен WB, Ozon, Яндекса и Авито</h1>"
-        "<div class=\"card\"><p>Пришли ссылку на товар или название — бот "
-        "найдёт то же самое дешевле на Wildberries, Ozon, Яндекс Маркете и "
-        "Авито, покажет цены, рейтинги и подозрительные предложения.</p>"
-        "<p>Можно следить за ценой и получать уведомление о падении.</p>"
-        + (f"<a class=\"btn\" href=\"{html.escape(link)}\">Открыть бота в "
-           "Telegram</a>" if link else "")
-        + "</div><h2>Что умеет</h2><div class=\"card\"><ul>"
-        "<li>Сравнение цен по 4 площадкам по ссылке, артикулу или названию</li>"
-        "<li>Подписка на снижение цены и целевая цена</li>"
-        "<li>Поиск по фото (скриншоту товара)</li>"
-        "<li>Подборки находок и публичные сравнения</li></ul>"
-        f"<p><a href=\"/top\">Смотреть подборки по категориям</a></p></div>"
+        '<div class="hero">'
+        '<h1>Купи дешевле — сравнение цен на WB, Ozon, Яндекс Маркете '
+        'и Авито</h1>'
+        '<p class="lead">Пришлите боту ссылку на товар, артикул или '
+        'название — он найдёт похожие предложения на четырёх площадках, '
+        'покажет цены, рейтинги и подозрительные варианты.</p>'
+        '<div class="badges"><span class="badge">Wildberries</span>'
+        '<span class="badge">Ozon</span><span class="badge">Яндекс Маркет'
+        '</span><span class="badge">Авито</span>'
+        '<span class="badge">Бесплатно в Telegram</span></div>'
+        + btn
+        + '<a class="btn2" href="/top">Смотреть подборки</a>'
+        '<p class="mut">Без установки приложений. Сравнение цен — бесплатно.'
+        '</p></div>'
+        '<h2>Как это работает</h2><div class="grid">'
+        '<div class="card"><h3>1. Откройте бота</h3><p>Нажмите «Открыть '
+        'бота в Telegram» и отправьте /start — отдельная регистрация не '
+        'нужна.</p></div>'
+        '<div class="card"><h3>2. Пришлите товар</h3><p>Вставьте ссылку на '
+        'карточку Wildberries, Ozon, Яндекс Маркета или Авито либо напишите '
+        'название или артикул.</p></div>'
+        '<div class="card"><h3>3. Получите сравнение</h3><p>Бот покажет '
+        'предложения с ценами, рейтингами и переходами к товару и подскажет, '
+        'какие варианты стоит проверить внимательнее.</p></div></div>'
+        '<h2>Что умеет</h2><div class="grid">'
+        '<div class="card"><h3>Сравнение четырёх площадок</h3><p>'
+        'Wildberries, Ozon, Яндекс Маркет и Авито — в одном ответе. Поиск по '
+        'ссылке, артикулу или названию.</p></div>'
+        '<div class="card"><h3>Цены, рейтинги и предупреждения</h3><p>'
+        'Показываем цену, рейтинг и отзывы, а также подозрительные '
+        'предложения, которые стоит проверить.</p></div>'
+        '<div class="card"><h3>Слежение за ценой</h3><p>Подпишитесь на товар '
+        'и укажите целевую цену — бот пришлёт уведомление, когда цена '
+        'снизится.</p></div>'
+        f'<div class="card"><h3>Inline-режим в Telegram</h3><p>Наберите '
+        f'<b>{html.escape(inline)}</b> и название товара в любом чате — бот '
+        'предложит сравнение, не выходя из переписки.</p></div>'
+        '<div class="card"><h3>Подборки находок</h3><p>Публичные подборки и '
+        'сравнения из реальных запросов: <a href="/top">смотреть подборки'
+        '</a>.</p></div>'
+        f'<div class="card"><h3>Канал с находками</h3><p>Новые находки и '
+        f'снижения цен публикуем в <a href="{html.escape(ch)}" '
+        'target="_blank" rel="noopener">Telegram-канале</a>.</p></div></div>'
+        '<h2>Тарифы</h2>'
+        '<p class="mut">Сравнение цен — бесплатно. Оплата нужна только для '
+        'дополнительных слотов отслеживания.</p><div class="grid">'
+        '<div class="card"><h3>Бесплатно</h3><p><b>1 товар</b> на '
+        'отслеживании цены. Сравнивать цены можно бесплатно.</p></div>'
+        f'<div class="card"><h3>Pro5 — {int(getattr(config, "TARIFF_PRO5_PRICE_K", 9900)) // 100} ₽ / '
+        f'{int(getattr(config, "TARIFF_DAYS", 30))} дней</h3><p><b>5 слотов</b> '
+        'отслеживания цены.</p></div>'
+        f'<div class="card"><h3>Безлимит — {int(getattr(config, "TARIFF_UNLIM_PRICE_K", 29900)) // 100} ₽ / '
+        f'{int(getattr(config, "TARIFF_DAYS", 30))} дней</h3><p><b>Без '
+        'ограничений</b> по числу слотов отслеживания.</p></div></div>'
+        '<p>Оплатить можно прямо в Telegram: звёздами Telegram, через СБП '
+        'или картой. Пригласите друга — после его первого сравнения вы '
+        'получите +1 слот отслеживания.</p>'
+        '<h2>Частые вопросы</h2>'
+        '<details><summary>Это бесплатно?</summary><p>Сравнивать цены и '
+        'смотреть подборки — бесплатно. Бесплатный тариф включает 1 товар на '
+        'отслеживании цены; при желании можно подключить Pro5 или '
+        'безлимит.</p></details>'
+        '<details><summary>На каких площадках ищет бот?</summary><p>'
+        'Wildberries, Ozon, Яндекс Маркет и Авито. Наличие товара и цены '
+        'зависят от площадки и продавца.</p></details>'
+        '<details><summary>Бот находит точно тот же товар?</summary><p>Бот '
+        'подбирает похожие предложения по названию, модели и характеристикам '
+        'и показывает рейтинг. Перед покупкой проверьте карточку продавца и '
+        'комплектацию.</p></details>'
+        '<details><summary>Как следить за снижением цены?</summary><p>'
+        'Добавьте товар в отслеживание и задайте целевую цену или порог '
+        'снижения — бот пришлёт уведомление, когда цена опустится до нужного '
+        'уровня.</p></details>'
+        '<details><summary>Нужно ли что-то устанавливать?</summary><p>Нет. '
+        'Всё работает в Telegram: откройте бота и пришлите ссылку или '
+        'название товара.</p></details>'
+        '<div class="cta"><h2>Найдите, где тот же товар дешевле</h2>'
+        '<p>Отправьте боту ссылку или название товара — сравнение займёт '
+        'меньше минуты.</p>' + btn + '</div>'
+        '<div class="footer"><p>© 2026 «Купи дешевле». Сервис сравнивает '
+        'предложения и не является продавцом: цены, наличие и условия '
+        'покупки определяются на площадках.</p>'
+        '<p>ИП Береговский Андрей Вадимович · ИНН 774315123141 · '
+        '<a href="/privacy">Политика конфиденциальности</a> · '
+        '<a href="/top">Подборки</a> · '
+        f'<a href="{html.escape(ch)}">Канал</a> · '
+        '<a href="/rss.xml">RSS</a></p></div>'
     )
-    title = "Купи дешевле — сравнение цен WB, Ozon, Яндекс Маркета и Авито"
-    desc = ("Бот «Купи дешевле»: сравнивает цены на Wildberries, Ozon, "
-            "Яндекс Маркете и Авито, следит за снижением цены.")
+    title = "Купи дешевле — сравнение цен на WB, Ozon, Яндекс Маркете и Авито"
+    desc = ("Бот «Купи дешевле» в Telegram: сравнивает цены на Wildberries, "
+            "Ozon, Яндекс Маркете и Авито, следит за снижением цены.")
     return web.Response(text=_public_page(title, desc, body, "/about"),
+                        content_type="text/html")
+
+
+async def page_privacy(request: web.Request) -> web.Response:
+    """Политика конфиденциальности (152-ФЗ, рекламные площадки)."""
+    body = (
+        '<h1>Политика конфиденциальности и обработки персональных '
+        'данных</h1>'
+        '<p class="mut">Редакция от 23.12.2026. Действует в отношении '
+        'Telegram-бота @kupl_deshevo_bot, сайта https://kupdeshevo.ru и '
+        'публичных страниц сервиса «Купи дешевле».</p>'
+        '<h2>1. Оператор</h2><p>Оператор персональных данных — '
+        'ИП Береговский Андрей Вадимович, ИНН 774315123141, '
+        'ОГРНИП 326774600897940, адрес: 125130, г. Москва, '
+        'ул. Нарвская, д. 1А, корп. 4, кв. 273. Обработка персональных '
+        'данных уведомлена в Роскомнадзоре: рег. № 77-26-584806 '
+        '(регистрация 01.12.2026). Контакт по вопросам персональных данных: '
+        'shoreslvr@gmail.com.</p>'
+        '<h2>2. Какие данные обрабатываются</h2><ul>'
+        '<li>данные профиля Telegram, которые мессенджер передаёт боту: '
+        'идентификатор пользователя, имя, имя пользователя (username), язык '
+        'интерфейса;</li>'
+        '<li>сообщения и материалы, которые вы отправляете боту: ссылки на '
+        'товары, названия, артикулы, текст запросов, а также иные сведения, '
+        'которыми вы делитесь по своей инициативе;</li>'
+        '<li>сведения о работе сервиса: история запросов и сравнений, товары '
+        'и параметры отслеживания цены, отзывы и оценки, факт оформления и '
+        'оплаты тарифа (без данных банковской карты), события и клики по '
+        'кнопкам;</li>'
+        '<li>технические данные при посещении сайта: IP-адрес, cookie, '
+        'сведения о браузере и устройстве, дата и время обращения, '
+        'просмотренные страницы и журналы сервера.</li></ul>'
+        '<p>Специальные категории персональных данных и биометрические '
+        'данные не обрабатываются. Платёжные данные банковских карт '
+        'обрабатываются банком и платёжным сервисом и Оператору не '
+        'передаются.</p>'
+        '<h2>3. Цели обработки</h2><ul>'
+        '<li>предоставление сервиса: сравнение цен, подборки, отслеживание '
+        'снижения цены и уведомления, публичные сравнения;</li>'
+        '<li>обратная связь и поддержка, рассмотрение обращений;</li>'
+        '<li>улучшение качества, статистика и аналитика обезличенной '
+        'информации;</li>'
+        '<li>исполнение требований законодательства РФ.</li></ul>'
+        '<h2>4. Правовые основания</h2><p>Обработка осуществляется на '
+        'основании согласия пользователя (ст. 6 Федерального закона от '
+        '27.07.2006 № 152-ФЗ), исполнения договора (оферты) на использование '
+        'сервиса, а также в случаях, предусмотренных законом.</p>'
+        '<h2>5. Порядок и сроки</h2><p>Обработка ведётся с использованием '
+        'средств автоматизации: сбор, запись, систематизация, накопление, '
+        'хранение, уточнение, извлечение, использование, передача '
+        '(предоставление, доступ), обезличивание, блокирование, удаление и '
+        'уничтожение. Данные хранятся на серверах на территории Российской '
+        'Федерации. Срок хранения — до достижения целей обработки, отзыва '
+        'согласия или удаления данных, если иной срок не установлен законом; '
+        'технические журналы и события хранятся ограниченное время (как '
+        'правило, до 90 дней).</p>'
+        '<h2>6. Передача данных</h2><p>Оператор не продаёт персональные '
+        'данные. Данные могут передаваться для обеспечения работы сервиса: '
+        'Telegram (мессенджер), торговым площадкам Wildberries, Ozon, '
+        'Яндекс Маркет, Авито и партнёрским сервисам (для получения '
+        'информации о товарах и формирования ссылок), банкам и платёжным '
+        'сервисам (при оплате тарифов), хостинг-провайдерам. Передача '
+        'госорганам — только в случаях, предусмотренных законом. Для '
+        'выполнения запроса бот обращается к площадкам; персональные данные '
+        'пользователя при этом не передаются, кроме технически '
+        'необходимых.</p>'
+        '<h2>7. Cookie и сайт</h2><p>Публичные страницы сайта доступны без '
+        'регистрации. Cookie используются для работы служебной панели '
+        'администратора и технических функций сайта; вы можете ограничить '
+        'cookie в настройках браузера. Журналы сервера обрабатываются для '
+        'обеспечения безопасности и статистики.</p>'
+        '<h2>8. Права пользователя</h2><p>Вы вправе получить сведения об '
+        'обработке ваших данных, потребовать их уточнения, блокирования или '
+        'уничтожения, отозвать согласие, а также обжаловать действия '
+        'Оператора в Роскомнадзоре или суде. Для обращения направьте запрос '
+        'на shoreslvr@gmail.com; укажите ваш Telegram user id или иные '
+        'сведения, позволяющие идентифицировать вас. Ответ направляется в '
+        'сроки, установленные законом.</p>'
+        '<h2>9. Удаление и отзыв согласия</h2><p>Для удаления данных или '
+        'отзыва согласия направьте запрос на shoreslvr@gmail.com. После '
+        'обработки запроса использование сервиса может стать недоступно '
+        '(сравнение и отслеживание цен требуют сохранения идентификатора '
+        'пользователя).</p>'
+        '<h2>10. Защита и изменения</h2><p>Оператор принимает необходимые '
+        'правовые, организационные и технические меры для защиты данных от '
+        'неправомерного доступа, изменения, раскрытия и уничтожения. '
+        'Политика может обновляться; новая редакция публикуется на этой '
+        'странице с указанием даты.</p>'
+        '<p><a href="/">← На главную</a></p>'
+    )
+    title = "Политика конфиденциальности — Купи дешевле"
+    desc = ("Политика конфиденциальности и обработки персональных данных "
+            "сервиса «Купи дешевле» (ИП Береговский А. В.).")
+    return web.Response(text=_public_page(title, desc, body, "/privacy"),
                         content_type="text/html")
 
 
@@ -1555,7 +1763,8 @@ async def page_sitemap(request: web.Request) -> web.Response:
 
 async def page_robots(request: web.Request) -> web.Response:
     base = (getattr(config, "PUBLIC_BASE_URL", "") or "").rstrip("/")
-    txt = "User-agent: *\nAllow: /about\nAllow: /top\nAllow: /post/\nAllow: /p/\nDisallow: /api/\nDisallow: /login\n"
+    txt = ("User-agent: *\nAllow: /about\nAllow: /privacy\nAllow: /top\n"
+           "Allow: /post/\nAllow: /p/\nDisallow: /api/\nDisallow: /login\n")
     if base:
         txt += "Sitemap: " + base + "/sitemap.xml\n"
     return web.Response(text=txt, content_type="text/plain", charset="utf-8")
@@ -1810,6 +2019,7 @@ def make_app() -> web.Application:
     app.router.add_get("/health", health)
     app.router.add_get("/p/{token}", page_share)
     app.router.add_get("/about", page_about)
+    app.router.add_get("/privacy", page_privacy)
     app.router.add_get("/top", page_top)
     app.router.add_get("/post/{pid}", page_post)
     app.router.add_get("/rss.xml", page_rss)

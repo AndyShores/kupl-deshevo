@@ -90,11 +90,11 @@ class _Mocks:
         self._orig_v = verdict.search_verdict
 
     def __enter__(self):
-        async def fake_search(query, force=False):
+        async def fake_search(query, force=False, **kw):
             self.search_calls.append((query, force))
             return self.products, None
 
-        async def fake_verdict(query, rows, mismatch=False):
+        async def fake_verdict(query, rows, mismatch=False, **kw):
             self.verdict_calls.append((query, rows, mismatch))
             return self.verdict_text
 

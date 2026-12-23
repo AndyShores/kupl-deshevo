@@ -109,6 +109,8 @@ SCALARS = {
                        "Поиск по скриншоту (vision)"),
     "TAKPRODAM_ENABLED": ("bool", None, None, "bot",
                           "Партнёрские ссылки ТакПродам (только подтверждённый тот же товар)"),
+    "YM_PARTNER_ENABLED": ("bool", None, None, "bot",
+                           "Реферальные ссылки Яндекс Маркета (с маркировкой ЕРИР)"),
     "HEALTH_ALERT_ENABLED": ("bool", None, None, "bot",
                              "Алерт админу о падении /health"),
     "HEALTH_COMPARE_MIN_SHARE": ("float", 0, 1, "bot",

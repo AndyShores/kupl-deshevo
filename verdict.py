@@ -640,8 +640,12 @@ async def item_verdict(name, brand, rating, feedbacks, price_u, min_price_u,
 # ---------------- вердикт «что выбрать» по подбору ----------------
 
 def build_search_prompt(query: str, rows: list[dict],
-                        mismatch: bool = False) -> str:
+                        mismatch: bool = False,
+                        price_cap: int | None = None) -> str:
     lines = [f"Запрос покупателя: «{query}». Варианты с WB:"]
+    if price_cap:
+        lines.append(f"Бюджет покупателя: до {int(price_cap)} ₽; все варианты "
+                     "уже в этом бюджете.")
     for r in rows:
         lines.append(
             f"- {r['name'][:60]} ({r['brand'] or 'no-name'}): {money(r['price_u'])}, "
@@ -649,6 +653,12 @@ def build_search_prompt(query: str, rows: list[dict],
     lines.append("Посоветуй 1-2 лучших варианта под типичную задачу и объясни выбор "
                  "по цифрам. Кратко. Не выдумывай бренд, не объясняй происхождение "
                  "запроса и не делай выводов, которых нет в списке товаров.")
+    if price_cap:
+        # 23.12.2026: бюджет — потолок, а не «ищи самое дешёвое» (жалоба
+        # владельца: «до 15000», а бот рекомендует наушники за 500–1000 ₽).
+        lines.append("Бюджет — потолок, а не цель сэкономить: выбирай по "
+                     "качеству (бренд, рейтинг, отзывы) в пределах бюджета, "
+                     "а не самый дешёвый no-name.")
     if mismatch:
         # 22.12.2026 (wave F4): выдача drifted от категории запроса —
         # не рекомендовать «чужое», только уточнить.
@@ -659,7 +669,8 @@ def build_search_prompt(query: str, rows: list[dict],
 
 
 def fallback_search_verdict(query: str, rows: list[dict],
-                            mismatch: bool = False) -> str:
+                            mismatch: bool = False,
+                            price_cap: int | None = None) -> str:
     if not rows:
         return "Нечего посоветовать — поиск ничего не дал."
     if mismatch:
@@ -669,7 +680,8 @@ def fallback_search_verdict(query: str, rows: list[dict],
     best_price = min(rows, key=lambda r: r["price_u"] or 10**12)
     rated = [r for r in rows if (r.get("feedbacks") or 0) >= 50
              and (r.get("rating") or 0) > 0]
-    lines = [f"🧭 По запросу «{query}» (без LLM, по цифрам):"]
+    btxt = f" в бюджете до {int(price_cap)} ₽" if price_cap else ""
+    lines = [f"🧭 По запросу «{query}»{btxt} (без LLM, по цифрам):"]
     lines.append(f"💸 Дешевле всех: {best_price['name'][:50]} — "
                  f"{money(best_price['price_u'])} (арт. {best_price['nm']}).")
     if rated:
@@ -681,12 +693,13 @@ def fallback_search_verdict(query: str, rows: list[dict],
 
 
 async def search_verdict(query: str, rows: list[dict],
-                         mismatch: bool = False) -> str:
-    text = await llm_chat(build_search_prompt(query, rows, mismatch),
+                         mismatch: bool = False,
+                         price_cap: int | None = None) -> str:
+    text = await llm_chat(build_search_prompt(query, rows, mismatch, price_cap),
                           max_tokens=320)
     if text:
         return text
-    return fallback_search_verdict(query, rows, mismatch)
+    return fallback_search_verdict(query, rows, mismatch, price_cap)
 
 
 # ---------------- вердикт «стоит ли брать» для объявления Авито ----------------

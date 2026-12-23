@@ -48,6 +48,7 @@ import takprodam
 import tbank_api
 import verdict
 import wb_api
+import ym_partner
 from verdict import money
 
 log = logging.getLogger("bot")
@@ -917,9 +918,16 @@ async def scenario_yandex_item(message: Message, url: str) -> None:
     for f in flags:
         head.append("⚠️ " + esc(f))
 
+    # 23.12.2026: ссылка на Яндекс Маркете — реферальная (ym_partner) с
+    # обязательной маркировкой рекламы; при ошибке API — исходная ссылка.
+    kb = None
+    if not config.AUTO_COMPARE:
+        ym_href, ym_ad = await _ym_link(it["url"], name, log_event=True)
+        if ym_ad:
+            head.append(f"<i>{esc(ym_ad)}</i>")
+        kb = yandex_kb(ym_href or it["url"], it.get("id"), subscribed)
     await message.answer("\n".join(head), parse_mode=ParseMode.HTML,
-                         reply_markup=None if config.AUTO_COMPARE
-                         else yandex_kb(it["url"], it.get("id"), subscribed))
+                         reply_markup=kb)
     store.event_log(message.from_user.id, "card", platform="yandex")
     text = await verdict.item_verdict(name, brand, rating, rating_count,
                                       price_u, None, [], [], flags,
@@ -1167,6 +1175,24 @@ def _split_price_cap(query: str) -> tuple[str, int | None]:
     return rest, cap
 
 
+# 23.12.2026 (wave F7): бюджет «до 15000» — это потолок, а не «ищи самое
+# дешёвое». Без нижней границы WB по популярности отдаёт копеечные реплики
+# (418–15 233 ₽, медиана 1 665 ₽), а не наушники за 3–15 тыс. Нижняя
+# граница — 20% бюджета; действует только для бюджетов от 1000 ₽.
+_BUDGET_FLOOR_RATIO = 0.2
+_BUDGET_FLOOR_MIN_CAP = 1000
+
+
+def _budget_band(price_cap: int | None) -> tuple[int, int] | None:
+    """(низ, верх) бюджета в рублях для серверного фильтра WB priceU."""
+    if not price_cap:
+        return None
+    floor = int(round(price_cap * _BUDGET_FLOOR_RATIO))
+    if price_cap >= _BUDGET_FLOOR_MIN_CAP and floor >= 100 and floor < price_cap:
+        return floor, price_cap
+    return None
+
+
 def _no_reviews(r: dict) -> bool:
     """22.12.2026 (wave F7): лот без отзывов/рейтинга помечаем, не прячем."""
     return (r.get("feedbacks") or 0) < 10 or not (r.get("rating") or 0)
@@ -1183,6 +1209,25 @@ async def scenario_search(message: Message, query: str) -> None:
             "🤔 Укажите, какой товар искать — например, «наушники до 3000».")
         return
     search_q = q_clean or query
+    band = _budget_band(price_cap)
+    lo_rub = band[0] if band else None
+
+    async def _wb_fetch(force: bool = False, with_floor: bool = True):
+        """23.12.2026 (wave F7): поиск WB в ценовом диапазоне бюджета."""
+        kw: dict = {}
+        if price_cap:
+            kw["price_max_u"] = int(price_cap) * 100
+            if with_floor and lo_rub:
+                kw["price_min_u"] = int(lo_rub) * 100
+        return await wb_api.search(search_q, force=force, **kw)
+
+    def _norm_rows(prods) -> list[dict]:
+        return [norm_product(p) for p in prods
+                if p.get("id") and p.get("salePriceU")]
+
+    def _rel(rs: list[dict]) -> list[dict]:
+        return [r for r in rs if _search_relevant(search_q, r["name"])]
+
     status = f"🔎 Ищу на WB: «{esc(search_q)}»…"
     if price_cap:
         status += f"\n💰 Бюджет: до {money(price_cap * 100)}"
@@ -1201,34 +1246,58 @@ async def scenario_search(message: Message, query: str) -> None:
         await message.answer(text, **kw)
 
     try:
-        products, src_ts = await wb_api.search(search_q)
+        products, src_ts = await _wb_fetch()
     except wb_api.WbError as e:
         store.signal_refresh()
         # деградация к любому закешированному ответу по этому запросу
-        import hashlib
-        qh = hashlib.md5(search_q.strip().lower().encode()).hexdigest()
-        cached = store.cache_get_any("search_cache", "query_hash", qh)
+        # (сначала с тем же ценовым диапазоном, затем шире)
+        cached = None
+        attempts: list[tuple[int | None, int | None]] = []
+        if price_cap:
+            attempts.append((lo_rub, price_cap))
+            attempts.append((None, price_cap))
+        attempts.append((None, None))
+        for _lo, _cap in attempts:
+            kw: dict = {}
+            if _cap is not None:
+                kw["price_max_u"] = int(_cap) * 100
+            if _lo:
+                kw["price_min_u"] = int(_lo) * 100
+            cached = store.cache_get_any(
+                "search_cache", "query_hash",
+                wb_api.cache_key(search_q, **kw))
+            if cached:
+                break
         if cached:
             products, src_ts = cached[1].get("products", []), cached[0]
         else:
             await _edit(f"😕 WB сейчас недоступна ({e}). Куки обновляются — "
                         "повтори запрос через 1–2 минуты.")
             return
-    rows = [norm_product(p) for p in products if p.get("id") and p.get("salePriceU")]
-    if rows and not any(_search_relevant(search_q, r["name"]) for r in rows):
+    rows = _norm_rows(products)
+    rel = _rel(rows)
+    if rows and not rel:
         # WB вернул мусор (1 нерелевантный товар из кэша/выдачи) — пробуем
         # живой запрос в обход кэша, затем честный отказ.
         try:
-            products, src_ts = await wb_api.search(search_q, force=True)
-            rows = [norm_product(p) for p in products
-                    if p.get("id") and p.get("salePriceU")]
+            products, src_ts = await _wb_fetch(force=True)
+            rows = _norm_rows(products)
+            rel = _rel(rows)
+        except wb_api.WbError:
+            pass
+    if price_cap and lo_rub and not rel:
+        # 23.12.2026 (wave F7): в полосе 20–100% бюджета пусто (товар дешевле
+        # полосы, напр. «чехол до 15000») — ищем по всему бюджету.
+        try:
+            products, src_ts = await _wb_fetch(with_floor=False)
+            rows = _norm_rows(products)
+            rel = _rel(rows)
         except wb_api.WbError:
             pass
     n_all = len(rows)
     if rows:
         # 22.12.2026 (wave F3): вердикт релевантности ДО рендера топов —
         # мусор не показываем, только отказ с уточнением.
-        rel = [r for r in rows if _search_relevant(search_q, r["name"])]
         if not rel:
             sample = rows[0]["name"][:60]
             await _edit(
@@ -1290,7 +1359,9 @@ async def scenario_search(message: Message, query: str) -> None:
         if price_cap:
             head += f"\n💰 Бюджет: до {money(price_cap * 100)}"
         head += "\nКросс-сравнение по 4 площадкам — пришли ссылку или карточку."
-        lines = [head, f"<b>💸 Топ-5 по цене</b>"]
+        # 23.12.2026 (wave F7): в бюджете — честная подпись «в бюджете»
+        price_title = "💸 Топ-5 по цене" + (" в бюджете" if price_cap else "")
+        lines = [head, f"<b>{price_title}</b>"]
         for r in by_price:
             lines.append(_row_line(r))
         if by_rating:
@@ -1314,7 +1385,8 @@ async def scenario_search(message: Message, query: str) -> None:
     # пуст — отказ выше, до search_verdict дело не доходит.
     drift = bool(_search_stems(search_q)) and len(rel) < n_all
     combined = list({r["nm"]: r for r in by_price + by_rating}.values())
-    vtext = await verdict.search_verdict(search_q, combined, mismatch=drift)
+    vtext = await verdict.search_verdict(search_q, combined, mismatch=drift,
+                                         price_cap=price_cap)
     await _edit(_render(md_safe(vtext)),
                 parse_mode=ParseMode.HTML, disable_web_page_preview=True)
 
@@ -2617,7 +2689,8 @@ def _compare_kb(offers: list[dict], best: dict | None,
                 source_label: str = "", src_key: str = "",
                 share_cb: str | None = None,
                 fb_id: int | None = None,
-                recompute_cb: str | None = None) -> InlineKeyboardMarkup | None:
+                recompute_cb: str | None = None,
+                url_map: dict[str, str] | None = None) -> InlineKeyboardMarkup | None:
     """Кнопки ПОД ПОСЛЕДНИМ ПОСТОМ сценария (сообщение сравнения): следить
     за ценой исходной карточки + поделиться выгодой + купить на площадке
     лучшего предложения и на следующей дешёвой площадке (решение владельца
@@ -2655,16 +2728,46 @@ def _compare_kb(offers: list[dict], best: dict | None,
         u = o.get("url") or ""
         if src_key and o.get("platform") == src_key and source_url:
             u = source_url
+        if url_map and u in url_map:
+            u = url_map[u]
         if u:
             rows.append([InlineKeyboardButton(
                 text=f"🛒 Купить на {o['label']}", url=u)])
     if not buys and source_url:
+        u = (url_map or {}).get(source_url) or source_url
         rows.append([InlineKeyboardButton(
-            text=f"🛒 Купить на {source_label}", url=source_url)])
+            text=f"🛒 Купить на {source_label}", url=u)])
     if recompute_cb:
         rows.append([InlineKeyboardButton(text="🔄 Пересчитать",
                                           callback_data=recompute_cb)])
     return InlineKeyboardMarkup(inline_keyboard=rows) if rows else None
+
+
+async def _ym_link(url: str, title: str = "",
+                   log_event: bool = False) -> tuple[str, str]:
+    """23.12.2026: (href, маркировка рекламы) Яндекс Маркета или исходный URL.
+
+    Реферальная ссылка API Дистрибуции (ym_partner): ведёт на ТУ ЖЕ карточку
+    Маркета с атрибуцией clid/erid. Выключено флагом YM_PARTNER_ENABLED; при
+    ошибке/429/таймауте — исходный URL без маркировки (бот не падает).
+    Маркировка «Реклама. ООО «Яндекс Маркет», ИНН 9704254424» обязательна
+    рядом со ссылкой (закон о рекламе); награду покупателю не показываем.
+    """
+    url = (url or "").strip()
+    if not url or not ym_partner.enabled() or not ym_partner.is_market_url(url):
+        return url, ""
+    try:
+        rec = await ym_partner.partner_for(url, title)
+    except Exception:
+        rec = None
+    if not rec or not rec.get("url"):
+        return url, ""
+    if log_event:
+        try:
+            store.event_log(None, "partner_link_replaced", platform="yandex")
+        except Exception:
+            pass
+    return rec["url"], (rec.get("ad_mark") or ym_partner.ad_mark())
 
 
 async def _partner_link(o: dict, title: str, log_event: bool = False,
@@ -2678,14 +2781,22 @@ async def _partner_link(o: dict, title: str, log_event: bool = False,
     Цену сравнения не меняем. Награду покупателю не показываем; legal_text
     маркировки «Реклама» — требование закона, а не раскрытие дохода.
     platform — площадка родительского оффера: у элементов top её нет в словаре.
+
+    23.12.2026: Яндекс Маркет — отдельный канал (ym_partner): API оборачивает
+    ровно переданный URL карточки (подмены товара нет), поэтому флаги оффера
+    не блокируют атрибуцию; маркировка обязательна всегда.
     """
     url = (o or {}).get("url") or ""
-    if not url or o.get("is_source") or o.get("mismatch") \
+    if not url:
+        return url, ""
+    unit = o if o.get("platform") else dict(o, platform=platform)
+    if (unit.get("platform") or "").lower() == "yandex":
+        return await _ym_link(url, title, log_event=log_event)
+    if o.get("is_source") or o.get("mismatch") \
             or o.get("unverified") or o.get("suspicious"):
         return url, ""
     if not takprodam.enabled():
         return url, ""
-    unit = o if o.get("platform") else dict(o, platform=platform)
     try:
         p = await takprodam.partner_for(unit, title)
     except Exception:
@@ -2905,6 +3016,7 @@ async def _send_compare(message, name: str,
             + " — сравнение по остальным площадкам." + _stale_note)
     best: dict | None = None
     eff_best: dict | None = None  # для кнопок: дубликат из карточки тоже кандидат
+    ym_map: dict[str, str] = {}  # исходный URL Яндекс Маркета → реферальный
     t_verdict = time.monotonic()
     if offers:
         # 17.12.2026: аномалии по своей накопленной истории цен (считаем до
@@ -3051,6 +3163,34 @@ async def _send_compare(message, name: str,
             eff_best = {"label": (own_dup or {}).get("label") or src_label,
                         "platform": src_key or "", "price_u": int(own_p),
                         "url": source_url or "", "own_dup": True}
+        # 23.12.2026: реферальные ссылки Яндекс Маркета (ym_partner) — заранее
+        # и параллельно (в пределах лимита API кэш уже тёплый), чтобы цикл
+        # рендера и кнопки «Купить» получили короткие ссылки с атрибуцией;
+        # при ошибке/выключенном флаге остаётся исходный URL.
+        if ym_partner.enabled():
+            _ym_urls: list[str] = []
+            for _o in offers:
+                if (_o.get("platform") or "").lower() != "yandex":
+                    continue
+                _u = _o.get("url") or ""
+                if src_key == "yandex" and _o.get("is_source") and source_url:
+                    _u = source_url
+                if _u and _u not in _ym_urls:
+                    _ym_urls.append(_u)
+                for _t in (_o.get("top") or []):
+                    _tu = (_t or {}).get("url") or ""
+                    if _tu and _tu not in _ym_urls:
+                        _ym_urls.append(_tu)
+            if src_key == "yandex" and source_url \
+                    and source_url not in _ym_urls:
+                _ym_urls.append(source_url)
+            if _ym_urls:
+                _ym_res = await asyncio.gather(
+                    *[_ym_link(u, name) for u in _ym_urls],
+                    return_exceptions=True)
+                for _u, _r in zip(_ym_urls, _ym_res):
+                    if isinstance(_r, tuple) and len(_r) == 2 and _r[0]:
+                        ym_map[_u] = _r[0]
         head.append("Где дешевле (топ по похожим; 🏆 — лучший без флага):")
         av_small = verdict.avito_small_saving(best, source_price_u)
         for o in offers:
@@ -3168,7 +3308,7 @@ async def _send_compare(message, name: str,
     # (жалоба владельца 12.12.2026).
     kb = _compare_kb(offers, rec_offer, watch_cb, source_url or "",
                      src_label, src_key, share_cb=share_cb, fb_id=fb_id,
-                     recompute_cb=f"cmp:{rec_tok}")
+                     recompute_cb=f"cmp:{rec_tok}", url_map=ym_map)
     await message.answer("\n".join(head), parse_mode=ParseMode.HTML,
                          disable_web_page_preview=True, reply_markup=kb)
     store.event_log(uid, "compare", platform=src_key)
@@ -4401,6 +4541,16 @@ async def watch_loop(bot: Bot) -> None:
                                      mult))
             base = w["base_price_u"] or price_u
             pct = _sub_threshold_pct(w["user_id"], w.get("drop_pct"))
+            # 23.12.2026: ссылка уведомления — реферальная (ym_partner) с
+            # маркировкой рекламы; при ошибке API — исходный URL.
+            ym_href, ym_ad = await _ym_link(w["url"],
+                                            it.get("title") or "Товар",
+                                            log_event=True)
+            _ym_mark = f"\n<i>{esc(ym_ad)}</i>" if ym_ad else ""
+            _ym_kb = InlineKeyboardMarkup(inline_keyboard=[[
+                InlineKeyboardButton(
+                    text="🛒 Открыть на Яндекс Маркете",
+                    url=ym_href or w["url"])]])
             if _watch_should_notify(price_u, base, pct):
                 diff = round((1 - price_u / base) * 100)
                 _watch_batch_put(pending, w["user_id"],
@@ -4408,21 +4558,15 @@ async def watch_loop(bot: Bot) -> None:
                     f"(порог {_fmt_pct(pct)}%)!\n"
                     f"{esc((it.get('title') or 'Товар')[:60])}\n"
                     f"Было (твоя база): {money(base)} → стало: "
-                    f"<b>{money(price_u)}</b>",
-                    InlineKeyboardMarkup(inline_keyboard=[[
-                        InlineKeyboardButton(
-                            text="🛒 Открыть на Яндекс Маркете",
-                            url=w["url"])]]))
+                    f"<b>{money(price_u)}</b>{_ym_mark}",
+                    _ym_kb)
             if _target_hit(w, price_u):
                 _watch_batch_put(pending, w["user_id"],
                     f"🎯 Цель достигнута на Яндекс Маркете: "
                     f"{money(price_u)} (цель "
                     f"{money(w.get('target_price_u'))})!\n"
-                    f"{esc((it.get('title') or 'Товар')[:60])}",
-                    InlineKeyboardMarkup(inline_keyboard=[[
-                        InlineKeyboardButton(
-                            text="🛒 Открыть на Яндекс Маркете",
-                            url=w["url"])]]))
+                    f"{esc((it.get('title') or 'Товар')[:60])}{_ym_mark}",
+                    _ym_kb)
             store.yandex_watch_update(w["user_id"], w["item_id"], price_u)
 
         async def _run_platform(platform: str, items: list, fetch) -> None:

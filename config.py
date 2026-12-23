@@ -178,6 +178,30 @@ TAKPRODAM_SUBID_PREFIX = os.getenv("TAKPRODAM_SUBID_PREFIX", "kupl")
 # Маркировка рекламы, если в оффере нет legal_text (закон, не раскрытие дохода)
 TAKPRODAM_AD_MARK = os.getenv("TAKPRODAM_AD_MARK", "Реклама")
 
+# --- Яндекс Маркет: реферальная программа (API v3 affiliate; 23.12.2026) ---
+# Ссылки Маркета с атрибуцией (clid) + маркировка рекламы (ERID) + заказы.
+# Кабинет: distribution.yandex.ru (договор заключён). OAuth-ключ со scope
+# market_referral:api выдаётся на oauth.yandex.ru и живёт только в .env.
+# Выключено по умолчанию: включается владельцем (YM_PARTNER_ENABLED=1).
+YM_PARTNER_ENABLED = os.getenv("YM_PARTNER_ENABLED", "0") == "1"
+YM_PARTNER_TOKEN = os.getenv("YM_PARTNER_TOKEN", "")
+# CLID типа «Партнёрские ссылки» из кабинета Дистрибуции; 0 = не задан
+YM_PARTNER_CLID = int(os.getenv("YM_PARTNER_CLID", "0") or 0)
+# Токен ERID креатива (POST /marking, ОРД Яндекса); без него не подменяем
+YM_PARTNER_ERID = os.getenv("YM_PARTNER_ERID", "")
+YM_PARTNER_BASE = os.getenv("YM_PARTNER_BASE",
+                            "https://api.content.market.yandex.ru/v3/affiliate")
+YM_PARTNER_TIMEOUT = float(os.getenv("YM_PARTNER_TIMEOUT", "10"))
+YM_PARTNER_TTL = int(os.getenv("YM_PARTNER_TTL", "604800"))
+# isUseDiscount=1 отдаёт часть вознаграждения покупателю скидкой (по умолчанию 0)
+YM_PARTNER_USE_DISCOUNT = os.getenv("YM_PARTNER_USE_DISCOUNT", "0") == "1"
+# Необязательный VID для отдельной аналитики ссылок в кабинете
+YM_PARTNER_VID = os.getenv("YM_PARTNER_VID", "")
+YM_PARTNER_ALERT_GAP_S = int(os.getenv("YM_PARTNER_ALERT_GAP_S", "1800"))
+YM_PARTNER_AD_MARK = os.getenv(
+    "YM_PARTNER_AD_MARK",
+    "Реклама. ООО «Яндекс Маркет», ИНН 9704254424")
+
 # TTL куки-токена (фактическая жизнь 25–35 мин; берём консервативно)
 TOKEN_TTL_SEC = int(os.getenv("TOKEN_TTL_SEC", "1200"))
 # Как часто демон переснимает/продлевает куки

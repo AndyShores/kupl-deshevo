@@ -208,19 +208,45 @@ def _normalize_price(p: dict) -> dict:
 
 # ---------------- поиск ----------------
 
-async def search(query: str, force: bool = False) -> tuple[list[dict], float | None]:
+def cache_key(query: str, price_min_u: int | None = None,
+              price_max_u: int | None = None) -> str:
+    """Ключ кэша поиска: запрос + ценовой диапазон (копейки).
+
+    23.12.2026: выдача WB с priceU-фильтром другая — диапазон входит в ключ,
+    чтобы «наушники до 15000» и «наушники» не смешивались в кэше.
+    """
+    price_tag = ""
+    if price_min_u is not None or price_max_u is not None:
+        price_tag = f"|p{int(price_min_u or 0)}-{int(price_max_u or 0)}"
+    return hashlib.md5((query.strip().lower() + price_tag).encode("utf-8")).hexdigest()
+
+
+async def search(query: str, force: bool = False,
+                 price_min_u: int | None = None,
+                 price_max_u: int | None = None) -> tuple[list[dict], float | None]:
     """Топ релевантных товаров. Возвращает (товары, ts_источника|None).
 
     ts=None → данные живые; ts — отдаём из кеша («данные от ЧЧ:ММ»).
     Кеш-провал при живом токene бросает WbError.
+
+    23.12.2026: price_min_u/price_max_u (копейки) → серверный фильтр WB
+    priceU=<min>;<max>. Проверено живьём: sort=popular без диапазона отдаёт
+    в основном копеечные реплики («наушники» — 418–15 233 ₽, медиана 1 665 ₽),
+    а priceU=300000;1500000 — товары 3 000–14 165 ₽ (Sven, JBL, AKG, Huawei).
     """
-    qh = hashlib.md5(query.strip().lower().encode("utf-8")).hexdigest()
+    qh = cache_key(query, price_min_u, price_max_u)
     if not force:
         hit = store.cache_get("search_cache", "query_hash", qh, config.SEARCH_TTL)
         if hit:
             return hit[1].get("products", []), hit[0]
+    price_q = ""
+    if price_min_u is not None or price_max_u is not None:
+        _lo = int(price_min_u or 0)
+        _hi = int(price_max_u) if price_max_u is not None else 10 ** 12
+        price_q = f"&priceU={_lo};{_hi}"
     url = "/__internal/u-search/exactmatch/ru/common/v4/search?" + _q(
-        f"page=1&query={quote(query.strip())}&resultset=catalog&sort=popular")
+        f"page=1&query={quote(query.strip())}&resultset=catalog&sort=popular"
+        f"{price_q}")
     # сервер иногда отдаёт урезанный вариант (1 товар) — до 2 повторов
     products: list = []
     for attempt in range(3):

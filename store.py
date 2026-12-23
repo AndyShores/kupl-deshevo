@@ -138,6 +138,12 @@ CREATE TABLE IF NOT EXISTS takprodam_cache(
     ts REAL NOT NULL,
     payload_json TEXT
 );
+-- 23.12.2026: кэш реферальных ссылок Яндекс Маркета (ym_partner.py).
+CREATE TABLE IF NOT EXISTS ym_partner_cache(
+    key TEXT PRIMARY KEY,
+    ts REAL NOT NULL,
+    payload_json TEXT
+);
 -- 17.12.2026: семантический слой — кэш структурированных карточек товара
 -- (semantic.py), память решений «тот же товар/другой» (в т.ч. ручные метки
 -- владельца) и накопленная история цен по товару/площадке.
@@ -2276,7 +2282,8 @@ def prune_caches(keep_days: int | None = None) -> int:
         "reviews_cache", "ozon_card_cache", "ozon_sellers_cache",
         "ozon_reviews_cache", "ozon_search_cache", "avito_item_cache",
         "avito_search_cache", "yandex_item_cache", "yandex_search_cache",
-        "takprodam_cache", "offers_cache", "match_cache", "platform_metrics")
+        "takprodam_cache", "ym_partner_cache", "offers_cache", "match_cache",
+        "platform_metrics")
     total = 0
     try:
         con = db()

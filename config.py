@@ -224,11 +224,12 @@ SEARCH_BUDGET_FLOOR_MIN_CAP = int(os.getenv("SEARCH_BUDGET_FLOOR_MIN_CAP", "1000
 # qwen4-bel-iq3), и так по кругу до общего дедлайна. Ответы qwen4 по возможности
 # проверяет и правит fevm. Всё переопределяется через .env.
 LLM_BASE_URL = os.getenv("LLM_BASE_URL", "http://192.168.1.74:8081/v1")
-LLM_MODEL = os.getenv("LLM_MODEL", "qwen4-bel-scout")
+# 23.12.2026 (вечер, владелец): алиас на .77 тоже qwen4-bel-iq3 (старый
+# qwen4-bel-scout удалён — 404). На .74 и .77 одна модель, разные base_url.
+LLM_MODEL = os.getenv("LLM_MODEL", "qwen4-bel-iq3")
 # 23.12.2026 (владелец): скауты переехали на .77 (2× RTX 4070, роутер 8081,
 # bel-slot-gate 18001, слоты 8097/8098), на .74 остались только V100 (tesla:
-# ревьюеры и кодеры, qwen4-bel-iq3). Отдельный base_url для scout, иначе
-# .74-роутер отвечает 404 «unknown model: qwen4-bel-scout».
+# qwen4-bel-iq3). Отдельный base_url для scout, иначе .74-роутер не тот пул.
 SCOUT_BASE_URL = os.getenv("SCOUT_BASE_URL", "http://192.168.1.77:8081/v1")
 GPT_API_KEY = os.getenv("GPT_API_KEY", "")
 LLM_TIMEOUT = float(os.getenv("LLM_TIMEOUT", "120"))

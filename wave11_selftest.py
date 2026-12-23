@@ -34,9 +34,11 @@ check("LLM: цепочка по умолчанию fevm,scout,tesla",
       config.LLM_CHAIN, ["fevm", "scout", "tesla"])
 check("LLM: endpoint fevm ведёт на qwen3.8",
       config.LLM_ENDPOINTS["fevm"]["model"].startswith("qwen3.8"), True)
+# 23.12.2026 (вечер): старый алиас qwen4-bel-scout на .77 удалён (404) —
+# оба роутера 8081 (.77 и .74) отдают qwen4-bel-iq3.
 check("LLM: scout/tesla — алиасы роутера 8081",
       (config.LLM_ENDPOINTS["scout"]["model"], config.LLM_ENDPOINTS["tesla"]["model"]),
-      ("qwen4-bel-scout", "qwen4-bel-iq3"))
+      ("qwen4-bel-iq3", "qwen4-bel-iq3"))
 check("LLM: fevm-проверка включена и просит убрать иероглифы",
       ("иероглифы" in verdict.REVIEW_SYS_PROMPT), True)
 check("LLM: служебные теги чистятся",

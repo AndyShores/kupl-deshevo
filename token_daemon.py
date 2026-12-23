@@ -50,22 +50,46 @@ def write_pid() -> None:
     PID_FILE.write_text(str(os.getpid()), encoding="ascii")
 
 
-def _kill_edge_tree() -> None:
-    """Закрыть свой Edge по edge.pid (taskkill /T — все дочерние)."""
+def _pid_cmdline(pid: int) -> str:
+    """Командная строка процесса Linux (пусто, если процесса нет)."""
     try:
-        pid = int(EDGE_PID_FILE.read_text(encoding="ascii").strip())
+        raw = Path(f"/proc/{pid}/cmdline").read_bytes()
+    except OSError:
+        return ""
+    return raw.replace(b"\x00", b" ").decode("utf-8", "replace")
+
+
+def _kill_edge_tree() -> None:
+    """Закрыть свой Edge по edge.pid (taskkill /T — все дочерние).
+
+    23.12.2026: pid-файл переживает пересоздание контейнера, а PID в новом
+    контейнере может достаться другому процессу (в т.ч. самому демону —
+    он убивал себя через kill -9 и молчал 5 часов, токен протухал). На
+    Linux сначала проверяем, что PID из файла — это chromium с нашим
+    профилем, и дополнительно бьём pkill по маркеру профиля.
+    """
+    try:
+        raw = EDGE_PID_FILE.read_text(encoding="ascii").strip()
+        pid = int(raw) if raw else 0
     except (OSError, ValueError):
-        return
+        pid = 0
+    marker = str(config.EDGE_PROFILE_DIR)
     try:
         if os.name == "nt":
-            subprocess.run(["taskkill.exe", "/PID", str(pid), "/T", "/F"],
-                           capture_output=True, timeout=15)
+            if pid > 0 and pid != os.getpid():
+                subprocess.run(["taskkill.exe", "/PID", str(pid), "/T", "/F"],
+                               capture_output=True, timeout=15)
         else:
-            # Linux (докер на srv): сначала дочерние, затем сам процесс
-            subprocess.run(["pkill", "-9", "-P", str(pid)],
-                           capture_output=True, timeout=15)
-            subprocess.run(["kill", "-9", str(pid)], capture_output=True,
-                           timeout=15)
+            try:
+                subprocess.run(["pkill", "-9", "-f", marker],
+                               capture_output=True, timeout=15)
+            except Exception as e:
+                log.warning("pkill edge по профилю: %s", e)
+            cmd = _pid_cmdline(pid) if pid > 0 and pid != os.getpid() else ""
+            if marker in cmd and ("chromium" in cmd or "chrome" in cmd
+                                  or "edge" in cmd.lower()):
+                subprocess.run(["kill", "-9", str(pid)], capture_output=True,
+                               timeout=15)
     except Exception as e:
         log.warning("taskkill edge failed: %s", e)
     EDGE_PID_FILE.unlink(missing_ok=True)

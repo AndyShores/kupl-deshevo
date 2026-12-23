@@ -22,6 +22,7 @@ import re
 import subprocess
 import sys
 import time
+from pathlib import Path
 from urllib.parse import quote, urlsplit
 
 import aiohttp
@@ -75,10 +76,23 @@ def _kill_edge_tree() -> None:
                            capture_output=True, timeout=30)
         except Exception as e:
             log.warning("kill edge (profile) failed: %s", e)
+        # 23.12.2026: не бьём PID из pid-файла вслепую — после пересоздания
+        # контейнера он может принадлежать чужому процессу. Только chromium
+        # с нашим профилем relay.
         try:
             pid = int(EDGE_PID_FILE.read_text(encoding="ascii").strip())
-            subprocess.run(["kill", "-9", str(pid)], capture_output=True,
-                           timeout=15)
+            cmd = ""
+            if pid > 0 and pid != os.getpid():
+                try:
+                    cmd = Path(f"/proc/{pid}/cmdline").read_bytes() \
+                        .replace(b"\x00", b" ").decode("utf-8", "replace")
+                except OSError:
+                    cmd = ""
+            if "edge-relay-profile" in cmd and (
+                    "chromium" in cmd or "chrome" in cmd
+                    or "edge" in cmd.lower()):
+                subprocess.run(["kill", "-9", str(pid)], capture_output=True,
+                               timeout=15)
         except (OSError, ValueError):
             pass
     EDGE_PID_FILE.unlink(missing_ok=True)

@@ -1200,6 +1200,55 @@ def _no_reviews(r: dict) -> bool:
     return (r.get("feedbacks") or 0) < 10 or not (r.get("rating") or 0)
 
 
+async def _other_market_search(query: str, lo_rub: int | None,
+                               hi_rub: int | None) -> list[dict]:
+    """23.12.2026 (жалоба владельца): если WB не отдал выдачу — ищем по
+    Ozon и Яндекс Маркету, чтобы пользователь не оставался с ошибкой.
+    Возвращает [{platform,title,price_u,url}] в бюджете, дешевле первыми.
+    """
+    async def _fetch(platform: str, coro) -> tuple[str, list]:
+        try:
+            items = await asyncio.wait_for(coro, 25)
+            return platform, list(items or [])
+        except Exception as e:  # noqa: BLE001
+            log.info("fallback %s: %s", platform, type(e).__name__)
+            return platform, []
+
+    oz, ym = await asyncio.gather(
+        _fetch("ozon", ozon_api.search(query)),
+        _fetch("ym", yandex_api.search(query)))
+    rows: list[dict] = []
+    seen: set[str] = set()
+    for platform, items in (oz, ym):
+        for it in items:
+            title = str(it.get("title") or "").strip()
+            url = str(it.get("url") or "").strip()
+            try:
+                price_u = int(it.get("price_u") or 0)
+            except (TypeError, ValueError):
+                continue
+            if not title or not url or price_u <= 0:
+                continue
+            if not _search_relevant(query, title):
+                continue
+            key = title.lower()[:80]
+            if key in seen:
+                continue
+            seen.add(key)
+            rows.append({"platform": platform, "title": title,
+                         "price_u": price_u, "url": url})
+    if hi_rub:
+        hi_u = int(hi_rub) * 100
+        rows = [r for r in rows if r["price_u"] <= hi_u]
+    if lo_rub:
+        lo_u = int(lo_rub) * 100
+        band = [r for r in rows if r["price_u"] >= lo_u]
+        if band:
+            rows = band
+    rows.sort(key=lambda r: r["price_u"])
+    return rows
+
+
 async def scenario_search(message: Message, query: str) -> None:
     # 22.12.2026 (wave F1/F8): бюджет «до N» отделяем от запроса; статус —
     # честный: поиск по WB, кросс-сравнение по 4 площадкам — по ссылке/карточке.
@@ -1274,8 +1323,34 @@ async def scenario_search(message: Message, query: str) -> None:
         if cached:
             products, src_ts = cached[1].get("products", []), cached[0]
         else:
-            await _edit(f"😕 WB сейчас недоступна ({e}). Куки обновляются — "
-                        "повтори запрос через 1–2 минуты.")
+            # 23.12.2026: технические подробности — только в лог; пользователю
+            # показываем реальные предложения Ozon/Яндекс Маркета, а если и там
+            # пусто — короткий человеческий текст без «демон не отдал пару».
+            log.warning("WB-поиск недоступен: %s", e)
+            try:
+                other = await _other_market_search(search_q, lo_rub, hi_rub)
+            except Exception as ex:  # noqa: BLE001
+                log.info("fallback search: %s", type(ex).__name__)
+                other = []
+            if not other:
+                await _edit("😔 Не получилось получить цены прямо сейчас. "
+                            "Попробуй ещё раз через пару минут или пришли "
+                            "ссылку на товар — сравню цены по площадкам.")
+                return
+            labels = {"ozon": "Ozon", "ym": "Яндекс Маркет"}
+            head = "🔎 Поиск по площадкам"
+            if price_cap:
+                head += f"\n💰 Бюджет: до {money(price_cap * 100)}"
+            lines = [head, "<b>💸 Топ-5 по цене</b>"]
+            for r in other[:5]:
+                label = (f"{labels.get(r['platform'], r['platform'])} — "
+                         f"{esc(_short(r['title'], 64))}")
+                lines.append(f"<a href=\"{esc(r['url'])}\">{label}</a> | "
+                             f"{money(r['price_u'])}")
+            lines.append("\nКросс-сравнение по 4 площадкам — пришли ссылку "
+                         "или карточку.")
+            await _edit("\n".join(lines), parse_mode=ParseMode.HTML,
+                        disable_web_page_preview=True)
             return
     rows = _norm_rows(products)
     rel = _rel(rows)

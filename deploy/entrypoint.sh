@@ -17,12 +17,24 @@ fi
 # Stale X-замок после `docker restart` (тот же /tmp): Xvfb тогда молча не стартует
 # и релей не находит CDP. Чистим перед стартом (ещё никто не слушает :99).
 rm -f /tmp/.X99-lock /tmp/.X11-unix/X99 2>/dev/null || true
+# 23.12.2026: pid-файлы переживают пересоздание контейнера, а PID в новом
+# контейнере могут совпасть с чужими (token_daemon убил себя через stale
+# edge.pid=970 и пропал на 5 часов). На старте контейнера pid-файлы всегда
+# устаревшие — чистим до запуска процессов.
+rm -f /app/token_daemon.pid /app/edge.pid /app/relay.pid \
+      /app/edge-relay.pid /app/bot.pid 2>/dev/null || true
 Xvfb :99 -screen 0 1920x1080x24 >/dev/null 2>&1 &
 sleep 2
 
 python relay.py &
 sleep 1
-python token_daemon.py &
+# token_daemon — с автоперезапуском: без него протухает токен WB и поиск
+# перестаёт работать (23.12.2026, жалоба владельца).
+( while true; do
+    python token_daemon.py
+    echo "[entrypoint] token_daemon завершился (rc=$?), перезапуск через 5 с" >&2
+    sleep 5
+  done ) &
 sleep 3
 
 if [ "$KUPL_NO_BOT" = "1" ]; then

@@ -591,6 +591,10 @@ def main():
               in config.BOT_PROFILE_DESCRIPTION
               and "54-ФЗ" not in config.BOT_PROFILE_DESCRIPTION
               and "54-фз" not in config.BOT_PROFILE_DESCRIPTION)
+        check("профиль: Яндекс Маркет указан в имени и обоих описаниях",
+              "Яндекс Маркет" in config.BOT_PROFILE_NAME
+              and "Яндекс Маркет" in config.BOT_PROFILE_SHORT_DESCRIPTION
+              and "Яндекс Маркет" in config.BOT_PROFILE_DESCRIPTION)
 
         class _ProfileBot:
             def __init__(self, fail=None):

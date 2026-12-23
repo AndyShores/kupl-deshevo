@@ -1284,7 +1284,13 @@ async def scenario_search(message: Message, query: str) -> None:
                 f"{r['feedbacks']} отв.{mark}")
 
     def _render(verdict_html: str | None) -> str:
-        lines = [f"<b>💸 Топ-5 по цене</b>"]
+        # 23.12.2026: статус-сообщение переиспользуется правкой, поэтому
+        # бюджет и честная сноска перенесены в финальный текст выдачи.
+        head = "🔎 WB-поиск"
+        if price_cap:
+            head += f"\n💰 Бюджет: до {money(price_cap * 100)}"
+        head += "\nКросс-сравнение по 4 площадкам — пришли ссылку или карточку."
+        lines = [head, f"<b>💸 Топ-5 по цене</b>"]
         for r in by_price:
             lines.append(_row_line(r))
         if by_rating:
@@ -1309,7 +1315,7 @@ async def scenario_search(message: Message, query: str) -> None:
     drift = bool(_search_stems(search_q)) and len(rel) < n_all
     combined = list({r["nm"]: r for r in by_price + by_rating}.values())
     vtext = await verdict.search_verdict(search_q, combined, mismatch=drift)
-    await _edit(_render("🧭 <b>Что выбрать</b>\n" + md_safe(vtext)),
+    await _edit(_render(md_safe(vtext)),
                 parse_mode=ParseMode.HTML, disable_web_page_preview=True)
 
 

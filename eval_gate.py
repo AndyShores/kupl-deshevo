@@ -263,13 +263,43 @@ def _card_allowed(r, items_map):
     return "\n".join(parts)
 
 
-def compute_metrics(rows, corpus_map=None, items_map=None, live=None):
+_PLAT_CANON = {"wb": "wb", "oz": "ozon", "ozon": "ozon",
+               "ym": "ym", "yandex": "ym"}
+
+
+def norm_platform(p: str) -> str:
+    """Канон площадки: yandex→ym, oz→ozon (23.12.2026: ключи корпуса
+    собраны как ym, а живые прогоны/карточки местами пишут yandex)."""
+    s = (p or "").strip().lower()
+    return _PLAT_CANON.get(s, s)
+
+
+def norm_key(key: str) -> str:
+    parts = str(key or "").split("|")
+    if len(parts) > 1:
+        parts[1] = norm_platform(parts[1])
+    return "|".join(parts)
+
+
+def _norm_corpus_map(corpus_map: dict) -> dict:
+    out = {}
+    for k, v in (corpus_map or {}).items():
+        out[norm_key(k)] = v
+    return out
+
+
+def compute_metrics(rows, corpus_map=None, items_map=None, live=None,
+                    legacy_no_card: bool = False):
     """Метрики прогона + (P2) скорость/продуктовые/виральные метрики.
 
     live — снимок store.analytics_overview() (необязателен): продуктовые
     метрики добавляются в отчёт как product_* и не ломают baseline-гейт.
+    legacy_no_card — старые golden-строки без trace.card (23.12.2026):
+    иноязычные слова из карточки без снимка карточки не отличить от
+    артефакта, поэтому такие строки идут в artifact_unscored, а не в
+    artifact; отказ без trace.reject считается текстовым (reject_text_only).
     """
-    corpus_map = corpus_map or {}
+    corpus_map = _norm_corpus_map(corpus_map or {})
     items_map = items_map or {}
     m = Counter()
     compare_rows = 0
@@ -283,7 +313,12 @@ def compute_metrics(rows, corpus_map=None, items_map=None, live=None):
         if not r.get("ok"):
             m["err_rows"] += 1
         k = _kind(r, txt)
-        want = (corpus_map.get(r.get("key")) or {}).get("kind_expected")
+        cit = corpus_map.get(norm_key(r.get("key")))
+        want = (cit or {}).get("kind_expected")
+        if want in ("product", "accessory", "replica"):
+            m["rows_labeled"] += 1
+        else:
+            m["rows_unlabeled"] += 1
         if want == "accessory":
             exp_acc += 1
         if k == "CARD_FAIL":
@@ -301,6 +336,10 @@ def compute_metrics(rows, corpus_map=None, items_map=None, live=None):
             src = rej.get("source") if isinstance(rej, dict) else None
             if src in ("rule", "semantic", "both"):
                 m["reject_" + src] += 1
+            elif legacy_no_card and not (isinstance(rej, dict) and rej):
+                # старый golden без trace: источник отказа не записан,
+                # но текст отказа однозначен — не «нет причины»
+                m["reject_text_only"] += 1
             else:
                 m["reject_missing_reason"] += 1
         if any(p in txt for p in INFRA_PATS):
@@ -342,7 +381,16 @@ def compute_metrics(rows, corpus_map=None, items_map=None, live=None):
                 allowed += "\n" + extra
             iv = _strip_tags(reps[idx].get("text") or "").split(
                 "О товаре", 1)[-1].strip()
-            if verdict._has_artifacts(iv, allowed_text=allowed):
+            tr_c = r.get("trace") if isinstance(r.get("trace"), dict) else {}
+            card_c = r.get("card") or tr_c.get("card") or {}
+            has_card = isinstance(card_c, dict) and any(
+                card_c.get(f) for f in ("title", "brand", "params", "reviews"))
+            bad_iv = verdict._has_artifacts(iv, allowed_text=allowed)
+            if legacy_no_card and not has_card:
+                m["artifact_unscored"] += 1
+                if bad_iv:
+                    m["artifact_provisional"] += 1
+            elif bad_iv:
                 m["artifact"] += 1
             if _has_trunc(iv):
                 m["trunc"] += 1

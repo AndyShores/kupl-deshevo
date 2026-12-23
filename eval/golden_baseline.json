@@ -1,17 +1,23 @@
 {
  "rows": 400,
- "compare": 373,
- "artifact": 65,
+ "rows_labeled": 400,
+ "compare": 374,
+ "artifact_unscored": 392,
+ "artifact_provisional": 65,
  "accessory_reject": 17,
- "reject_missing_reason": 17,
+ "reject_text_only": 17,
  "false_accessory_reject": 2,
  "accessory_leak": 2,
- "artifact_rate": 0.1743,
+ "artifact_rate": 0.0,
  "cjk_rate": 0.0,
  "trunc_rate": 0.0,
  "source_flag_rate": 0.0,
  "infra_fail_rate": 0.0,
  "false_accessory_rate": 0.005,
  "accessory_leak_rate": 0.1176,
- "_note": "baseline golden (h, 21.12.2026): правила+метрики; регрессия = рост GATE_KEYS"
+ "p50_ms": 0.0,
+ "p90_ms": 0.0,
+ "slow_share": 0.0,
+ "speed_n": 0,
+ "_note": "baseline golden (23.12.2026): 495 корпус (45 новых меток product из результатов h), 400 строк h без trace.card -> artifact_unscored/artifact_provisional; reject_text_only вместо miss; регрессия = рост GATE_KEYS"
 }

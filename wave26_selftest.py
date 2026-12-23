@@ -105,6 +105,45 @@ check("W10 generic-кандидат — False",
       cross._similar("Наушники Sony WH-1000XM5",
                      "Наушники Sony беспроводные") is False)
 
+# --- W8: измерительный контур golden (23.12.2026) ---
+import eval_gate  # noqa: E402
+
+check("W8 norm_key yandex→ym",
+      eval_gate.norm_key("item|yandex|tv|1") == "item|ym|tv|1")
+check("W8 norm_key ozon не меняется",
+      eval_gate.norm_key("item|ozon|tv|1") == "item|ozon|tv|1")
+
+_txt = "🔀 Где дешевле\n📋 <b>О товаре</b>\nОтличный товар recognized бренд"
+_row_nc = {"key": "item|yandex|k1|1", "ok": True, "input": "",
+           "replies": [{"text": _txt}]}
+_m = eval_gate.compute_metrics(
+    [_row_nc], {"item|ym|k1|1": {"kind_expected": "product"}}, {},
+    legacy_no_card=True)
+check("W8 yandex↔ym: строка размечена", _m.get("rows_labeled") == 1,
+      _m.get("rows_labeled"))
+check("W8 legacy без карточки: artifact=0, unscored=1, prov=1",
+      (_m.get("artifact", 0), _m.get("artifact_unscored"),
+       _m.get("artifact_provisional")) == (0, 1, 1), _m)
+_mc = eval_gate.compute_metrics(
+    [dict(_row_nc, trace={"card": {"title": "Проектор", "params": "recognized"}})],
+    {"item|ym|k1|1": {"kind_expected": "product"}}, {}, legacy_no_card=True)
+check("W8 со снимком карточки: слово из карточки не артефакт",
+      _mc.get("artifact", 0) == 0, _mc)
+_mc2 = eval_gate.compute_metrics(
+    [dict(_row_nc, trace={"card": {"title": "Проектор", "params": "HD"}})],
+    {"item|ym|k1|1": {"kind_expected": "product"}}, {}, legacy_no_card=True)
+check("W8 со снимком карточки: чужое слово — артефакт",
+      _mc2.get("artifact", 0) == 1, _mc2)
+
+_rej = {"key": "item|ym|k2|1", "ok": True, "input": "",
+        "replies": [{"text": "🚫 «Ремешок» — это не сам товар (аксессуар)"}]}
+_mr = eval_gate.compute_metrics(
+    [_rej], {"item|ym|k2|1": {"kind_expected": "accessory"}}, {},
+    legacy_no_card=True)
+check("W8 legacy-отказ без trace: reject_text_only=1, miss=0",
+      (_mr.get("reject_text_only"), _mr.get("reject_missing_reason", 0)) == (1, 0),
+      _mr)
+
 print("\nCHECKS=%d FAILS=%d" % (CHECKS, len(FAILS)))
 if FAILS:
     print("FAILED:", ", ".join(FAILS))

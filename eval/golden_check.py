@@ -63,9 +63,20 @@ def main() -> int:
 
     rows = [json.loads(l) for l in open(args.results, encoding="utf-8")
             if l.strip()]
-    cmap = {x["key"]: x for x in items}
-    imap = {r["key"]: {"title": r.get("title") or ""} for r in rows}
-    met = eval_gate.compute_metrics(rows, cmap, imap)
+    # 23.12.2026: ключи площадок в каноне (yandex→ym); старые golden-строки
+    # без trace.card → artifact_unscored вместо ложного artifact.
+    cmap = {eval_gate.norm_key(x["key"]): x for x in items}
+    imap = {}
+    for r in rows:
+        k = r["key"]
+        it = cmap.get(eval_gate.norm_key(k)) or {}
+        imap[k] = {"title": r.get("title") or it.get("title") or ""}
+    met = eval_gate.compute_metrics(rows, cmap, imap, legacy_no_card=True)
+    rkeys = {eval_gate.norm_key(r["key"]) for r in rows}
+    labeled = sum(1 for r in rows if eval_gate.norm_key(r["key"]) in cmap)
+    untested = sum(1 for k in cmap if k not in rkeys)
+    print("golden coverage: corpus=%d results=%d labeled=%d unlabeled=%d corpus_untested=%d" % (
+        len(items), len(rows), labeled, len(rows) - labeled, untested))
     base = json.load(open(args.baseline, encoding="utf-8"))
     fails = []
     for k in eval_gate.GATE_KEYS:
@@ -81,13 +92,16 @@ def main() -> int:
         if bad:
             fails.append(k)
             print("  GATE FAIL %s: baseline=%s new=%s" % (k, b, v))
-    print("golden metrics: rows=%d compare=%d artifact=%d trunc=%d "
-          "acc_reject=%d false_acc=%d acc_leak=%d rejects(rule=%d sem=%d both=%d miss=%d)" % (
+    print("golden metrics: rows=%d compare=%d artifact=%d unscored=%d prov=%d "
+          "trunc=%d acc_reject=%d false_acc=%d acc_leak=%d "
+          "rejects(rule=%d sem=%d both=%d text=%d miss=%d)" % (
               met.get("rows", 0), met.get("compare", 0), met.get("artifact", 0),
+              met.get("artifact_unscored", 0), met.get("artifact_provisional", 0),
               met.get("trunc", 0), met.get("accessory_reject", 0),
               met.get("false_accessory_reject", 0), met.get("accessory_leak", 0),
               met.get("reject_rule", 0), met.get("reject_semantic", 0),
-              met.get("reject_both", 0), met.get("reject_missing_reason", 0)))
+              met.get("reject_both", 0), met.get("reject_text_only", 0),
+              met.get("reject_missing_reason", 0)))
     rc = 0
     if errs or fails:
         rc = 1

@@ -1,6 +1,14 @@
 {
  "items": [
   {
+   "key": "item|ozon|actioncam|1",
+   "platform": "ozon",
+   "cat": "actioncam",
+   "title": "Экшн камера 5К и 4К на шлем водонепроницаемая со стабилизацией профессиональная",
+   "input": "https://www.ozon.ru/product/6057305833/",
+   "kind_expected": "product"
+  },
+  {
    "key": "item|ozon|airconditioner|1",
    "platform": "ozon",
    "cat": "airconditioner",
@@ -113,6 +121,14 @@
    "kind_expected": "product"
   },
   {
+   "key": "item|ozon|camera|1",
+   "platform": "ozon",
+   "cat": "camera",
+   "title": "Зеркальный фотоаппарат Canon EOS 2000D Kit EF-S 18-55 III",
+   "input": "https://www.ozon.ru/product/2358228709/",
+   "kind_expected": "product"
+  },
+  {
    "key": "item|ozon|candy|1",
    "platform": "ozon",
    "cat": "candy",
@@ -132,6 +148,14 @@
    "cat": "carholder",
    "title": "Держатель для телефона автомобильный в машину CRONER на присоске на стекло на панель",
    "kind_expected": "accessory"
+  },
+  {
+   "key": "item|ozon|carmats|1",
+   "platform": "ozon",
+   "cat": "carmats",
+   "title": "Коврики для автомобиля Хавал Джолион (2021-2026), коврики для автомобиля Haval Jolion 4WD",
+   "input": "https://www.ozon.ru/product/1041044283/",
+   "kind_expected": "product"
   },
   {
    "key": "item|ozon|carspray|1",
@@ -232,6 +256,14 @@
    "kind_expected": "product"
   },
   {
+   "key": "item|ozon|cufflinks|1",
+   "platform": "ozon",
+   "cat": "cufflinks",
+   "title": "Рубашка Cassa Marina Slim Fit",
+   "input": "https://www.ozon.ru/product/654927597/",
+   "kind_expected": "product"
+  },
+  {
    "key": "item|ozon|cutleryset|1",
    "platform": "ozon",
    "cat": "cutleryset",
@@ -243,6 +275,22 @@
    "platform": "ozon",
    "cat": "cuttingboard",
    "title": "Доска разделочная набор 2 шт. для кухни пластиковая",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ozon|dashcam|1",
+   "platform": "ozon",
+   "cat": "dashcam",
+   "title": "Видеорегистратор iBOX Alta Видеорегистратор автомобильный",
+   "input": "https://www.ozon.ru/product/5928436843/",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ozon|dehumidifier|1",
+   "platform": "ozon",
+   "cat": "dehumidifier",
+   "title": "Осушитель воздуха",
+   "input": "https://www.ozon.ru/product/5835127759/",
    "kind_expected": "product"
   },
   {
@@ -358,6 +406,14 @@
    "kind_expected": "product"
   },
   {
+   "key": "item|ozon|facecream|1",
+   "platform": "ozon",
+   "cat": "facecream",
+   "title": "AVENE Cicalfate+ Крем для лица восстанавливающий защитный, 40 мл",
+   "input": "https://www.ozon.ru/product/846588293/",
+   "kind_expected": "product"
+  },
+  {
    "key": "item|ozon|fertilizer|1",
    "platform": "ozon",
    "cat": "fertilizer",
@@ -379,10 +435,26 @@
    "kind_expected": "product"
   },
   {
+   "key": "item|ozon|foodprocessor|1",
+   "platform": "ozon",
+   "cat": "foodprocessor",
+   "title": "Weissgauff Погружной блендер WHB 510 Multi Cubix Pro 7 в 1: Кухонный комбайн, Блендер, Миксер, Измельчитель, Приготовление пюре, Нарезка кубиками, Вспениватель",
+   "input": "https://www.ozon.ru/product/6513976455/",
+   "kind_expected": "product"
+  },
+  {
    "key": "item|ozon|footcream|1",
    "platform": "ozon",
    "cat": "footcream",
    "title": "EVO/ЭВО Крем для ног с мочевиной 10% для очень сухой и потрескавшейся кожи стоп, 100 мл",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ozon|foundation|1",
+   "platform": "ozon",
+   "cat": "foundation",
+   "title": "Крем тональный CC LUXVISAGE Active complex SPF 10",
+   "input": "https://www.ozon.ru/product/1222427426/",
    "kind_expected": "product"
   },
   {
@@ -446,6 +518,14 @@
    "platform": "ozon",
    "cat": "hammer",
    "title": "Молоток слесарный 300 г VIRA",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ozon|hdd|1",
+   "platform": "ozon",
+   "cat": "hdd",
+   "title": "1 ТБ Внешний жесткий диск (1TB), Металл, черный",
+   "input": "https://www.ozon.ru/product/6534510651/",
    "kind_expected": "product"
   },
   {
@@ -530,6 +610,14 @@
    "platform": "ozon",
    "cat": "ketchup",
    "title": "Кетчуп Heinz томатный, 320 г",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ozon|kettle|1",
+   "platform": "ozon",
+   "cat": "kettle",
+   "title": "Weissgauff Электрический чайник WK 1500 Db Touch BodyCool, Объем 1,5 л, Диапазон температур от 40 до 100 °C, Двухстенная конструкция, Сенсорное управление с дис",
+   "input": "https://www.ozon.ru/product/1655505237/",
    "kind_expected": "product"
   },
   {
@@ -722,6 +810,14 @@
    "kind_expected": "product"
   },
   {
+   "key": "item|ozon|potty|1",
+   "platform": "ozon",
+   "cat": "potty",
+   "title": "Горшок детский анатомический ФОКСИК, цвет бежевый",
+   "input": "https://www.ozon.ru/product/2281430913/",
+   "kind_expected": "product"
+  },
+  {
    "key": "item|ozon|powder|1",
    "platform": "ozon",
    "cat": "powder",
@@ -733,6 +829,22 @@
    "platform": "ozon",
    "cat": "powerbank",
    "title": "Внешний аккумулятор COMMO NODE 10, с поддержкой беспроводной зарядки MagSafe Qi2 25Вт, 10000 мАч, Антрацитовый, Яндекс Фабрика",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ozon|projector|1",
+   "platform": "ozon",
+   "cat": "projector",
+   "title": "Проектор для фильмов, Bluetooth, Wi-Fi",
+   "input": "https://www.ozon.ru/product/6537736935/",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ozon|pulseoximeter|1",
+   "platform": "ozon",
+   "cat": "pulseoximeter",
+   "title": "Пульсоксиметр Армед YX303 медицинский на палец, профессиональный, для взрослых и детей, измеритель сатурации и пульса, на русском, с батарейками, пальчиковый, о",
+   "input": "https://www.ozon.ru/product/393944005/",
    "kind_expected": "product"
   },
   {
@@ -799,6 +911,14 @@
    "kind_expected": "product"
   },
   {
+   "key": "item|ozon|scarf|1",
+   "platform": "ozon",
+   "cat": "scarf",
+   "title": "Шарф длинный Kilarta Buna вязаный лёгкий однотонный стильный",
+   "input": "https://www.ozon.ru/product/6524943579/",
+   "kind_expected": "product"
+  },
+  {
    "key": "item|ozon|selfiestick|1",
    "platform": "ozon",
    "cat": "selfiestick",
@@ -834,6 +954,14 @@
    "kind_expected": "product"
   },
   {
+   "key": "item|ozon|smartwatch|1",
+   "platform": "ozon",
+   "cat": "smartwatch",
+   "title": "Xiaomi REDMI Smart Watch  6 Active Смарт часы, черные",
+   "input": "https://www.ozon.ru/product/5280077154/",
+   "kind_expected": "product"
+  },
+  {
    "key": "item|ozon|sneakers|1",
    "platform": "ozon",
    "cat": "sneakers",
@@ -862,6 +990,14 @@
    "kind_expected": "product"
   },
   {
+   "key": "item|ozon|soundbar|1",
+   "platform": "ozon",
+   "cat": "soundbar",
+   "title": "Саундбар 2.1 Tuvio TSBB02B, черный, Яндекс Фабрика",
+   "input": "https://www.ozon.ru/product/3733935187/",
+   "kind_expected": "product"
+  },
+  {
    "key": "item|ozon|speaker|1",
    "platform": "ozon",
    "cat": "speaker",
@@ -873,6 +1009,14 @@
    "platform": "ozon",
    "cat": "spicerack",
    "title": "Набор для глинтвейна подарочный, 3 вкуса / Подарок на Новый год 2027",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ozon|ssd|1",
+   "platform": "ozon",
+   "cat": "ssd",
+   "title": "Digma 512 ГБ Внутренний SSD-диск Mega M2 M.2 2280, PCIe 3.0 x4, NVMe, M.2, PCI-E 3.0 (DGSM3512GM23T)",
+   "input": "https://www.ozon.ru/product/987121145/",
    "kind_expected": "product"
   },
   {
@@ -908,6 +1052,14 @@
    "platform": "ozon",
    "cat": "swimgoggles",
    "title": "Очки для плавания мужские,женские,детские, для мальчика",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ozon|tacklebox|1",
+   "platform": "ozon",
+   "cat": "tacklebox",
+   "title": "Ящик для снастей трехполочный, 450х240х220 мм",
+   "input": "https://www.ozon.ru/product/2432624360/",
    "kind_expected": "product"
   },
   {
@@ -1023,6 +1175,14 @@
    "kind_expected": "product"
   },
   {
+   "key": "item|ozon|tv|1",
+   "platform": "ozon",
+   "cat": "tv",
+   "title": "SBER Телевизор SDX-50U8131 50″ 4K UHD, черный",
+   "input": "https://www.ozon.ru/product/5979036443/",
+   "kind_expected": "product"
+  },
+  {
    "key": "item|ozon|typecable|1",
    "platform": "ozon",
    "cat": "typecable",
@@ -1111,6 +1271,14 @@
    "platform": "ozon",
    "cat": "wheelbarrow",
    "title": "Тачка садовая / строительная PALISAD, 120 л объем, 320 кг грузоподъемность, усиленная, двухколесная, стальной оцинкованный кузов, плавный ход и защита от корроз",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ozon|wheels|1",
+   "platform": "ozon",
+   "cat": "wheels",
+   "title": "GANZ Диск штампованный Колесный диск Штампованный 16x6.5\" PCD5х139 ET40 D108.6",
+   "input": "https://www.ozon.ru/product/1750696113/",
    "kind_expected": "product"
   },
   {
@@ -1478,6 +1646,14 @@
    "kind_expected": "product"
   },
   {
+   "key": "item|wb|handcream|1",
+   "platform": "wb",
+   "cat": "handcream",
+   "title": "Крем для рук парфюмированный Virgin 65 мл",
+   "input": "https://www.wildberries.ru/catalog/308030811/detail.aspx",
+   "kind_expected": "product"
+  },
+  {
    "key": "item|wb|hat|1",
    "platform": "wb",
    "cat": "hat",
@@ -1552,6 +1728,14 @@
    "platform": "wb",
    "cat": "laptop",
    "title": "ноутбук игровой 64ГБ+2TБ 16.7\" Для Работы и Учебы Windows 11",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|wb|leggings|1",
+   "platform": "wb",
+   "cat": "leggings",
+   "title": "Леггинсы спортивные утягивающие лосины для фитнеса",
+   "input": "https://www.wildberries.ru/catalog/396066853/detail.aspx",
    "kind_expected": "product"
   },
   {
@@ -1744,6 +1928,14 @@
    "kind_expected": "product"
   },
   {
+   "key": "item|wb|router|1",
+   "platform": "wb",
+   "cat": "router",
+   "title": "Роутер Wi-Fi W1200AG двухдиапазонный гигабитный",
+   "input": "https://www.wildberries.ru/catalog/454105295/detail.aspx",
+   "kind_expected": "product"
+  },
+  {
    "key": "item|wb|rowingmachine|1",
    "platform": "wb",
    "cat": "rowingmachine",
@@ -1800,6 +1992,14 @@
    "kind_expected": "product"
   },
   {
+   "key": "item|wb|selfleveling|1",
+   "platform": "wb",
+   "cat": "selfleveling",
+   "title": "Наливной пол самовыравнивающийся Nivelir 24,8 кг",
+   "input": "https://www.wildberries.ru/catalog/445912480/detail.aspx",
+   "kind_expected": "product"
+  },
+  {
    "key": "item|wb|shaver|1",
    "platform": "wb",
    "cat": "shaver",
@@ -1842,6 +2042,14 @@
    "kind_expected": "product"
   },
   {
+   "key": "item|wb|slippers|1",
+   "platform": "wb",
+   "cat": "slippers",
+   "title": "тапочки домашние",
+   "input": "https://www.wildberries.ru/catalog/2638095794/detail.aspx",
+   "kind_expected": "product"
+  },
+  {
    "key": "item|wb|smartbulb|1",
    "platform": "wb",
    "cat": "smartbulb",
@@ -1860,6 +2068,14 @@
    "platform": "wb",
    "cat": "smartphone",
    "title": "Смартфон 15C 8 ГБ 256 ГБ, черный",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|wb|smartplug|1",
+   "platform": "wb",
+   "cat": "smartplug",
+   "title": "Умная розетка c WiFi - с Алисой, с Марусей и таймером",
+   "input": "https://www.wildberries.ru/catalog/153989874/detail.aspx",
    "kind_expected": "product"
   },
   {
@@ -2094,6 +2310,14 @@
    "kind_expected": "product"
   },
   {
+   "key": "item|ym|actioncam|1",
+   "platform": "ym",
+   "cat": "actioncam",
+   "title": "Мини-экшн-камера ,2,5K HD, для занятий спортом и путешествий, черное",
+   "input": "https://market.yandex.ru/card/mini-ekshn-kamera-25k-hd-povorot-na-180-dlya-zanyatiy-sportom-i-puteshestviy-chernoye/5668408668",
+   "kind_expected": "product"
+  },
+  {
    "key": "item|ym|airconditioner|1",
    "platform": "yandex",
    "cat": "airconditioner",
@@ -2227,6 +2451,14 @@
    "kind_expected": "product"
   },
   {
+   "key": "item|ym|brakediscs|1",
+   "platform": "ym",
+   "cat": "brakediscs",
+   "title": "Тормозные диски для Гранта R14, Приора, Калина 1-2, ВАЗ 2110-2112, Автореал 21120350107002 / 2112-3501070",
+   "input": "https://market.yandex.ru/card/tormoznyye-diski-dlya-vaz-2112-r1421112110-kalina-priora-granta-260kh20-avtoreal-ab12-3501070-2112-3501070/103175596344",
+   "kind_expected": "product"
+  },
+  {
    "key": "item|ym|breastpump|1",
    "platform": "yandex",
    "cat": "breastpump",
@@ -2238,6 +2470,22 @@
    "platform": "yandex",
    "cat": "brooch",
    "title": "QUEEN FAIRБрошь",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ym|broom|1",
+   "platform": "ym",
+   "cat": "broom",
+   "title": "Веник Нуар черный",
+   "input": "https://market.yandex.ru/card/venik-shchetka-dlya-uborki--metla-dlya-doma/6113607327",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ym|camera|1",
+   "platform": "ym",
+   "cat": "camera",
+   "title": "Фотоаппарат Canon EOS 600D Kit EF-S 18-55mm f/3.5-5.6 III, черный",
+   "input": "https://market.yandex.ru/card/fotoapparat-canon-eos-600d-kit-ef-s-18-55mm-f35-56-iii-chernyy/5215390895",
    "kind_expected": "product"
   },
   {
@@ -2253,6 +2501,14 @@
    "cat": "carholder",
    "title": "Магнитный держатель для телефона в машину",
    "kind_expected": "accessory"
+  },
+  {
+   "key": "item|ym|carmats|1",
+   "platform": "ym",
+   "cat": "carmats",
+   "title": "Коврики влаговпитывающие автомобильные комплект 10шт . 38х50 см.",
+   "input": "https://market.yandex.ru/card/kovriki-vlagovpityvayushchiye-avtomobilnyye-10sht--38kh50-sm/4996928778",
+   "kind_expected": "product"
   },
   {
    "key": "item|ym|carseat|1",
@@ -2353,6 +2609,14 @@
    "kind_expected": "product"
   },
   {
+   "key": "item|ym|dogleash|1",
+   "platform": "ym",
+   "cat": "dogleash",
+   "title": "Поводок брезентовый для собак средних и крупных пород, черный, длина 3м, ширина 25мм",
+   "input": "https://market.yandex.ru/card/povodok-brezentovyy-dlya-sobak-srednikh-i-krupnykh-porod-chernyy-dlina-3m-shirina-25mm/102432621865",
+   "kind_expected": "product"
+  },
+  {
    "key": "item|ym|dogtoy|1",
    "platform": "yandex",
    "cat": "dogtoy",
@@ -2413,6 +2677,14 @@
    "platform": "yandex",
    "cat": "electricgrill",
    "title": "Электрогриль Kitfort КТ-4602",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ym|facecream|1",
+   "platform": "ym",
+   "cat": "facecream",
+   "title": "Шёлковый лифтинг крем для лица с ретинолом и ферментированным рисом Moloje Firming Silk Cream для интенсивного увлажнения, сияния, антиоксидантной защиты и anti",
+   "input": "https://market.yandex.ru/card/umnyy-krem-dlya-litsa-moloje-firming-silk-cream-dlya-intensivnogo-uvlazhneniya-siyaniya-antioksidantnoy-zashchity-i-anti-age-effekta/4836277656",
    "kind_expected": "product"
   },
   {
@@ -2640,6 +2912,14 @@
    "kind_expected": "product"
   },
   {
+   "key": "item|ym|lipstick|1",
+   "platform": "ym",
+   "cat": "lipstick",
+   "title": "Помада для губ М7.03 Вес: 4г. Цвет: светло-бежевая эмаль",
+   "input": "https://market.yandex.ru/card/pomada-dlya-gub-m703-ves-4g-tsvet-svetlo-bezhevaya-emal/102064176621",
+   "kind_expected": "product"
+  },
+  {
    "key": "item|ym|longsleeve|1",
    "platform": "yandex",
    "cat": "longsleeve",
@@ -2710,10 +2990,34 @@
    "kind_expected": "product"
   },
   {
+   "key": "item|ym|nailpolish|1",
+   "platform": "ym",
+   "cat": "nailpolish",
+   "title": "Лак для ногтей (матовая эмаль) № 839",
+   "input": "https://market.yandex.ru/card/lak-dlya-nogtey-matovaya-emal--839/103143768669",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ym|pacifier|1",
+   "platform": "ym",
+   "cat": "pacifier",
+   "title": "Соска - пустышка силиконовая классическая, от 0 мес, с колпачком, цвет розовый, Little world collection M&B",
+   "input": "https://market.yandex.ru/card/soska---pustyshka-silikonovaya-klassicheskaya-ot-0-mes-s-kolpachkom-tsvet-rozovyy-little-world-collection-mb/103545349959",
+   "kind_expected": "product"
+  },
+  {
    "key": "item|ym|paint|1",
    "platform": "yandex",
    "cat": "paint",
    "title": "Краска моющаяся для стен нежный серый 2,5л",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ym|perforator|1",
+   "platform": "ym",
+   "cat": "perforator",
+   "title": "Трехрежимный перфоратор Интерскол П-23/650ЭР, 650Вт, 593.1.0.70",
+   "input": "https://market.yandex.ru/card/trekhrezhimnyy-perforator-interskol-p-23650er-5931070/103222616596",
    "kind_expected": "product"
   },
   {
@@ -2722,6 +3026,14 @@
    "cat": "perfume",
    "title": "Духи женски масляные по мотивам White Chocola, 30 мл. Духи Белый Шоколад",
    "kind_expected": "replica"
+  },
+  {
+   "key": "item|ym|petcarrier|1",
+   "platform": "ym",
+   "cat": "petcarrier",
+   "title": "PETSHOP Переноска для кошек и собак пластиковая с металлической дверцей \"Транспро\", 47х30х29 см, черная",
+   "input": "https://market.yandex.ru/card/perenoska-plastikovaya-s-metallicheskoy-dvertsey-47kh30kh29-sm/4310810516",
+   "kind_expected": "product"
   },
   {
    "key": "item|ym|phonecase|1",
@@ -2770,6 +3082,14 @@
    "platform": "yandex",
    "cat": "probiotics",
    "title": "Пробиотики и пребиотики для взрослых с инулином для кишечника 60 капсул",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ym|pulseoximeter|1",
+   "platform": "ym",
+   "cat": "pulseoximeter",
+   "title": "Пульсоксиметр/оксиметр на палец для измерения уровня кислорода в крови и пульса. Led дисплей. NP",
+   "input": "https://market.yandex.ru/card/pulsoksimetroksimetr-na-palets-dlya-izmereniya-urovnya-kisloroda-v-krovi-i-pulsa-led-displey/103611737745",
    "kind_expected": "product"
   },
   {
@@ -2857,10 +3177,26 @@
    "kind_expected": "product"
   },
   {
+   "key": "item|ym|scarf|1",
+   "platform": "ym",
+   "cat": "scarf",
+   "title": "MINAKUШарф для женщин",
+   "input": "https://market.yandex.ru/card/sharf-plyushevyy-zhenskiy-minaku-razmer-40200-korichnevyy/244069084101500928",
+   "kind_expected": "product"
+  },
+  {
    "key": "item|ym|sconce|1",
    "platform": "yandex",
    "cat": "sconce",
    "title": "Светильник Бра \"Севантос\" с проводом, Е27, 40 Вт, размер 9×9×14 см, цвет белый",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ym|screwdrivers|1",
+   "platform": "ym",
+   "cat": "screwdrivers",
+   "title": "Набор отверток для точных работ 6 предметов",
+   "input": "https://market.yandex.ru/card/nabor-otvertok-dlya-tochnykh-rabot-6-predmetov/4527679779",
    "kind_expected": "product"
   },
   {
@@ -2976,6 +3312,14 @@
    "kind_expected": "product"
   },
   {
+   "key": "item|ym|swimsuit|1",
+   "platform": "ym",
+   "cat": "swimsuit",
+   "title": "CATFITКупальник базовая",
+   "input": "https://market.yandex.ru/card/kupalnik-zhenskiy-catfit-razmer-42-300200/4580277472",
+   "kind_expected": "product"
+  },
+  {
    "key": "item|ym|tapemeasure|1",
    "platform": "yandex",
    "cat": "tapemeasure",
@@ -3036,6 +3380,14 @@
    "platform": "yandex",
    "cat": "towelholder",
    "title": "Держатель для бумажных полотенец, органайзер, металл, серый, настольный, настенный",
+   "kind_expected": "product"
+  },
+  {
+   "key": "item|ym|trashcan|1",
+   "platform": "ym",
+   "cat": "trashcan",
+   "title": "Корзина для бумаг и мусора 10 литров, \"Доступный офис\", пластик, сетчатая, микс",
+   "input": "https://market.yandex.ru/card/korzina-dlya-bumag-i-musora-10-litrov-dostupnyy-ofis-plastik-setchataya-miks/103810489620",
    "kind_expected": "product"
   },
   {
@@ -3142,6 +3494,14 @@
    "cat": "wirelesscharger",
    "title": "Беспроводная зарядка Nillkin Magic Disk 3, черный",
    "kind_expected": "accessory"
+  },
+  {
+   "key": "item|ym|wrenchset|1",
+   "platform": "ym",
+   "cat": "wrenchset",
+   "title": "Набор ключей комбинированных, 12 предметов",
+   "input": "https://market.yandex.ru/card/nabor-klyuchey-kombinirovannykh-12-predmetov/4335417307",
+   "kind_expected": "product"
   },
   {
    "key": "item|ym|yoghurtmaker|1",

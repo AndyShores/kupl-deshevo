@@ -1,0 +1,370 @@
+# -*- coding: utf-8 -*-
+"""23.12.2026: автогенерация контента и SEO-данных из реальных поисков.
+
+Источники: search_log (реальная выдача WB с текстом запроса) и search_cache
+(фолбэк для подборок). Никаких выдуманных скидок/цен: только фактические
+цены/рейтинги/отзывы из выдачи.
+"""
+from __future__ import annotations
+
+import asyncio
+import html
+import json
+import logging
+import time
+from datetime import datetime, timezone
+from urllib.parse import quote
+
+import config
+import growth
+import store
+
+log = logging.getLogger("content_gen")
+
+
+def _money(u) -> str:
+    try:
+        v = int(u or 0) / 100.0
+        return ("{:,.0f}".format(v)).replace(",", " ") + " ₽"
+    except (TypeError, ValueError):
+        return "цена не указана"
+
+
+def _bot_link(payload: str) -> str:
+    u = str(getattr(config, "BOT_USERNAME", "") or "").strip().lstrip("@")
+    if not u:
+        return ""
+    return f"https://t.me/{u}?start={payload}"
+
+
+def _product_item(p: dict, query: str = "") -> dict | None:
+    try:
+        nm = int(p.get("id") or 0)
+    except (TypeError, ValueError):
+        nm = 0
+    name = str(p.get("name") or "").strip()
+    if not nm or not name:
+        return None
+    try:
+        price = int(p.get("salePriceU") or p.get("priceU") or 0)
+        old = int(p.get("priceU") or 0)
+    except (TypeError, ValueError):
+        price, old = 0, 0
+    if price <= 0:
+        return None
+    discount = 0
+    if old > price and price > 0:
+        pct = round((1 - price / old) * 100)
+        if pct >= 5:
+            discount = pct
+    try:
+        rating = float(p.get("rating") or 0)
+    except (TypeError, ValueError):
+        rating = 0.0
+    try:
+        feedbacks = int(p.get("feedbacks") or 0)
+    except (TypeError, ValueError):
+        feedbacks = 0
+    return {"nm": nm, "name": name[:200], "brand": str(p.get("brand") or "")[:80],
+            "price_u": price, "old_u": old if discount else None,
+            "discount_pct": discount, "rating": rating,
+            "feedbacks": feedbacks, "query": query[:120],
+            "url": f"https://www.wildberries.ru/catalog/{nm}/detail.aspx"}
+
+
+def _good_products(products: list[dict], query: str = "") -> list[dict]:
+    out = []
+    seen = set()
+    for p in products or []:
+        it = _product_item(p, query) if isinstance(p, dict) else None
+        if not it or it["nm"] in seen:
+            continue
+        if it["rating"] and it["rating"] < 4.0:
+            continue
+        seen.add(it["nm"])
+        out.append(it)
+    out.sort(key=lambda x: (-(x["rating"] * min(x["feedbacks"], 5000)),
+                            x["price_u"]))
+    return out
+
+
+def _recent_queries(days: int = 21, limit: int = 80) -> list[dict]:
+    rows = store.search_log_recent(days, limit)
+    latest: dict[str, dict] = {}
+    for r in rows:
+        key = " ".join(str(r.get("query") or "").lower().split())
+        if not key:
+            continue
+        if key not in latest:
+            latest[key] = r
+    return list(latest.values())
+
+
+def collect_deals(limit: int = 6) -> tuple[list[dict], str]:
+    """Товары из последних реальных поисков. (items, query_подписи)."""
+    for r in _recent_queries(days=21, limit=80):
+        items = _good_products(r.get("products") or [], r.get("query") or "")
+        if items:
+            return items[:limit], str(r.get("query") or "")
+    # фолбэк: search_cache (payload содержит только товары, без текста запроса)
+    try:
+        con = store.db()
+        try:
+            rows = con.execute(
+                "SELECT ts, payload_json FROM search_cache WHERE ts>=? "
+                "ORDER BY ts DESC LIMIT 20",
+                (time.time() - 14 * 86400,)).fetchall()
+        finally:
+            con.close()
+    except Exception:  # noqa: BLE001
+        rows = []
+    for _ts, raw in rows:
+        try:
+            prods = json.loads(raw or "{}").get("products") or []
+        except (TypeError, ValueError):
+            continue
+        items = _good_products(prods, "")
+        if items:
+            return items[:limit], ""
+    return [], ""
+
+
+def build_deals_post() -> dict | None:
+    items, query = collect_deals(6)
+    if not items:
+        return None
+    stamp = time.strftime("%Y%m%d")
+    link = _bot_link(f"ch_{stamp}")
+    title = ("🔎 «%s»: находки с высоким рейтингом" % query) if query \
+        else "🔎 Находки с высоким рейтингом"
+    lines = ["<b>" + title + "</b>", ""]
+    for it in items:
+        name = html.escape(it["name"][:90])
+        price = _money(it["price_u"])
+        extra = []
+        if it["discount_pct"]:
+            extra.append("было %s" % _money(it["old_u"]))
+        if it["rating"]:
+            extra.append("★ %s" % str(it["rating"]).replace(".0", ",0"))
+        if it["feedbacks"]:
+            extra.append("%d отз." % it["feedbacks"])
+        tail = (" (" + ", ".join(extra) + ")") if extra else ""
+        lines.append(f"• {name} — <b>{price}</b>{tail}")
+        lines.append("")
+    if link:
+        lines.append("Сравнить цены на WB, Ozon, Яндексе и Авито: " + link)
+    else:
+        lines.append("Сравнить цены на WB, Ozon, Яндексе и Авито — в боте.")
+    lines.append("Данные: актуальная выдача Wildberries на момент поста.")
+    text = "\n".join(lines).strip()
+    return {"kind": "deals", "title": title, "text": text,
+            "payload": [it["nm"] for it in items], "query": query}
+
+
+def generate_post(kind: str = "deals") -> dict | None:
+    """Сгенерировать пост и сохранить черновик. None — нет данных."""
+    post = build_deals_post()
+    if not post:
+        return None
+    pid = store.content_post_add(post["kind"], post["title"], post["text"],
+                                 payload_json=post["payload"], status="draft")
+    rec = store.content_post_get(pid)
+    if rec:
+        return rec
+    return {"id": pid, **post, "status": "draft"}
+
+
+async def publish_post(bot, post_id: int | None = None) -> dict:
+    """Опубликовать пост в Telegram-канал. Без канала/бота — ошибка без падения."""
+    rec = None
+    if post_id:
+        rec = store.content_post_get(int(post_id))
+    else:
+        drafts = store.content_post_list(1, status="draft")
+        rec = drafts[0] if drafts else None
+    if not rec:
+        return {"ok": False, "error": "нет черновика поста"}
+    channel = growth.content_channel()
+    if not channel:
+        return {"ok": False, "error": "канал не настроен (content.channel_id / TG_CHANNEL_ID)"}
+    if bot is None:
+        return {"ok": False, "error": "бот недоступен"}
+    try:
+        await bot.send_message(chat_id=channel, text=rec["text"],
+                               parse_mode="HTML",
+                               disable_web_page_preview=True)
+    except Exception as e:  # noqa: BLE001
+        err = "%s: %s" % (type(e).__name__, str(e)[:200])
+        store.content_post_update(rec["id"], status="error", error=err,
+                                  channel=channel)
+        log.warning("publish_post %s: %s", rec["id"], err)
+        return {"ok": False, "error": err}
+    now = time.time()
+    store.content_post_update(rec["id"], status="published", channel=channel,
+                              published_ts=now, error="")
+    rec = store.content_post_get(rec["id"]) or rec
+    return {"ok": True, "post": rec}
+
+
+async def content_loop(bot) -> None:
+    """Автогенерация/публикация постов по расписанию (часы МСК/локальные)."""
+    await asyncio.sleep(120)
+    while True:
+        try:
+            if growth.content_enabled():
+                now = time.localtime()
+                day = time.strftime("%Y-%m-%d", now)
+                hours = growth.content_hours()
+                due = [h for h in hours if now.tm_hour >= h]
+                if due:
+                    slot = f"{day} {max(due)}"
+                    if store.setting_get("content.last_slot") != slot:
+                        channel = growth.content_channel()
+                        if channel:
+                            post = generate_post()
+                            if post:
+                                await publish_post(bot, post.get("id"))
+                            store.setting_set("content.last_slot", slot)
+                        else:
+                            # канала ещё нет — копим черновики (1 в день)
+                            if store.setting_get("content.last_draft_day") != day:
+                                post = generate_post()
+                                if post:
+                                    store.setting_set("content.last_draft_day",
+                                                      day)
+                                    store.setting_set("content.last_slot", slot)
+        except Exception as e:  # noqa: BLE001
+            log.warning("content_loop: %s", type(e).__name__)
+        await asyncio.sleep(300)
+
+
+# ---------------- публичные SEO/лендинг/RSS ----------------
+
+def top_categories(days: int = 30, limit: int = 40) -> list[dict]:
+    """Список запросов из search_log с числом поисков и ценовым диапазоном."""
+    agg: dict[str, dict] = {}
+    for r in store.search_log_recent(days, 500):
+        key = " ".join(str(r.get("query") or "").lower().split())
+        if not key:
+            continue
+        a = agg.setdefault(key, {"query": r.get("query"), "key": key,
+                                 "count": 0, "n": int(r.get("n") or 0),
+                                 "min_u": None, "max_u": None,
+                                 "ts": r.get("ts")})
+        a["count"] += 1
+        a["n"] = max(a["n"], int(r.get("n") or 0))
+        for p in r.get("products") or []:
+            try:
+                pr = int(p.get("salePriceU") or p.get("priceU") or 0)
+            except (TypeError, ValueError):
+                continue
+            if pr <= 0:
+                continue
+            if a["min_u"] is None or pr < a["min_u"]:
+                a["min_u"] = pr
+            if a["max_u"] is None or pr > a["max_u"]:
+                a["max_u"] = pr
+        a["ts"] = max(float(a.get("ts") or 0), float(r.get("ts") or 0))
+    out = sorted(agg.values(), key=lambda x: (-x["count"], -x["ts"]))
+    return out[:max(1, int(limit or 40))]
+
+
+def top_products(query: str, days: int = 60, limit: int = 24) -> dict | None:
+    """Последняя реальная выдача по запросу (для публичной страницы /top?q=).
+
+    Сначала точное совпадение запроса, затем — самый свежий запрос, во всех
+    словах которого встречается искомое (напр. «ноутбук» → «ноутбук до 50000»).
+    """
+    key = " ".join(str(query or "").lower().split())
+    if not key:
+        return None
+    rows = store.search_log_recent(days, 500)
+    words = [w for w in key.split() if len(w) >= 2]
+    pick = None
+    for r in rows:
+        rk = " ".join(str(r.get("query") or "").lower().split())
+        if rk != key:
+            continue
+        pick = r
+        break
+    if pick is None and words:
+        for r in rows:
+            rk = " ".join(str(r.get("query") or "").lower().split())
+            if all(w in rk for w in words):
+                pick = r
+                break
+    if pick is None:
+        return None
+    items = _good_products(pick.get("products") or [], pick.get("query") or "")
+    items.sort(key=lambda x: x["price_u"])
+    return {"query": pick.get("query") or query, "ts": pick.get("ts"),
+            "items": items[:max(1, int(limit or 24))]}
+
+
+def _rfc822(ts) -> str:
+    try:
+        dt = datetime.fromtimestamp(float(ts), tz=timezone.utc)
+    except (TypeError, ValueError, OSError):
+        dt = datetime.now(timezone.utc)
+    return dt.strftime("%a, %d %b %Y %H:%M:%S +0000")
+
+
+def _xml_escape(s) -> str:
+    return (str(s or "").replace("&", "&amp;").replace("<", "&lt;")
+            .replace(">", "&gt;").replace('"', "&quot;"))
+
+
+def _strip_html(s: str) -> str:
+    import re  # noqa: PLC0415
+    return re.sub(r"<[^>]+>", "", str(s or "")).strip()
+
+
+def build_rss(base_url: str | None = None, limit: int = 20) -> str:
+    base = str(base_url or getattr(config, "PUBLIC_BASE_URL", "")
+               or "").rstrip("/")
+    posts = [p for p in store.content_post_list(int(limit or 20))
+             if p.get("status") in ("published", "draft")]
+    items = []
+    for p in posts:
+        link = f"{base}/post/{p['id']}"
+        desc = _strip_html(p.get("text") or "")[:500]
+        items.append(
+            "<item><title>%s</title><link>%s</link><guid>%s</guid>"
+            "<pubDate>%s</pubDate><description>%s</description></item>"
+            % (_xml_escape(p.get("title") or "Пост"), _xml_escape(link),
+               _xml_escape(link), _rfc822(p.get("ts")), _xml_escape(desc)))
+    return (
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        '<rss version="2.0"><channel><title>Купи дешевле — находки и цены'
+        '</title><link>%s</link><description>Реальные цены и находки из '
+        'Wildberries, Ozon, Яндекса и Авито</description>%s</channel></rss>'
+        % (_xml_escape(base + "/about"), "".join(items)))
+
+
+def build_sitemap(base_url: str | None = None) -> str:
+    base = str(base_url or getattr(config, "PUBLIC_BASE_URL", "")
+               or "").rstrip("/")
+    urls = [base + "/about", base + "/top"]
+    for c in top_categories(60, 200):
+        urls.append(base + "/top?q=" + quote(c["key"]))
+    for p in store.content_post_list(200):
+        if p.get("status") in ("published", "draft"):
+            urls.append(f"{base}/post/{p['id']}")
+    try:
+        con = store.db()
+        try:
+            for (tok,) in con.execute(
+                    "SELECT token FROM shares WHERE token IS NOT NULL "
+                    "ORDER BY id DESC LIMIT 500").fetchall():
+                if tok:
+                    urls.append(f"{base}/p/{tok}")
+        finally:
+            con.close()
+    except Exception:  # noqa: BLE001
+        pass
+    body = "".join(
+        "<url><loc>%s</loc><changefreq>daily</changefreq></url>"
+        % _xml_escape(u) for u in urls)
+    return ('<?xml version="1.0" encoding="UTF-8"?>'
+            '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
+            + body + "</urlset>")

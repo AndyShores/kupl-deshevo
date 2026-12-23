@@ -38,8 +38,10 @@ from curl_cffi.requests import AsyncSession as CurlSession
 
 import avito_api
 import yandex_api
+import content_gen
 import cross
 import config
+import growth
 import ozon_api
 import rtsettings
 import semantic
@@ -1537,6 +1539,11 @@ async def cmd_start(message: Message,
     uid = message.from_user.id
     _pending_inputs_clear(uid)
     arg = ((getattr(command, "args", None) if command else "") or "").strip()
+    # 23.12.2026 (рост): first-touch источник/кампания из payload /start.
+    try:
+        growth.attribute_start(uid, arg)
+    except Exception as e:  # noqa: BLE001 — атрибуция не должна ломать /start
+        log.debug("growth attribute_start: %s", e)
     ref_ok = False
     share = None
     if arg.startswith("ref_"):
@@ -2321,6 +2328,182 @@ async def on_share_compare_cb(query: CallbackQuery) -> None:
 
 
 # ---------------- P1/P2: фидбек, пересчёт, inline, vision ----------------
+
+_FB_INPUT_KINDS = ("fb_help", "fb_nps", "feedback")
+_FB_INPUT_TTL = 1800
+
+
+def _feedback_input_take(uid: int) -> dict | None:
+    """Забрать ожидание текста отзыва (с TTL); лишние виды не трогаем."""
+    for kind in _FB_INPUT_KINDS:
+        rec = store.pending_input_get(uid, kind)
+        store.pending_input_clear(uid, kind)
+        if rec and time.time() - float(rec.get("ts") or 0) <= _FB_INPUT_TTL:
+            return {"kind": kind, **rec}
+    return None
+
+
+async def cmd_feedback(message: Message,
+                       command: CommandObject | None = None) -> None:
+    """23.12.2026: /feedback — свободный отзыв одним сообщением."""
+    uid = message.from_user.id
+    _pending_inputs_clear(uid)
+    store.pending_input_set(uid, "feedback", "", "")
+    await message.answer(
+        "💬 Напиши одним сообщением, что улучшить или что не так — "
+        "передам в разбор. Например: «цены Ozon не совпали» или "
+        "«хочу сравнивать по размеру».")
+
+
+async def _after_compare_survey(message: Message, uid: int | None) -> None:
+    """Микро-опросы после ценности: 1-е сравнение (помогло?) и 3-е (NPS)."""
+    if not uid or not growth.survey_enabled():
+        return
+    n = store.user_event_count(uid, "compare_ok")
+    answer = getattr(message, "answer", None)
+    if not callable(answer):
+        return
+    if n == 1 and store.user_event_count(uid, "survey_help") == 0:
+        store.event_log(uid, "survey_help", payload="shown")
+        kb = InlineKeyboardMarkup(inline_keyboard=[[
+            InlineKeyboardButton(text="👍 Да, помогло", callback_data="sv:help:1"),
+            InlineKeyboardButton(text="👎 Нет", callback_data="sv:help:0"),
+        ]])
+        await answer("Помогло найти дешевле? Один тап — и я учту.",
+                     reply_markup=kb)
+    elif n == 3 and store.user_event_count(uid, "survey_nps") == 0:
+        store.event_log(uid, "survey_nps", payload="shown")
+        nums = [InlineKeyboardButton(text=str(i),
+                                     callback_data=f"sv:nps:{i}")
+                for i in range(11)]
+        rows = [nums[0:4], nums[4:8], nums[8:11]]
+        await answer("Оцени от 0 до 10: насколько бот помогает экономить?",
+                     reply_markup=InlineKeyboardMarkup(inline_keyboard=rows))
+
+
+async def on_survey_cb(query: CallbackQuery) -> None:
+    """Кнопки микро-опросов (sv:help:<0|1>, sv:nps:<0-10>, sv:fb:<kind>)."""
+    data = query.data or ""
+    parts = data.split(":")
+    uid = query.from_user.id
+    try:
+        if len(parts) == 3 and parts[1] == "help" and parts[2] in ("0", "1"):
+            if store.user_event_count(uid, "survey_help_ans") > 0:
+                await query.answer("Уже отмечено — спасибо!")
+                return
+            val = int(parts[2])
+            store.event_log(uid, "survey_help_ans", payload=str(val))
+            fid = store.feedback_add_ext(
+                uid, kind="help", score=val, source="after_compare",
+                context_json={"step": "compare_ok_1"})
+            store.event_log(uid, "feedback", payload=f"help:{val}:{fid}")
+            await query.answer("Спасибо!" if val else "Спасибо, разберёмся")
+            msg = query.message
+            if val == 0 and msg is not None and hasattr(msg, "answer"):
+                await msg.answer(
+                    "Что пошло не так? Нажми кнопку и напиши одним "
+                    "сообщением — поправим.",
+                    reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+                        InlineKeyboardButton(text="✍️ Рассказать, что не так",
+                                             callback_data="sv:fb:help")]]))
+            await _clear_survey_markup(msg)
+            return
+        if len(parts) == 3 and parts[1] == "nps" and parts[2].isdigit():
+            sc = int(parts[2])
+            if sc < 0 or sc > 10:
+                await query.answer()
+                return
+            if store.user_event_count(uid, "survey_nps_ans") > 0:
+                await query.answer("Уже отмечено — спасибо!")
+                return
+            store.event_log(uid, "survey_nps_ans", payload=str(sc))
+            fid = store.feedback_add_ext(
+                uid, kind="nps", score=sc, source="after_compare",
+                context_json={"step": "compare_ok_3"})
+            store.event_log(uid, "feedback", payload=f"nps:{sc}:{fid}")
+            await query.answer("Спасибо! Оценка учтена.")
+            await _clear_survey_markup(query.message)
+            return
+        if len(parts) == 3 and parts[1] == "fb":
+            kind = "fb_help" if parts[2] == "help" else "feedback"
+            store.pending_input_set(uid, kind, "", "")
+            await query.answer("Жду сообщение")
+            msg = query.message
+            if msg is not None and hasattr(msg, "answer"):
+                await msg.answer(
+                    "Напиши одним сообщением, что не так или что улучшить — "
+                    "передам в разбор.")
+            return
+        await query.answer()
+    except Exception as e:  # noqa: BLE001
+        log.warning("on_survey_cb %s: %s", data, e)
+        try:
+            await query.answer("Не получилось — попробуй ещё раз",
+                               show_alert=True)
+        except Exception:  # noqa: BLE001
+            pass
+
+
+async def _clear_survey_markup(msg) -> None:
+    """Убрать кнопки sv:* из сообщения опроса (необязательно)."""
+    try:
+        kb = getattr(msg, "reply_markup", None)
+        if kb is not None and getattr(kb, "inline_keyboard", None):
+            rows = []
+            for row in kb.inline_keyboard:
+                nr = [b for b in row
+                      if not (getattr(b, "callback_data", "") or "")
+                      .startswith("sv:")]
+                if nr:
+                    rows.append(nr)
+            await msg.edit_reply_markup(
+                reply_markup=(InlineKeyboardMarkup(inline_keyboard=rows)
+                              if rows else None))
+    except Exception:  # noqa: BLE001
+        pass
+
+
+async def on_admin_fb_cb(query: CallbackQuery) -> None:
+    """Кнопки дайджеста админа (afb:<task_id>:work|reject|backlog)."""
+    uid = query.from_user.id
+    if uid not in config.get_admin_ids():
+        await query.answer("Только владельцу", show_alert=True)
+        return
+    parts = (query.data or "").split(":")
+    if len(parts) != 3:
+        await query.answer()
+        return
+    try:
+        tid = int(parts[1])
+    except ValueError:
+        await query.answer()
+        return
+    action = parts[2]
+    smap = {"work": ("in_progress", "Взял в работу"),
+            "reject": ("rejected", "Отклонено"),
+            "backlog": ("backlog", "В бэклог")}
+    if action not in smap:
+        await query.answer()
+        return
+    status, toast = smap[action]
+    task = store.feedback_task_get(tid)
+    if not task:
+        await query.answer("Задача устарела", show_alert=True)
+        return
+    store.feedback_task_update(tid, status=status)
+    store.event_log(uid, "feedback_task_" + action, payload=str(tid))
+    await query.answer(toast)
+    try:
+        await query.message.edit_text(
+            (query.message.html_text or query.message.text or "")
+            + f"\n\n✅ Решение владельца: {toast}",
+            parse_mode=ParseMode.HTML, disable_web_page_preview=True)
+    except Exception:  # noqa: BLE001
+        try:
+            await _clear_survey_markup(query.message)
+        except Exception:  # noqa: BLE001
+            pass
+
 
 async def on_feedback_cb(query: CallbackQuery) -> None:
     """Кнопки 👍/👎/🤔 под сравнением (fb:<id>:same|other|unsure)."""
@@ -3395,6 +3578,19 @@ async def _send_compare(message, name: str,
                          disable_web_page_preview=True, reply_markup=kb)
     store.event_log(uid, "compare", platform=src_key)
     store.event_log(uid, "compare_ok", platform=src_key)
+    # 23.12.2026 (рост): учёт показа ссылки на покупку + микро-опросы.
+    try:
+        if rec_offer and uid:
+            growth.log_link_shown(
+                uid, rec_offer.get("platform") or "",
+                str(rec_offer.get("nm") or rec_offer.get("sku") or ""),
+                rec_offer.get("url") or "", "compare")
+    except Exception as e:  # noqa: BLE001
+        log.debug("log_link_shown: %s", e)
+    try:
+        await _after_compare_survey(message, uid)
+    except Exception as e:  # noqa: BLE001
+        log.debug("after_compare_survey: %s", e)
     # Личная экономия и реферальная награда — после успешного сравнения
     # (отказы/ошибки сюда не доходят, накрутка отсекается в store).
     if save_u > 0:
@@ -4049,6 +4245,21 @@ async def on_text(message: Message) -> None:
     if not text:
         return
     uid = message.from_user.id
+    # 23.12.2026 (фидбек): ожидание текста отзыва (после /feedback или 👎).
+    fb_pending = _feedback_input_take(uid)
+    if fb_pending is not None:
+        txt = text[:1500]
+        try:
+            fid = store.feedback_add_ext(
+                uid, kind="free", text=txt, source="bot",
+                context_json={"via": fb_pending.get("kind")})
+            store.event_log(uid, "feedback", payload=f"free:{fid}")
+        except Exception as e:  # noqa: BLE001
+            log.warning("feedback free: %s", e)
+        await message.answer(
+            "Спасибо! Записал отзыв — передам в разбор. Если это сбой, "
+            "поправим и напишем.", reply_markup=_nav_kb("s:home"))
+        return
     tgt_st = _target_input_take(uid)
     if tgt_st:
         val_u = _parse_target_price(text)
@@ -4813,6 +5024,8 @@ async def main() -> None:
     dp.message.register(cmd_city, Command("city", "город"))
     dp.message.register(cmd_threshold, Command("порог", "threshold"))
     dp.message.register(cmd_stats, Command("stats", "статистика"))
+    dp.message.register(cmd_feedback, Command("feedback", "отзыв",
+                                              "обратная_связь"))
     # Доход владельца по партнёрке: в публичное меню BotCommand НЕ добавляем —
     # команда только для владельца, покупатель о доходе не узнаёт (16.12.2026).
     dp.message.register(cmd_income, Command("income"))
@@ -4832,6 +5045,8 @@ async def main() -> None:
     dp.callback_query.register(on_share_compare_cb,
                                F.data.startswith("shc:"))
     dp.callback_query.register(on_feedback_cb, F.data.startswith("fb:"))
+    dp.callback_query.register(on_survey_cb, F.data.startswith("sv:"))
+    dp.callback_query.register(on_admin_fb_cb, F.data.startswith("afb:"))
     dp.callback_query.register(on_compare_cb, F.data.startswith("cmp:"))
     dp.inline_query.register(on_inline_query)
     dp.callback_query.register(on_tariff_sbp_check_cb,
@@ -4850,14 +5065,17 @@ async def main() -> None:
     task = asyncio.create_task(watch_loop(bot))
     extra_tasks = [asyncio.create_task(digest_loop(bot)),
                    asyncio.create_task(feedback_review_loop(bot)),
-                   asyncio.create_task(maintenance_loop())]  # S6
+                   asyncio.create_task(maintenance_loop()),  # S6
+                   asyncio.create_task(growth.growth_report_loop(bot)),
+                   asyncio.create_task(growth.feedback_triage_loop(bot)),
+                   asyncio.create_task(content_gen.content_loop(bot))]
     # Веб-панель администратора (аналитика, настройки, провайдеры LLM):
     # отдельная фоновая задача; сбой запуска не должен ронять бота.
     web_runner = None
     if getattr(config, "WEBADMIN_ENABLED", False):
         try:
             import webadmin  # noqa: PLC0415 — ленивый импорт (aiohttp.web)
-            web_runner = await webadmin.start()
+            web_runner = await webadmin.start(bot=bot)
         except Exception as e:  # noqa: BLE001
             log.warning("webadmin: запуск не удался (%s) — работаем без панели",
                         type(e).__name__)

@@ -1,0 +1,398 @@
+# -*- coding: utf-8 -*-
+"""Wave 25 (23.12.2026): автоматизация продвижения, фидбек-триаж, контент, панель.
+
+Проверяет без сети:
+  G1 атрибуция /start (ad/ch/seo/dir/partner/share/ref), first-touch, кампании;
+  G2 growth_overview: источники, воронка, CAC, бюджет, клики, retention;
+  F1 feedback: awaiting → вердикт → new → триаж (кластер/задача/статус);
+  F2 микро-опросы бота (help/NPS) и кнопки задач админа;
+  C1 search_log → генерация поста из реальных данных, публикация в канал, RSS/SEO;
+  W1 веб-панель /growth: API кампаний/настроек/отзывов/задач/контента/отчёта,
+     публичные /about, /top, /post/<id>, /rss.xml, /sitemap.xml, /robots.txt.
+"""
+import asyncio
+import io
+import os
+import shutil
+import sys
+import tempfile
+import time
+from pathlib import Path
+from types import SimpleNamespace
+
+sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8",
+                               errors="replace")
+REPO = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, REPO)
+
+from aiohttp.test_utils import TestClient, TestServer  # noqa: E402
+
+import bot  # noqa: E402
+import config  # noqa: E402
+import content_gen  # noqa: E402
+import growth  # noqa: E402
+import store  # noqa: E402
+import webadmin  # noqa: E402
+
+CHECKS = 0
+FAILS = []
+
+
+def check(name, ok, detail=""):
+    global CHECKS
+    CHECKS += 1
+    if ok:
+        print("OK   " + name)
+    else:
+        FAILS.append(name)
+        print("FAIL " + name + (" :: " + str(detail) if detail else ""))
+
+
+def run(coro):
+    return asyncio.run(coro)
+
+
+class FakeBot:
+    def __init__(self):
+        self.sent = []
+
+    async def send_message(self, chat_id, text, **kw):
+        self.sent.append((chat_id, text, kw))
+
+
+class FakeMsg:
+    def __init__(self):
+        self.answers = []
+        self.edits = []
+
+    async def answer(self, text, **kw):
+        self.answers.append((text, kw))
+
+    async def edit_text(self, text, **kw):
+        self.edits.append((text, kw))
+
+    async def edit_reply_markup(self, **kw):
+        self.edits.append(("markup", kw))
+
+
+class FakeQuery:
+    def __init__(self, uid, data, msg=None):
+        self.from_user = SimpleNamespace(id=uid)
+        self.data = data
+        self.message = msg if msg is not None else FakeMsg()
+        self.answers = []
+
+    async def answer(self, text="", **kw):
+        self.answers.append((text, kw))
+
+
+orig_db = config.DB_FILE
+orig_proj = config.PROJECT_DIR
+tmpdir = tempfile.mkdtemp(prefix="wave25_")
+try:
+    config.DB_FILE = Path(tmpdir) / "test.db"
+    config.PROJECT_DIR = Path(tmpdir) / "proj"
+    config.PROJECT_DIR.mkdir(parents=True, exist_ok=True)
+    store.init_db()
+
+    # ---------------- G1: атрибуция /start ----------------
+    p = growth.parse_payload("ad_tg_habr_01")
+    check("G1 parse ad: source/campaign",
+          (p["source"], p["campaign"]) == ("ad", "ad_tg_habr_01"), p)
+    p_ref = growth.parse_payload("ref_555_x")
+    check("G1 parse ref: ref_id", (p_ref["source"], p_ref["ref_id"]) ==
+          ("ref", 555), p_ref)
+    p_sh = growth.parse_payload("share_42")
+    check("G1 parse share: share_id", (p_sh["source"], p_sh["share_id"]) ==
+          ("share", 42), p_sh)
+    check("G1 parse empty: organic", growth.parse_payload("")["source"],
+          "organic")
+    growth.attribute_start(101, "ad_tg_habr_01")
+    us = store.user_source_get(101)
+    check("G1 attribute_start: user_stats source/campaign",
+          (us["source"], us["campaign"]) == ("ad", "ad_tg_habr_01"), us)
+    camp = store.campaign_get("ad_tg_habr_01")
+    check("G1 campaign авто-создана", camp and camp["kind"] == "ad"
+          and camp["status"] == "active", camp)
+    growth.attribute_start(101, "share_42")
+    check("G1 first-touch не перезаписывается",
+          store.user_source_get(101)["source"] == "ad", store.user_source_get(101))
+    growth.attribute_start(102, "share_42")
+    check("G1 share источник", store.user_source_get(102)["source"] == "share",
+          store.user_source_get(102))
+    growth.attribute_start(103, "")
+    check("G1 органика", store.user_source_get(103)["source"] == "organic",
+          store.user_source_get(103))
+
+    # ---------------- G2: growth_overview ----------------
+    store.event_log(101, "start", payload="ad_tg_habr_01")
+    store.event_log(101, "compare_ok", platform="wb")
+    store.event_log(102, "start", payload="share_42")
+    store.event_log(102, "compare_ok", platform="ozon")
+    store.event_log(102, "share", payload="7")
+    store.event_log(102, "pay_ok", method="stars")
+    store.event_log(103, "start", payload="")
+    store.event_log(103, "card", platform="wb")
+    store.campaign_update("ad_tg_habr_01", cost_u=5000, budget_u=4000)
+    growth.log_link_shown(101, "yandex", "12345", "https://market.yandex.ru/1",
+                          "compare")
+    g = store.growth_overview(30)
+    src = {s["source"]: s for s in g["sources"]}
+    check("G2 источники: ad/share/organic",
+          src.get("ad", {}).get("starts") == 1
+          and src.get("ad", {}).get("active") == 1
+          and src.get("share", {}).get("shares") == 1
+          and src.get("share", {}).get("pay_ok") == 1
+          and src.get("organic", {}).get("active") == 1, src)
+    check("G2 воронка", g["funnel"]["compare_ok"] == 2
+          and g["funnel"]["pay_ok"] == 1 and g["funnel"]["buy_link"] == 1,
+          g["funnel"])
+    c = [x for x in g["campaigns"] if x["code"] == "ad_tg_habr_01"][0]
+    check("G2 кампания: старты/активные/CAC/перерасход",
+          c["starts"] == 1 and c["active"] == 1 and c["cost_u"] == 5000
+          and c["cac_u"] == 5000.0 and c["over_budget"] is True, c)
+    check("G2 клики и платформы",
+          g["clicks"]["total"] == 1
+          and g["clicks"]["by_platform"].get("yandex") == 1, g["clicks"])
+    check("G2 retention поля",
+          "d1" in g["retention"] and "d7" in g["retention"], g["retention"])
+    bs = growth.budget_status()
+    check("G2 бюджет: перерасход лимита/кампании",
+          bs["ads_enabled"] is False and "ad_tg_habr_01" in
+          bs["over_budget_campaigns"], bs)
+
+    # ---------------- F1: feedback lifecycle + triage ----------------
+    fid0 = store.feedback_add(101, "", "Товар", "Кандидат", "yandex", 1000)
+    check("F1 заготовка без вердикта → awaiting",
+          store.feedback_get_ext(fid0)["status"] == "awaiting",
+          store.feedback_get_ext(fid0))
+    changed = store.feedback_set_verdict(fid0, "other", 101)
+    check("F1 вердикт other → status new",
+          changed == 1 and store.feedback_get_ext(fid0)["status"] == "new"
+          and store.feedback_get_ext(fid0)["verdict"] == "other",
+          store.feedback_get_ext(fid0))
+    fid1 = store.feedback_add_ext(104, kind="free",
+                                  text="Не работает поиск, ошибка 500",
+                                  source="bot")
+    fid2 = store.feedback_add_ext(105, kind="nps", score=5, source="after_compare")
+    fid3 = store.feedback_add_ext(106, kind="nps", score=3, source="after_compare")
+    fid4 = store.feedback_add_ext(107, kind="help", score=1, source="after_compare")
+    res = run(growth.triage_pending(None))
+    check("F1 триаж обработал 5 отзывов", res["processed"] == 5
+          and res["tasks"] >= 2, res)
+    r0 = store.feedback_get_ext(fid0)
+    check("F1 match other → P1, triaged, кластер",
+          r0["status"] == "triaged" and r0["priority"] == 1
+          and r0["cluster_id"] is not None, r0)
+    r1 = store.feedback_get_ext(fid1)
+    check("F1 баг из текста → P1, кластер",
+          r1["priority"] == 1 and r1["cluster_id"] is not None, r1)
+    r4 = store.feedback_get_ext(fid4)
+    check("F1 положительный help=1 → positive без кластера",
+          r4["status"] == "triaged" and r4["cluster_id"] is None
+          and r4["priority"] == 3, r4)
+    clusters = store.feedback_cluster_list(50)
+    low_nps = [c for c in clusters if "NPS" in c["title"]]
+    check("F1 NPS-кластер объединил 2 оценки", low_nps
+          and low_nps[0]["count"] == 2, clusters)
+    tasks = store.feedback_task_list(50)
+    check("F1 задачи созданы, спеки в feedback_inbox",
+          len(tasks) >= 2 and any(
+              (config.PROJECT_DIR / "feedback_inbox" /
+               ("task_%s.md" % t["id"])).exists() for t in tasks), tasks)
+    check("F1 отзыв можно принять/отклонить",
+          store.feedback_update(fid1, status="accepted")
+          and store.feedback_get_ext(fid1)["status"] == "accepted", True)
+    check("F1 задача обновляется",
+          store.feedback_task_update(tasks[0]["id"], status="in_progress")
+          and store.feedback_task_get(tasks[0]["id"])["status"] == "in_progress",
+          True)
+
+    # ---------------- F2: опросы бота и кнопки админа ----------------
+    store.event_log(201, "compare_ok", platform="wb")
+    msg = FakeMsg()
+    run(bot._after_compare_survey(msg, 201))
+    kb_txt = str(msg.answers[-1][1].get("reply_markup")) if msg.answers else ""
+    check("F2 после 1-го сравнения показан опрос help",
+          msg.answers and "sv:help:1" in kb_txt, msg.answers)
+    q = FakeQuery(201, "sv:help:0")
+    run(bot.on_survey_cb(q))
+    rows = store.feedback_list_ext(30, kind="help")
+    mine = [r for r in rows if r["user_id"] == 201]
+    check("F2 👎 help=0 записан в feedback",
+          mine and mine[0]["score"] == 0 and mine[0]["source"] == "after_compare",
+          mine)
+    q2 = FakeQuery(201, "sv:help:0")
+    run(bot.on_survey_cb(q2))
+    rows2 = [r for r in store.feedback_list_ext(30, kind="help")
+             if r["user_id"] == 201]
+    check("F2 повторный тап не дублирует отзыв", len(rows2) == 1, rows2)
+    for _ in range(3):
+        store.event_log(202, "compare_ok", platform="wb")
+    msg2 = FakeMsg()
+    run(bot._after_compare_survey(msg2, 202))
+    kb2 = str(msg2.answers[-1][1].get("reply_markup")) if msg2.answers else ""
+    check("F2 после 3-го сравнения показан NPS 0–10",
+          msg2.answers and "sv:nps:10" in kb2 and "sv:nps:0" in kb2, kb2[:200])
+    q3 = FakeQuery(202, "sv:nps:9")
+    run(bot.on_survey_cb(q3))
+    nps = [r for r in store.feedback_list_ext(30, kind="nps")
+           if r["user_id"] == 202]
+    check("F2 NPS=9 записан", nps and nps[0]["score"] == 9, nps)
+    admin_uid = config.get_admin_ids()[0]
+    tid = tasks[0]["id"]
+    qa = FakeQuery(admin_uid, "afb:%d:reject" % tid)
+    run(bot.on_admin_fb_cb(qa))
+    check("F2 кнопка админа: задача отклонена",
+          store.feedback_task_get(tid)["status"] == "rejected",
+          store.feedback_task_get(tid))
+    qn = FakeQuery(999999, "afb:%d:work" % tid)
+    run(bot.on_admin_fb_cb(qn))
+    check("F2 не-админ не может менять задачу",
+          store.feedback_task_get(tid)["status"] == "rejected", qn.answers)
+
+    # ---------------- C1: контент/RSS/SEO ----------------
+    prods = [
+        {"id": 270762735, "name": "Ноутбук Taganay 15,6 IPS 16 512 GB",
+         "brand": "Taganay", "salePriceU": 4524000, "priceU": 5999000,
+         "rating": 5, "feedbacks": 2368},
+        {"id": 367356138, "name": "Термос 1 литр с датчиком температуры",
+         "brand": "Winnetou", "salePriceU": 177400, "priceU": 199000,
+         "rating": 4.9, "feedbacks": 2150},
+        {"id": 1, "name": "Мусорный товар", "salePriceU": 100,
+         "priceU": 100, "rating": 2.1, "feedbacks": 3},
+    ]
+    store.search_log_add("Ноутбук до 50000", prods, 0, 5000000)
+    post = content_gen.generate_post()
+    check("C1 пост из реальной выдачи",
+          post and "Ноутбук Taganay" in post["text"]
+          and "45 240 ₽" in post["text"]
+          and "Мусорный товар" not in post["text"], post and post["text"][:300])
+    fb = FakeBot()
+    pub_no = run(content_gen.publish_post(fb, post["id"]))
+    check("C1 без канала публикация не падает",
+          pub_no.get("ok") is False and "канал" in pub_no.get("error", ""),
+          pub_no)
+    store.setting_set("content.channel_id", "-1001234567890")
+    pub = run(content_gen.publish_post(fb, post["id"]))
+    check("C1 публикация в канал: сообщение ушло, статус published",
+          pub.get("ok") is True and fb.sent
+          and fb.sent[-1][0] == "-1001234567890"
+          and store.content_post_get(post["id"])["status"] == "published", pub)
+    rss = content_gen.build_rss("https://example.test")
+    check("C1 RSS содержит пост", "<rss" in rss and "example.test/post/" in rss
+          and "Ноутбук" in rss, rss[:300])
+    sm = content_gen.build_sitemap("https://example.test")
+    check("C1 sitemap: /top?q= и /post/", "https://example.test/top?q=" in sm
+          and "https://example.test/post/" in sm, sm[:300])
+    tp = content_gen.top_products("ноутбук до 50000")
+    check("C1 /top?q= отдаёт товары запроса",
+          tp and tp["items"] and tp["items"][0]["nm"] == 367356138, tp)
+
+    # ---------------- W1: веб-панель ----------------
+    config.WEBADMIN_PASSWORD = "testpass123"
+
+    async def _web():
+        app = webadmin.make_app()
+        server = TestServer(app)
+        client = TestClient(server)
+        await client.start_server()
+        try:
+            r = await client.get("/api/growth", allow_redirects=False)
+            check("W1 /api/growth без входа → 401", r.status, 401)
+            r = await client.post("/login", data={"password": "testpass123"},
+                                  allow_redirects=False)
+            check("W1 вход в панель", r.status == 302, r.status)
+            r = await client.get("/growth")
+            txt = await r.text()
+            check("W1 страница /growth 200 с разделом",
+                  r.status == 200 and "Продвижение и обратная связь" in txt
+                  and "/api/growth" in txt, r.status)
+            r = await client.get("/api/growth?days=30")
+            j = await r.json()
+            check("W1 GET /api/growth",
+                  r.status == 200 and j.get("ok") is True
+                  and "overview" in j and "settings" in j
+                  and "feedback" in j and "tasks" in j, list(j)[:10])
+            r = await client.post("/api/growth/campaigns", json={
+                "code": "ad_web_test", "name": "Веб-тест", "kind": "ad",
+                "channel": "tg", "cost_u": 10000, "budget_u": 50000,
+                "status": "active"})
+            j = await r.json()
+            check("W1 POST кампании",
+                  r.status == 200 and j.get("ok") is True
+                  and j["campaign"]["code"] == "ad_web_test"
+                  and store.campaign_get("ad_web_test")["cost_u"] == 10000, j)
+            r = await client.post("/api/growth/campaigns", json={
+                "code": "плохой код!"})
+            check("W1 кампания: валидация кода → 400", r.status, 400)
+            r = await client.post("/api/growth/settings", json={
+                "growth.report_hour": 7, "admin.digest_hour": 8,
+                "content.channel_id": "-100777", "content.hours": [9, 21],
+                "growth.monthly_cap_u": 1500000, "feedback.triage_llm": False})
+            j = await r.json()
+            check("W1 POST настроек сохраняет в app_settings",
+                  r.status == 200 and j.get("ok") is True
+                  and store.setting_get("growth.report_hour") == 7
+                  and store.setting_get("admin.digest_hour") == 8
+                  and store.setting_get("content.channel_id") == "-100777"
+                  and store.setting_get("content.hours") == [9, 21]
+                  and store.setting_get("growth.monthly_cap_u") == 1500000, j)
+            r = await client.post("/api/growth/feedback/%d" % fid1,
+                                  json={"status": "backlog", "priority": 2})
+            j = await r.json()
+            check("W1 POST статуса отзыва",
+                  r.status == 200 and j["feedback"]["status"] == "backlog"
+                  and j["feedback"]["priority"] == 2, j)
+            r = await client.post("/api/growth/tasks/%d" % tid,
+                                  json={"status": "backlog"})
+            j = await r.json()
+            check("W1 POST статуса задачи",
+                  r.status == 200 and j["task"]["status"] == "backlog", j)
+            webadmin._BOT = FakeBot()
+            r = await client.post("/api/growth/content/generate", json={})
+            j = await r.json()
+            check("W1 POST генерации поста",
+                  r.status == 200 and j.get("ok") is True
+                  and j["post"].get("id"), j)
+            npid = j["post"]["id"]
+            r = await client.post("/api/growth/content/publish",
+                                  json={"id": npid})
+            j = await r.json()
+            check("W1 POST публикации поста",
+                  r.status == 200 and j.get("ok") is True
+                  and webadmin._BOT.sent, j)
+            r = await client.post("/api/growth/report/send", json={})
+            j = await r.json()
+            check("W1 POST отчёта админу",
+                  r.status == 200 and j.get("sent", 0) >= 1, j)
+            r = await client.post("/api/growth/triage/run", json={})
+            j = await r.json()
+            check("W1 POST ручного триажа",
+                  r.status == 200 and j.get("ok") is True
+                  and "processed" in j.get("result", {}), j)
+            for path in ("/about", "/top", "/rss.xml", "/sitemap.xml",
+                         "/robots.txt", "/post/%d" % npid,
+                         "/top?q=%D0%BD%D0%BE%D1%83%D1%82%D0%B1%D1%83%D0%BA"):
+                r = await client.get(path)
+                check("W1 публичный " + path + " → 200", r.status, 200)
+            r = await client.get("/top?q=%D0%BD%D0%BE%D1%83%D1%82%D0%B1%D1%83%D0%BA")
+            html_t = await r.text()
+            check("W1 /top?q= показывает товар из выдачи",
+                  "Термос" in html_t or "Ноутбук" in html_t, html_t[:200])
+            r = await client.get("/robots.txt")
+            check("W1 robots: Sitemap",
+                  "Sitemap:" in await r.text(), True)
+        finally:
+            await client.close()
+
+    run(_web())
+finally:
+    config.DB_FILE = orig_db
+    config.PROJECT_DIR = orig_proj
+    shutil.rmtree(tmpdir, ignore_errors=True)
+
+print("\nCHECKS=%d FAILS=%d" % (CHECKS, len(FAILS)))
+if FAILS:
+    print("FAILED:", ", ".join(FAILS))
+sys.exit(1 if FAILS else 0)

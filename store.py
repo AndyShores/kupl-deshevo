@@ -369,6 +369,87 @@ CREATE TABLE IF NOT EXISTS day_stats(
     value REAL NOT NULL,
     PRIMARY KEY (day, metric)
 );
+-- 23.12.2026 (growth strategy): атрибуция источников/кампаний, учёт показов
+-- партнёрских ссылок, контент-посты, SEO-поиски, эксперименты.
+CREATE TABLE IF NOT EXISTS campaigns(
+    code TEXT PRIMARY KEY,
+    name TEXT NOT NULL DEFAULT '',
+    kind TEXT NOT NULL DEFAULT 'ad',
+    channel TEXT NOT NULL DEFAULT '',
+    cost_u INTEGER NOT NULL DEFAULT 0,
+    budget_u INTEGER NOT NULL DEFAULT 0,
+    status TEXT NOT NULL DEFAULT 'active',
+    note TEXT NOT NULL DEFAULT '',
+    started_ts REAL NOT NULL,
+    updated_ts REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS outbound_clicks(
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts REAL NOT NULL,
+    user_id INTEGER,
+    platform TEXT,
+    sku TEXT,
+    url TEXT,
+    campaign TEXT,
+    context TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_clicks_ts ON outbound_clicks(ts, platform);
+CREATE TABLE IF NOT EXISTS feedback_clusters(
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts REAL NOT NULL,
+    updated_ts REAL NOT NULL,
+    title TEXT NOT NULL,
+    category TEXT NOT NULL DEFAULT 'other',
+    priority INTEGER NOT NULL DEFAULT 3,
+    count INTEGER NOT NULL DEFAULT 0,
+    status TEXT NOT NULL DEFAULT 'open',
+    sample_json TEXT
+);
+CREATE TABLE IF NOT EXISTS feedback_tasks(
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts REAL NOT NULL,
+    updated_ts REAL NOT NULL,
+    cluster_id INTEGER,
+    title TEXT NOT NULL,
+    spec_text TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'new',
+    commit_hash TEXT NOT NULL DEFAULT '',
+    agent TEXT NOT NULL DEFAULT '',
+    note TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS content_posts(
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts REAL NOT NULL,
+    kind TEXT NOT NULL DEFAULT 'deals',
+    title TEXT NOT NULL DEFAULT '',
+    text TEXT NOT NULL,
+    payload_json TEXT,
+    status TEXT NOT NULL DEFAULT 'draft',
+    channel TEXT NOT NULL DEFAULT '',
+    published_ts REAL,
+    error TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS search_log(
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts REAL NOT NULL,
+    query TEXT NOT NULL,
+    n INTEGER NOT NULL DEFAULT 0,
+    min_u INTEGER,
+    max_u INTEGER,
+    sample_json TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_search_log_ts ON search_log(ts);
+CREATE TABLE IF NOT EXISTS experiments(
+    code TEXT PRIMARY KEY,
+    name TEXT NOT NULL DEFAULT '',
+    metric TEXT NOT NULL DEFAULT '',
+    variants_json TEXT NOT NULL DEFAULT '[]',
+    status TEXT NOT NULL DEFAULT 'draft',
+    winner TEXT NOT NULL DEFAULT '',
+    note TEXT NOT NULL DEFAULT '',
+    started_ts REAL,
+    updated_ts REAL NOT NULL
+);
 """
 
 
@@ -493,6 +574,33 @@ def init_db() -> None:
             con.execute("ALTER TABLE shares ADD COLUMN token TEXT")
         con.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_shares_token "
                     "ON shares(token)")
+        # 23.12.2026 (growth): first-touch источник/кампания в user_stats.
+        cols = [r[1] for r in con.execute(
+            "PRAGMA table_info(user_stats)").fetchall()]
+        if cols:
+            if "source" not in cols:
+                con.execute("ALTER TABLE user_stats ADD COLUMN source TEXT")
+            if "campaign" not in cols:
+                con.execute("ALTER TABLE user_stats ADD COLUMN campaign TEXT")
+        # 23.12.2026 (feedback automation): тип/текст/оценка/статус/приоритет
+        # отзыва, контекст, кластер, исправляющий коммит, уведомление.
+        cols = [r[1] for r in con.execute(
+            "PRAGMA table_info(feedback)").fetchall()]
+        if cols:
+            for _col, _ddl in (
+                    ("kind", "TEXT DEFAULT 'match'"),
+                    ("source", "TEXT DEFAULT ''"),
+                    ("text", "TEXT DEFAULT ''"),
+                    ("score", "INTEGER"),
+                    ("context_json", "TEXT DEFAULT ''"),
+                    ("status", "TEXT DEFAULT 'new'"),
+                    ("priority", "INTEGER DEFAULT 3"),
+                    ("cluster_id", "INTEGER"),
+                    ("fixed_commit", "TEXT DEFAULT ''"),
+                    ("notified_at", "REAL")):
+                if _col not in cols:
+                    con.execute("ALTER TABLE feedback ADD COLUMN %s %s"
+                                % (_col, _ddl))
         con.commit()
     finally:
         con.close()
@@ -2103,12 +2211,15 @@ def feedback_add(user_id: int | None, verdict: str, name: str = "",
     """Сохранить оценку пользователя: verdict same|other|unsure."""
     con = db()
     try:
+        # 23.12.2026: заготовка без вердикта — status='awaiting' (авто-триаж
+        # берёт только реальные отзывы); после вердикта → 'new'.
+        st = "new" if str(verdict or "").strip() else "awaiting"
         cur = con.execute(
             "INSERT INTO feedback(ts, user_id, verdict, name, cand, platform, "
-            "price_u, variant, delta_pct) VALUES(?,?,?,?,?,?,?,?,?)",
+            "price_u, variant, delta_pct, status) VALUES(?,?,?,?,?,?,?,?,?,?)",
             (time.time(), user_id, str(verdict)[:16], (name or "")[:300],
              (cand or "")[:300], (platform or "")[:32], price_u,
-             (variant or "")[:16], delta_pct))
+             (variant or "")[:16], delta_pct, st))
         con.commit()
         return int(cur.lastrowid)
     finally:
@@ -2142,11 +2253,15 @@ def feedback_set_verdict(fid: int, verdict: str,
     try:
         if user_id is None:
             cur = con.execute(
-                "UPDATE feedback SET verdict=? WHERE id=? AND verdict=''",
+                "UPDATE feedback SET verdict=?, status=CASE WHEN "
+                "COALESCE(status,'new') IN ('new','awaiting') THEN 'new' "
+                "ELSE status END WHERE id=? AND verdict=''",
                 (v, int(fid)))
         else:
             cur = con.execute(
-                "UPDATE feedback SET verdict=? WHERE id=? AND verdict='' "
+                "UPDATE feedback SET verdict=?, status=CASE WHEN "
+                "COALESCE(status,'new') IN ('new','awaiting') THEN 'new' "
+                "ELSE status END WHERE id=? AND verdict='' "
                 "AND (user_id=? OR user_id IS NULL)",
                 (v, int(fid), int(user_id)))
         con.commit()
@@ -2620,4 +2735,860 @@ def analytics_overview(days: int = 30) -> dict:
         "savings": savings,
         "retention": retention,
         "day_stats": day_stats_get(min(days, 30)),
+    }
+
+
+# ---------------- 23.12.2026: growth / кампании / фидбек-автоматика ----------------
+
+_SOURCE_PREFIXES = ("ref", "share", "ad", "ch", "seo", "dir", "partner")
+
+
+def source_bucket(payload: str | None) -> str:
+    """Источник старта из payload deep-link: префикс до '_' или organic."""
+    raw = str(payload or "").strip()
+    if not raw:
+        return "organic"
+    head = raw.split("_", 1)[0].lower()
+    return head if head in _SOURCE_PREFIXES else "other"
+
+
+def source_register(user_id: int | None, source: str,
+                    campaign: str | None = None) -> bool:
+    """First-touch источник/кампания пользователя (не перезаписываем)."""
+    try:
+        uid = int(user_id or 0)
+    except (TypeError, ValueError):
+        return False
+    if not uid:
+        return False
+    now = time.time()
+    src = str(source or "")[:32]
+    camp = (str(campaign)[:64] if campaign else None)
+    con = db()
+    try:
+        con.execute(
+            "INSERT INTO user_stats(user_id, source, campaign, ts) "
+            "VALUES(?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET "
+            "source=CASE WHEN user_stats.source IS NULL OR user_stats.source='' "
+            "THEN excluded.source ELSE user_stats.source END, "
+            "campaign=CASE WHEN user_stats.campaign IS NULL OR user_stats.campaign='' "
+            "THEN excluded.campaign ELSE user_stats.campaign END, "
+            "ts=excluded.ts",
+            (uid, src, camp, now))
+        con.commit()
+    except Exception:  # noqa: BLE001
+        return False
+    finally:
+        con.close()
+    return True
+
+
+def user_source_get(user_id: int | None) -> dict:
+    try:
+        uid = int(user_id or 0)
+    except (TypeError, ValueError):
+        return {"source": "", "campaign": ""}
+    con = db()
+    try:
+        row = con.execute(
+            "SELECT source, campaign FROM user_stats WHERE user_id=?",
+            (uid,)).fetchone()
+    finally:
+        con.close()
+    if not row:
+        return {"source": "", "campaign": ""}
+    return {"source": row[0] or "", "campaign": row[1] or ""}
+
+
+def user_event_count(user_id: int | None, event: str) -> int:
+    try:
+        uid = int(user_id or 0)
+    except (TypeError, ValueError):
+        return 0
+    if not uid:
+        return 0
+    con = db()
+    try:
+        row = con.execute(
+            "SELECT COUNT(*) FROM events WHERE user_id=? AND event=?",
+            (uid, str(event or ""))).fetchone()
+    finally:
+        con.close()
+    return int(row[0] or 0) if row else 0
+
+
+def _campaign_row(r) -> dict:
+    return {"code": r[0], "name": r[1] or "", "kind": r[2] or "ad",
+            "channel": r[3] or "", "cost_u": int(r[4] or 0),
+            "budget_u": int(r[5] or 0), "status": r[6] or "active",
+            "note": r[7] or "", "started_ts": r[8] or 0,
+            "updated_ts": r[9] or 0}
+
+
+_CAMPAIGN_COLS = "code, name, kind, channel, cost_u, budget_u, status, note, started_ts, updated_ts"
+
+
+def campaign_ensure(code: str, kind: str = "ad", name: str = "") -> bool:
+    """Создать кампанию, если её ещё нет. True — если создана."""
+    code = str(code or "").strip()[:64]
+    if not code:
+        return False
+    now = time.time()
+    con = db()
+    try:
+        cur = con.execute(
+            "INSERT OR IGNORE INTO campaigns(code, name, kind, channel, "
+            "cost_u, budget_u, status, note, started_ts, updated_ts) "
+            "VALUES(?,?,?,'',0,0,'active','',?,?)",
+            (code, (name or code)[:120], (kind or "ad")[:16], now, now))
+        con.commit()
+        return cur.rowcount == 1
+    finally:
+        con.close()
+
+
+def campaign_upsert(code: str, name: str = "", kind: str = "ad",
+                    channel: str = "", cost_u: int = 0, budget_u: int = 0,
+                    status: str = "active", note: str = "") -> dict | None:
+    code = str(code or "").strip()[:64]
+    if not code:
+        return None
+    now = time.time()
+    con = db()
+    try:
+        con.execute(
+            "INSERT INTO campaigns(code, name, kind, channel, cost_u, "
+            "budget_u, status, note, started_ts, updated_ts) "
+            "VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(code) DO UPDATE SET "
+            "name=excluded.name, kind=excluded.kind, channel=excluded.channel, "
+            "cost_u=excluded.cost_u, budget_u=excluded.budget_u, "
+            "status=excluded.status, note=excluded.note, "
+            "updated_ts=excluded.updated_ts",
+            (code, (name or code)[:120], (kind or "ad")[:16],
+             (channel or "")[:120], max(0, int(cost_u or 0)),
+             max(0, int(budget_u or 0)), (status or "active")[:16],
+             (note or "")[:400], now, now))
+        con.commit()
+    finally:
+        con.close()
+    return campaign_get(code)
+
+
+def campaign_get(code: str) -> dict | None:
+    con = db()
+    try:
+        r = con.execute("SELECT " + _CAMPAIGN_COLS + " FROM campaigns "
+                        "WHERE code=?", (str(code or ""),)).fetchone()
+    finally:
+        con.close()
+    return _campaign_row(r) if r else None
+
+
+def campaign_list() -> list[dict]:
+    con = db()
+    try:
+        rows = con.execute("SELECT " + _CAMPAIGN_COLS + " FROM campaigns "
+                           "ORDER BY started_ts DESC, code").fetchall()
+    finally:
+        con.close()
+    return [_campaign_row(r) for r in rows]
+
+
+def campaign_update(code: str, **fields) -> bool:
+    allowed = ("name", "kind", "channel", "cost_u", "budget_u", "status",
+               "note")
+    sets, vals = [], []
+    for k in allowed:
+        if k in fields:
+            v = fields[k]
+            if k in ("cost_u", "budget_u"):
+                v = max(0, int(v or 0))
+            else:
+                v = str(v or "")[:400]
+            sets.append(k + "=?")
+            vals.append(v)
+    if not sets:
+        return bool(campaign_get(code))
+    sets.append("updated_ts=?")
+    vals.append(time.time())
+    vals.append(str(code or ""))
+    con = db()
+    try:
+        cur = con.execute("UPDATE campaigns SET " + ", ".join(sets)
+                          + " WHERE code=?", tuple(vals))
+        con.commit()
+        return cur.rowcount > 0
+    finally:
+        con.close()
+
+
+def campaign_add_cost(code: str, delta_u: int) -> bool:
+    con = db()
+    try:
+        cur = con.execute(
+            "UPDATE campaigns SET cost_u=MAX(0, cost_u+?), updated_ts=? "
+            "WHERE code=?", (int(delta_u or 0), time.time(),
+                             str(code or "")))
+        con.commit()
+        return cur.rowcount > 0
+    finally:
+        con.close()
+
+
+def click_log(user_id: int | None, platform: str, sku: str = "",
+              url: str = "", campaign: str = "",
+              context: str = "") -> int:
+    con = db()
+    try:
+        cur = con.execute(
+            "INSERT INTO outbound_clicks(ts, user_id, platform, sku, url, "
+            "campaign, context) VALUES(?,?,?,?,?,?,?)",
+            (time.time(), user_id, (platform or "")[:32], (sku or "")[:120],
+             (url or "")[:1000], (campaign or "")[:64], (context or "")[:32]))
+        con.commit()
+        return int(cur.lastrowid)
+    finally:
+        con.close()
+
+
+def feedback_add_ext(user_id: int | None, kind: str = "other",
+                     text: str = "", score: int | None = None,
+                     source: str = "bot", context_json: str | dict | None = "",
+                     verdict: str = "", name: str = "", cand: str = "",
+                     platform: str = "", price_u: int | None = None,
+                     variant: str = "", delta_pct: float | None = None) -> int:
+    if isinstance(context_json, (dict, list)):
+        try:
+            context_json = json.dumps(context_json, ensure_ascii=False)
+        except (TypeError, ValueError):
+            context_json = ""
+    con = db()
+    try:
+        cur = con.execute(
+            "INSERT INTO feedback(ts, user_id, verdict, name, cand, platform, "
+            "price_u, variant, delta_pct, kind, source, text, score, "
+            "context_json, status, priority) "
+            "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,'new',3)",
+            (time.time(), user_id, str(verdict or "")[:16],
+             (name or "")[:300], (cand or "")[:300], (platform or "")[:32],
+             price_u, (variant or "")[:16], delta_pct,
+             (kind or "other")[:24], (source or "bot")[:32],
+             (text or "")[:2000], score, str(context_json or "")[:2000]))
+        con.commit()
+        return int(cur.lastrowid)
+    finally:
+        con.close()
+
+
+_FEEDBACK_COLS = ("id, ts, user_id, verdict, name, cand, platform, price_u, "
+                  "variant, delta_pct, kind, source, text, score, "
+                  "context_json, status, priority, cluster_id, fixed_commit, "
+                  "notified_at")
+
+
+def _feedback_row(r) -> dict:
+    keys = [c.strip() for c in _FEEDBACK_COLS.split(",")]
+    return dict(zip(keys, r))
+
+
+def feedback_list_ext(days: int = 30, status: str | None = None,
+                      kind: str | None = None, limit: int = 200) -> list[dict]:
+    since = time.time() - max(1, int(days or 30)) * 86400
+    where = ["ts>=?"]
+    args: list = [since]
+    if status:
+        where.append("status=?")
+        args.append(str(status))
+    if kind:
+        where.append("kind=?")
+        args.append(str(kind))
+    args.append(max(1, min(1000, int(limit or 200))))
+    con = db()
+    try:
+        rows = con.execute(
+            "SELECT " + _FEEDBACK_COLS + " FROM feedback WHERE "
+            + " AND ".join(where) + " ORDER BY ts DESC LIMIT ?",
+            tuple(args)).fetchall()
+    finally:
+        con.close()
+    return [_feedback_row(r) for r in rows]
+
+
+def feedback_get_ext(fid: int) -> dict | None:
+    con = db()
+    try:
+        r = con.execute("SELECT " + _FEEDBACK_COLS + " FROM feedback "
+                        "WHERE id=?", (int(fid),)).fetchone()
+    finally:
+        con.close()
+    return _feedback_row(r) if r else None
+
+
+def feedback_status_counts() -> dict:
+    con = db()
+    try:
+        rows = con.execute(
+            "SELECT COALESCE(status,'new'), COUNT(*) FROM feedback "
+            "GROUP BY COALESCE(status,'new')").fetchall()
+    finally:
+        con.close()
+    return {str(r[0]): int(r[1] or 0) for r in rows}
+
+
+def feedback_update(fid: int, **fields) -> bool:
+    allowed = ("status", "priority", "cluster_id", "fixed_commit",
+               "notified_at", "kind", "text", "score", "source")
+    sets, vals = [], []
+    for k in allowed:
+        if k in fields:
+            v = fields[k]
+            if k == "priority":
+                v = max(0, min(3, int(v if v is not None else 3)))
+            elif k == "cluster_id":
+                v = int(v) if v is not None else None
+            else:
+                v = str(v or "")[:2000]
+            sets.append(k + "=?")
+            vals.append(v)
+    if not sets:
+        return False
+    vals.append(int(fid))
+    con = db()
+    try:
+        cur = con.execute("UPDATE feedback SET " + ", ".join(sets)
+                          + " WHERE id=?", tuple(vals))
+        con.commit()
+        return cur.rowcount > 0
+    finally:
+        con.close()
+
+
+def feedback_pending(limit: int = 100) -> list[dict]:
+    con = db()
+    try:
+        rows = con.execute(
+            "SELECT " + _FEEDBACK_COLS + " FROM feedback "
+            "WHERE COALESCE(status,'new')='new' ORDER BY ts ASC LIMIT ?",
+            (max(1, min(500, int(limit or 100))),)).fetchall()
+    finally:
+        con.close()
+    return [_feedback_row(r) for r in rows]
+
+
+def _cluster_row(r) -> dict:
+    return {"id": r[0], "ts": r[1], "updated_ts": r[2], "title": r[3],
+            "category": r[4], "priority": int(r[5] or 3),
+            "count": int(r[6] or 0), "status": r[7] or "open",
+            "sample_json": r[8] or ""}
+
+
+def feedback_cluster_add_or_inc(title: str, category: str = "other",
+                                priority: int = 3,
+                                sample: str = "") -> int:
+    title = str(title or "").strip()[:200] or "Без темы"
+    now = time.time()
+    con = db()
+    try:
+        row = con.execute(
+            "SELECT id FROM feedback_clusters WHERE status='open' AND title=? "
+            "AND category=? ORDER BY id DESC LIMIT 1",
+            (title, (category or "other")[:32])).fetchone()
+        if row:
+            cid = int(row[0])
+            con.execute(
+                "UPDATE feedback_clusters SET count=count+1, "
+                "priority=MIN(priority, ?), updated_ts=?, "
+                "sample_json=CASE WHEN COALESCE(sample_json,'')='' THEN ? "
+                "ELSE sample_json END WHERE id=?",
+                (int(priority), now, str(sample or "")[:1000], cid))
+            con.commit()
+            return cid
+        cur = con.execute(
+            "INSERT INTO feedback_clusters(ts, updated_ts, title, category, "
+            "priority, count, status, sample_json) VALUES(?,?,?,?,?,1,'open',?)",
+            (now, now, title, (category or "other")[:32], int(priority),
+             str(sample or "")[:1000]))
+        con.commit()
+        return int(cur.lastrowid)
+    finally:
+        con.close()
+
+
+def feedback_cluster_list(limit: int = 100) -> list[dict]:
+    con = db()
+    try:
+        rows = con.execute(
+            "SELECT id, ts, updated_ts, title, category, priority, count, "
+            "status, sample_json FROM feedback_clusters "
+            "ORDER BY updated_ts DESC LIMIT ?",
+            (max(1, min(500, int(limit or 100))),)).fetchall()
+    finally:
+        con.close()
+    return [_cluster_row(r) for r in rows]
+
+
+def feedback_task_add(cluster_id: int | None, title: str, spec_text: str = "",
+                      status: str = "new") -> int:
+    now = time.time()
+    con = db()
+    try:
+        cur = con.execute(
+            "INSERT INTO feedback_tasks(ts, updated_ts, cluster_id, title, "
+            "spec_text, status) VALUES(?,?,?,?,?,?)",
+            (now, now, cluster_id, str(title or "")[:200],
+             str(spec_text or "")[:4000], (status or "new")[:24]))
+        con.commit()
+        return int(cur.lastrowid)
+    finally:
+        con.close()
+
+
+def feedback_task_ensure(cluster_id: int | None, title: str,
+                         spec_text: str = "") -> int:
+    con = db()
+    try:
+        row = con.execute(
+            "SELECT id FROM feedback_tasks WHERE cluster_id IS ? AND "
+            "status NOT IN ('done','rejected','deployed') "
+            "ORDER BY id DESC LIMIT 1", (cluster_id,)).fetchone()
+    finally:
+        con.close()
+    if row:
+        return int(row[0])
+    return feedback_task_add(cluster_id, title, spec_text)
+
+
+def _task_row(r) -> dict:
+    return {"id": r[0], "ts": r[1], "updated_ts": r[2], "cluster_id": r[3],
+            "title": r[4], "spec_text": r[5], "status": r[6],
+            "commit_hash": r[7] or "", "agent": r[8] or "",
+            "note": r[9] or ""}
+
+
+def feedback_task_list(limit: int = 100) -> list[dict]:
+    con = db()
+    try:
+        rows = con.execute(
+            "SELECT id, ts, updated_ts, cluster_id, title, spec_text, status, "
+            "commit_hash, agent, note FROM feedback_tasks "
+            "ORDER BY updated_ts DESC LIMIT ?",
+            (max(1, min(500, int(limit or 100))),)).fetchall()
+    finally:
+        con.close()
+    return [_task_row(r) for r in rows]
+
+
+def feedback_task_get(tid: int) -> dict | None:
+    con = db()
+    try:
+        r = con.execute(
+            "SELECT id, ts, updated_ts, cluster_id, title, spec_text, status, "
+            "commit_hash, agent, note FROM feedback_tasks WHERE id=?",
+            (int(tid),)).fetchone()
+    finally:
+        con.close()
+    return _task_row(r) if r else None
+
+
+def feedback_task_update(tid: int, **fields) -> bool:
+    allowed = ("status", "commit_hash", "agent", "note", "spec_text", "title")
+    sets, vals = [], []
+    for k in allowed:
+        if k in fields:
+            v = str(fields[k] or "")[:4000]
+            sets.append(k + "=?")
+            vals.append(v)
+    if not sets:
+        return False
+    sets.append("updated_ts=?")
+    vals.append(time.time())
+    vals.append(int(tid))
+    con = db()
+    try:
+        cur = con.execute("UPDATE feedback_tasks SET " + ", ".join(sets)
+                          + " WHERE id=?", tuple(vals))
+        con.commit()
+        return cur.rowcount > 0
+    finally:
+        con.close()
+
+
+def content_post_add(kind: str, title: str, text: str,
+                     payload_json=None, status: str = "draft",
+                     channel: str = "") -> int:
+    if not isinstance(payload_json, str):
+        payload_json = json.dumps(payload_json or [], ensure_ascii=False)
+    con = db()
+    try:
+        cur = con.execute(
+            "INSERT INTO content_posts(ts, kind, title, text, payload_json, "
+            "status, channel) VALUES(?,?,?,?,?,?,?)",
+            (time.time(), (kind or "deals")[:32], (title or "")[:200],
+             str(text or ""), payload_json, (status or "draft")[:24],
+             (channel or "")[:80]))
+        con.commit()
+        return int(cur.lastrowid)
+    finally:
+        con.close()
+
+
+def content_post_get(pid: int) -> dict | None:
+    con = db()
+    try:
+        r = con.execute(
+            "SELECT id, ts, kind, title, text, payload_json, status, channel, "
+            "published_ts, error FROM content_posts WHERE id=?",
+            (int(pid),)).fetchone()
+    finally:
+        con.close()
+    return _post_row(r) if r else None
+
+
+def _post_row(r) -> dict:
+    return {"id": r[0], "ts": r[1], "kind": r[2], "title": r[3],
+            "text": r[4], "payload_json": r[5] or "", "status": r[6] or "draft",
+            "channel": r[7] or "", "published_ts": r[8], "error": r[9] or ""}
+
+
+def content_post_list(limit: int = 50, status: str | None = None) -> list[dict]:
+    args: list = []
+    q = ("SELECT id, ts, kind, title, text, payload_json, status, channel, "
+         "published_ts, error FROM content_posts")
+    if status:
+        q += " WHERE status=?"
+        args.append(str(status))
+    q += " ORDER BY id DESC LIMIT ?"
+    args.append(max(1, min(500, int(limit or 50))))
+    con = db()
+    try:
+        rows = con.execute(q, tuple(args)).fetchall()
+    finally:
+        con.close()
+    return [_post_row(r) for r in rows]
+
+
+def content_post_update(pid: int, **fields) -> bool:
+    allowed = ("status", "channel", "published_ts", "error", "text", "title")
+    sets, vals = [], []
+    for k in allowed:
+        if k in fields:
+            v = fields[k]
+            if k == "published_ts":
+                v = float(v) if v is not None else None
+            else:
+                v = str(v or "")[:8000]
+            sets.append(k + "=?")
+            vals.append(v)
+    if not sets:
+        return False
+    vals.append(int(pid))
+    con = db()
+    try:
+        cur = con.execute("UPDATE content_posts SET " + ", ".join(sets)
+                          + " WHERE id=?", tuple(vals))
+        con.commit()
+        return cur.rowcount > 0
+    finally:
+        con.close()
+
+
+def search_log_add(query: str, products: list[dict], min_u: int | None = None,
+                   max_u: int | None = None) -> int:
+    """Сохранить реальную поисковую выдачу (для /top и контента)."""
+    q = str(query or "").strip()[:120]
+    if not q:
+        return 0
+    sample = []
+    for p in (products or [])[:20]:
+        if not isinstance(p, dict):
+            continue
+        try:
+            sample.append({
+                "id": p.get("id"),
+                "name": str(p.get("name") or "")[:200],
+                "brand": str(p.get("brand") or "")[:80],
+                "salePriceU": p.get("salePriceU"),
+                "priceU": p.get("priceU"),
+                "rating": p.get("rating"),
+                "feedbacks": p.get("feedbacks"),
+            })
+        except Exception:  # noqa: BLE001
+            continue
+    try:
+        raw = json.dumps(sample, ensure_ascii=False)
+    except (TypeError, ValueError):
+        raw = "[]"
+    con = db()
+    try:
+        cur = con.execute(
+            "INSERT INTO search_log(ts, query, n, min_u, max_u, sample_json) "
+            "VALUES(?,?,?,?,?,?)",
+            (time.time(), q, len(products or []), min_u, max_u, raw))
+        con.commit()
+        return int(cur.lastrowid)
+    finally:
+        con.close()
+
+
+def search_log_recent(days: int = 30, limit: int = 50) -> list[dict]:
+    since = time.time() - max(1, int(days or 30)) * 86400
+    con = db()
+    try:
+        rows = con.execute(
+            "SELECT id, ts, query, n, min_u, max_u, sample_json FROM search_log "
+            "WHERE ts>=? AND n>0 ORDER BY ts DESC LIMIT ?",
+            (since, max(1, min(500, int(limit or 50))))).fetchall()
+    finally:
+        con.close()
+    out = []
+    for r in rows:
+        try:
+            sample = json.loads(r[6] or "[]")
+        except (TypeError, ValueError):
+            sample = []
+        out.append({"id": r[0], "ts": r[1], "query": r[2], "n": int(r[3] or 0),
+                    "min_u": r[4], "max_u": r[5], "products": sample})
+    return out
+
+
+def experiments_list() -> list[dict]:
+    con = db()
+    try:
+        rows = con.execute(
+            "SELECT code, name, metric, variants_json, status, winner, note, "
+            "started_ts, updated_ts FROM experiments ORDER BY updated_ts DESC"
+        ).fetchall()
+    finally:
+        con.close()
+    out = []
+    for r in rows:
+        try:
+            variants = json.loads(r[3] or "[]")
+        except (TypeError, ValueError):
+            variants = []
+        out.append({"code": r[0], "name": r[1] or "", "metric": r[2] or "",
+                    "variants": variants, "status": r[4] or "draft",
+                    "winner": r[5] or "", "note": r[6] or "",
+                    "started_ts": r[7], "updated_ts": r[8]})
+    return out
+
+
+def growth_overview(days: int = 30) -> dict:
+    """Воронка продвижения по источникам/кампаниям, retention, фидбек, клики."""
+    days = max(1, int(days or 30))
+    now = time.time()
+    since = int(now - days * 86400)
+    con = db()
+    try:
+        rows = con.execute(
+            "SELECT ts, user_id, event, platform, method, payload FROM events "
+            "WHERE ts>=?", (since,)).fetchall()
+        starts_all = con.execute(
+            "SELECT user_id, payload FROM events WHERE event='start' AND "
+            "user_id IS NOT NULL ORDER BY ts ASC, id ASC").fetchall()
+        clicks = con.execute(
+            "SELECT ts, user_id, platform, campaign FROM outbound_clicks "
+            "WHERE ts>=?", (since,)).fetchall()
+        fb_rows = con.execute(
+            "SELECT kind, status, priority, score, verdict FROM feedback "
+            "WHERE ts>=?", (since,)).fetchall()
+        clusters = con.execute(
+            "SELECT status, COUNT(*) FROM feedback_clusters GROUP BY status"
+        ).fetchall()
+        tasks = con.execute(
+            "SELECT status, COUNT(*) FROM feedback_tasks GROUP BY status"
+        ).fetchall()
+        posts = con.execute(
+            "SELECT status, COUNT(*) FROM content_posts GROUP BY status"
+        ).fetchall()
+        campaigns = campaign_list()
+    finally:
+        con.close()
+
+    user_src: dict[int, str] = {}
+    user_camp: dict[int, str] = {}
+    for uid, payload in starts_all:
+        if uid in user_src:
+            continue
+        bucket = source_bucket(payload)
+        user_src[int(uid)] = bucket
+        camp = str(payload or "").strip()[:64]
+        head = camp.split("_", 1)[0].lower()
+        user_camp[int(uid)] = camp if head in ("ad", "ch", "seo", "dir",
+                                               "partner") else ""
+
+    event_counts: dict[str, int] = {}
+    day_map: dict[str, dict] = {}
+    for i in range(days):
+        d = time.strftime("%Y-%m-%d", time.localtime(now - i * 86400))
+        day_map[d] = {"day": d, "starts": 0, "compares": 0, "users": set(),
+                      "shares": 0, "pay_ok": 0}
+    bucket_stats: dict[str, dict] = {}
+
+    def _bs(bucket: str) -> dict:
+        return bucket_stats.setdefault(bucket, {
+            "source": bucket, "starts": 0, "users": set(), "active": set(),
+            "compares": 0, "shares": 0, "pay_start": 0, "pay_ok": 0})
+
+    period_users: set[int] = set()
+    user_events: dict[int, list[float]] = {}
+    first_start: dict[int, float] = {}
+    active_users: set[int] = set()
+    for ts, uid, event, platform, method, payload in rows:
+        event = str(event or "")
+        event_counts[event] = event_counts.get(event, 0) + 1
+        try:
+            fts = float(ts)
+        except (TypeError, ValueError):
+            continue
+        dkey = time.strftime("%Y-%m-%d", time.localtime(fts))
+        dm = day_map.get(dkey)
+        if uid:
+            uid = int(uid)
+            period_users.add(uid)
+            if dm is not None:
+                dm["users"].add(uid)
+            user_events.setdefault(uid, []).append(fts)
+        if event == "start":
+            bucket = user_src.get(uid or 0) or source_bucket(payload)
+            st = _bs(bucket)
+            st["starts"] += 1
+            if uid:
+                st["users"].add(uid)
+            if dm is not None:
+                dm["starts"] += 1
+                if uid:
+                    first_start.setdefault(uid, fts)
+        elif event in ("compare", "compare_ok", "card", "price"):
+            if uid:
+                active_users.add(uid)
+                st = _bs(user_src.get(uid, "organic"))
+                st["active"].add(uid)
+            if event == "compare_ok":
+                if uid:
+                    _bs(user_src.get(uid, "organic"))["compares"] += 1
+                if dm is not None:
+                    dm["compares"] += 1
+        elif event == "share":
+            if uid:
+                _bs(user_src.get(uid, "organic"))["shares"] += 1
+            if dm is not None:
+                dm["shares"] += 1
+        elif event == "pay_start":
+            if uid:
+                _bs(user_src.get(uid, "organic"))["pay_start"] += 1
+        elif event == "pay_ok":
+            if uid:
+                _bs(user_src.get(uid, "organic"))["pay_ok"] += 1
+            if dm is not None:
+                dm["pay_ok"] += 1
+
+    sources = []
+    for bucket, st in sorted(bucket_stats.items(),
+                             key=lambda kv: -kv[1]["starts"]):
+        sources.append({
+            "source": bucket, "starts": st["starts"],
+            "users": len(st["users"]), "active": len(st["active"]),
+            "compares": st["compares"], "shares": st["shares"],
+            "pay_start": st["pay_start"], "pay_ok": st["pay_ok"],
+            "activation_rate": round(len(st["active"]) / len(st["users"]), 3)
+            if st["users"] else 0.0,
+        })
+
+    # Кампании: старты/активации/клики/стоимость/цена активации.
+    starts_by_code: dict[str, int] = {}
+    users_by_code: dict[str, set] = {}
+    active_by_code: dict[str, set] = {}
+    clicks_by_code: dict[str, int] = {}
+    for ts, uid, event, platform, method, payload in rows:
+        if event == "start" and payload:
+            code = str(payload)[:64]
+            starts_by_code[code] = starts_by_code.get(code, 0) + 1
+            if uid:
+                users_by_code.setdefault(code, set()).add(int(uid))
+    for uid in active_users:
+        code = user_camp.get(uid, "")
+        if code:
+            active_by_code.setdefault(code, set()).add(uid)
+    clicks_by_platform: dict[str, int] = {}
+    click_users: set[int] = set()
+    for ts, uid, platform, campaign in clicks:
+        clicks_by_platform[str(platform or "?")] = \
+            clicks_by_platform.get(str(platform or "?"), 0) + 1
+        if uid:
+            click_users.add(int(uid))
+        if campaign:
+            clicks_by_code[campaign] = clicks_by_code.get(campaign, 0) + 1
+    camp_out = []
+    for c in campaigns:
+        code = c["code"]
+        act = len(active_by_code.get(code, set()))
+        cost = int(c.get("cost_u") or 0)
+        camp_out.append(dict(c, starts=starts_by_code.get(code, 0),
+                             users=len(users_by_code.get(code, set())),
+                             active=act, clicks=clicks_by_code.get(code, 0),
+                             cac_u=(round(cost / act, 1) if act and cost
+                                    else None),
+                             over_budget=bool(c.get("budget_u")
+                                              and cost > int(c["budget_u"]))))
+
+    # Retention D1/D7 по стартам в периоде.
+    d1_elig = d1_ret = d7_elig = d7_ret = 0
+    for uid, st in first_start.items():
+        evs = user_events.get(uid, [])
+        if st + 86400 <= now:
+            d1_elig += 1
+            if any(st + 86400 <= t <= st + 2 * 86400 for t in evs):
+                d1_ret += 1
+        if st + 7 * 86400 <= now:
+            d7_elig += 1
+            if any(st + 6 * 86400 <= t <= st + 8 * 86400 for t in evs):
+                d7_ret += 1
+
+    fb_by_status: dict[str, int] = {}
+    fb_by_kind: dict[str, int] = {}
+    nps_scores: list[int] = []
+    negatives = 0
+    for kind, status, priority, score, verdict in fb_rows:
+        fb_by_status[str(status or "new")] = \
+            fb_by_status.get(str(status or "new"), 0) + 1
+        fb_by_kind[str(kind or "match")] = \
+            fb_by_kind.get(str(kind or "match"), 0) + 1
+        if kind == "nps" and score is not None:
+            nps_scores.append(int(score))
+        if verdict == "other" or (kind == "help" and score == 0) or \
+                (kind == "nps" and score is not None and int(score) <= 6):
+            negatives += 1
+    nps_avg = round(sum(nps_scores) / len(nps_scores), 1) if nps_scores else None
+
+    series = [dict(day_map[k], users=len(day_map[k]["users"]))
+              for k in sorted(day_map)]
+    funnel_keys = ("start", "card", "compare", "compare_ok", "share",
+                   "share_visit", "ref_start", "ref_bonus", "buy_link",
+                   "pay_start", "pay_ok", "feedback", "survey_shown")
+    return {
+        "days": days,
+        "generated_ts": int(now),
+        "funnel": {k: event_counts.get(k, 0) for k in funnel_keys},
+        "sources": sources,
+        "campaigns": camp_out,
+        "clicks": {"total": len(clicks),
+                   "users": len(click_users),
+                   "by_platform": clicks_by_platform},
+        "retention": {
+            "d1": round(d1_ret / d1_elig, 3) if d1_elig else None,
+            "d7": round(d7_ret / d7_elig, 3) if d7_elig else None,
+            "d1_eligible": d1_elig, "d7_eligible": d7_elig,
+        },
+        "feedback": {
+            "total": len(fb_rows), "by_status": fb_by_status,
+            "by_kind": fb_by_kind, "nps_avg": nps_avg,
+            "nps_count": len(nps_scores), "negatives": negatives,
+            "clusters": {str(k): int(v) for k, v in clusters},
+            "tasks": {str(k): int(v) for k, v in tasks},
+        },
+        "content": {str(k): int(v) for k, v in posts},
+        "series": series,
+        "period_users": len(period_users),
+        "active_users": len(active_users),
     }

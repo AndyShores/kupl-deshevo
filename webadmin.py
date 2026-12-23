@@ -29,12 +29,15 @@ import zlib
 from aiohttp import web
 
 import config
+import content_gen
+import growth
 import rtsettings
 import store
 
 log = logging.getLogger("webadmin")
 
 COOKIE = "kupl_web"
+_BOT = None  # 23.12.2026: ссылка на Bot из bot.py main (для отчётов/публикаций)
 
 
 # ---------------- favicon (без внешних файлов и зависимостей) ----------------
@@ -343,10 +346,209 @@ function lineChart(el,series,keys,colors){
 """
 
 
+_GROWTH_BODY = r"""
+<div class="row" style="justify-content:space-between">
+  <h1>Продвижение и обратная связь</h1>
+  <div class="row">
+    <span class="mut">Период:</span>
+    <select id="gdays" style="width:auto" onchange="loadGrowth()">
+      <option value="7">7 дней</option><option value="30" selected>30 дней</option>
+      <option value="90">90 дней</option><option value="365">365 дней</option>
+    </select>
+    <button class="btn" onclick="loadGrowth()">Обновить</button>
+    <button class="btn gray" onclick="sendReport()">Отправить отчёт</button>
+    <button class="btn gray" onclick="runTriage()">Запустить триаж</button>
+  </div>
+</div>
+<div id="gmsg" class="msg"></div>
+<div class="grid g4" id="gkpi"></div>
+<div class="grid g2" style="margin-top:14px">
+  <div class="card"><h2>Динамика</h2><div id="gchart"></div></div>
+  <div class="card"><h2>Воронка</h2><div id="gfunnel"></div>
+    <div id="gbudget" class="mut" style="margin-top:12px"></div></div>
+</div>
+<div class="grid g2" style="margin-top:14px">
+  <div class="card"><h2>Источники стартов</h2><div style="overflow-x:auto"><table id="gsources"></table></div></div>
+  <div class="card"><h2>Кампании</h2>
+    <div style="overflow-x:auto"><table id="gcamp"></table></div>
+    <h2 style="margin-top:14px">Добавить / обновить кампанию</h2>
+    <div class="fields">
+      <div><label>Код (напр. ad_tg_habr)</label><input id="c_code" type="text"></div>
+      <div><label>Название</label><input id="c_name" type="text"></div>
+      <div><label>Тип</label><select id="c_kind"><option value="ad">ad</option><option value="ch">ch</option><option value="seo">seo</option><option value="dir">dir</option><option value="partner">partner</option></select></div>
+      <div><label>Канал/площадка</label><input id="c_channel" type="text"></div>
+      <div><label>Расход, ₽</label><input id="c_cost" type="number" min="0" step="1" value="0"></div>
+      <div><label>Лимит, ₽</label><input id="c_budget" type="number" min="0" step="1" value="0"></div>
+      <div><label>Статус</label><select id="c_status"><option value="active">active</option><option value="paused">paused</option><option value="archived">archived</option></select></div>
+      <div><label>Заметка</label><input id="c_note" type="text"></div>
+    </div>
+    <div style="margin-top:10px"><button class="btn ok" onclick="saveCamp()">Сохранить кампанию</button></div>
+  </div>
+</div>
+<div class="grid g2" style="margin-top:14px">
+  <div class="card"><h2>Обратная связь</h2>
+    <div id="gfbstat" class="mut" style="margin-bottom:8px"></div>
+    <div style="overflow-x:auto"><table id="gfb"></table></div>
+  </div>
+  <div class="card"><h2>Кластеры проблем</h2>
+    <div style="overflow-x:auto"><table id="gclusters"></table></div>
+    <h2 style="margin-top:14px">Задачи по отзывам</h2>
+    <div style="overflow-x:auto"><table id="gtasks"></table></div>
+  </div>
+</div>
+<div class="grid g2" style="margin-top:14px">
+  <div class="card"><h2>Контент и канал</h2>
+    <div class="row" style="margin-bottom:8px">
+      <button class="btn ok" onclick="genPost()">Сгенерировать пост</button>
+      <a class="btn gray" href="/rss.xml" target="_blank">RSS</a>
+      <a class="btn gray" href="/top" target="_blank">SEO /top</a>
+      <a class="btn gray" href="/about" target="_blank">Лендинг</a>
+    </div>
+    <div id="gcontent" class="mut" style="margin-bottom:8px"></div>
+    <div style="overflow-x:auto"><table id="gposts"></table></div>
+  </div>
+  <div class="card"><h2>Настройки автоматизации</h2>
+    <div class="fields">
+      <div><label><input id="s_report" type="checkbox" style="width:auto"> Ежедневный отчёт админу</label></div>
+      <div><label>Час отчёта (0–23)</label><input id="s_rhour" type="number" min="0" max="23"></div>
+      <div><label>Час дайджеста фидбека (0–23)</label><input id="s_dhour" type="number" min="0" max="23"></div>
+      <div><label><input id="s_triage" type="checkbox" style="width:auto"> Авто-триаж отзывов</label></div>
+      <div><label><input id="s_tllm" type="checkbox" style="width:auto"> LLM-уточнение категорий</label></div>
+      <div><label><input id="s_survey" type="checkbox" style="width:auto"> Микро-опросы в боте</label></div>
+      <div><label><input id="s_content" type="checkbox" style="width:auto"> Автоконтент</label></div>
+      <div><label>ID канала (напр. -1001234567890)</label><input id="s_channel" type="text"></div>
+      <div><label>Часы публикаций (через запятую)</label><input id="s_hours" type="text" placeholder="10,18"></div>
+      <div><label>Лимит рекламы, ₽/мес</label><input id="s_cap" type="number" min="0" step="1"></div>
+      <div><label>Макс. CAC, ₽ за активацию</label><input id="s_cac" type="number" min="0" step="1"></div>
+      <div><label><input id="s_ads" type="checkbox" style="width:auto"> Платные кампании разрешены</label></div>
+    </div>
+    <div style="margin-top:10px"><button class="btn ok" onclick="saveGrowthSettings()">Сохранить настройки</button></div>
+    <div id="s_pub" class="mut" style="margin-top:8px"></div>
+  </div>
+</div>
+<div class="card" style="margin-top:14px"><h2>A/B эксперименты</h2>
+  <div style="overflow-x:auto"><table id="gexp"></table></div></div>
+"""
+
+_GROWTH_JS = r"""
+function kpi(l,v,s){return `<div class="card kpi"><div class="l">${esc(l)}</div>
+  <div class="v">${v}</div><div class="s">${s||''}</div></div>`;}
+function rub(u){return (Number(u||0)/100).toLocaleString('ru-RU',{maximumFractionDigits:2})+' ₽';}
+function pct(x){return x==null?'—':Math.round(Number(x)*100)+'%';}
+function gmsg(t,cls){const el=document.getElementById('gmsg');el.className='msg '+(cls||'');el.textContent=t||'';}
+let G=null;
+async function loadGrowth(){
+  try{
+    const days=document.getElementById('gdays').value;
+    G=await api('/api/growth?days='+days);
+    const g=G.overview,f=g.funnel||{},rt=g.retention||{},fb=g.feedback||{};
+    document.getElementById('gkpi').innerHTML=
+      kpi('Новые старты',fmtNum(f.start||0),'пользователей: '+fmtNum(g.period_users||0))+
+      kpi('Активные',fmtNum(g.active_users||0),'сравнений: '+fmtNum(f.compare_ok||0))+
+      kpi('Шеринг / оплаты',fmtNum(f.share||0)+' / '+fmtNum(f.pay_ok||0),'переходы к покупке: '+fmtNum(f.buy_link||0))+
+      kpi('D1 / D7',pct(rt.d1)+' / '+pct(rt.d7),'фидбек: '+(fb.by_status&&fb.by_status.new?fb.by_status.new:0)+' новых · NPS '+(fb.nps_avg==null?'—':fb.nps_avg));
+    lineChart(document.getElementById('gchart'),g.series||[],['starts','compares','pay_ok'],['#38bdf8','#34d399','#fbbf24']);
+    bars(document.getElementById('gfunnel'),Object.entries(f).map(([k,v])=>[k,v]),'g');
+    const b=G.settings.budget||{};
+    document.getElementById('gbudget').innerHTML='Бюджет рекламы: <b>'+rub(b.spent_u)+'</b> из '+(b.monthly_cap_u?rub(b.monthly_cap_u):'лимит не задан')+
+      ' · реклама: '+(b.ads_enabled?'вкл':'выкл')+' · CAC max '+rub(b.cac_max_u)+
+      (b.cap_exceeded?' · <span class="badge bad">ПЕРЕРАСХОД</span>':'')+
+      (b.over_budget_campaigns&&b.over_budget_campaigns.length?' · <span class="badge warn">'+esc(b.over_budget_campaigns.join(', '))+'</span>':'');
+    document.getElementById('gsources').innerHTML='<tr><th>Источник</th><th class="num">Старты</th><th class="num">Польз.</th><th class="num">Актив.</th><th class="num">Сравн.</th><th class="num">Шеринг</th><th class="num">Оплаты</th></tr>'+
+      (g.sources||[]).map(s=>`<tr><td>${esc(s.source)}</td><td class="num">${fmtNum(s.starts)}</td><td class="num">${fmtNum(s.users)}</td><td class="num">${fmtNum(s.active)}</td><td class="num">${fmtNum(s.compares)}</td><td class="num">${fmtNum(s.shares)}</td><td class="num">${fmtNum(s.pay_ok)}</td></tr>`).join('');
+    document.getElementById('gcamp').innerHTML='<tr><th>Код</th><th>Тип</th><th>Канал</th><th class="num">Старты</th><th class="num">Акт.</th><th class="num">Расход</th><th class="num">CAC</th><th>Статус</th></tr>'+
+      (g.campaigns||[]).map(c=>`<tr><td class="mono">${esc(c.code)}</td><td>${esc(c.kind)}</td><td>${esc(c.channel)}</td><td class="num">${fmtNum(c.starts)}</td><td class="num">${fmtNum(c.active)}</td><td class="num">${rub(c.cost_u)}</td><td class="num">${c.cac_u==null?'—':rub(c.cac_u*100)}</td><td>${c.status==='active'?'<span class="badge ok">active</span>':esc(c.status)}${c.over_budget?' <span class="badge bad">лимит</span>':''}</td></tr>`).join('')||'<tr><td colspan="8" class="mut">Кампаний пока нет</td></tr>';
+    const fs=fb.by_status||{};
+    document.getElementById('gfbstat').textContent='Всего: '+(fb.total||0)+' · по статусам: '+Object.entries(fs).map(([k,v])=>k+': '+v).join(' · ')+' · негатив: '+(fb.negatives||0);
+    document.getElementById('gfb').innerHTML='<tr><th>#</th><th>Тип</th><th>Текст/вердикт</th><th>Приор.</th><th>Статус</th><th>Действия</th></tr>'+
+      (G.feedback||[]).map(r=>{
+        const txt=(r.text||r.verdict||r.name||'').toString().slice(0,90);
+        const sc=r.score==null?'':' ['+r.score+']';
+        return `<tr><td>${r.id}</td><td>${esc(r.kind||'match')}${sc}</td><td title="${esc((r.text||'').slice(0,300))}">${esc(txt)}</td><td>P${esc(r.priority)}</td><td><span class="badge">${esc(r.status)}</span></td><td>
+          <button class="btn sm ok" onclick="fbAct(${r.id},'accepted')">В работу</button>
+          <button class="btn sm" onclick="fbAct(${r.id},'fixed')">Исправлено</button>
+          <button class="btn sm red" onclick="fbAct(${r.id},'rejected')">Отклонить</button></td></tr>`;
+      }).join('')||'<tr><td colspan="6" class="mut">Отзывов пока нет</td></tr>';
+    document.getElementById('gclusters').innerHTML='<tr><th>#</th><th>Кластер</th><th>Кат.</th><th class="num">Сообщений</th><th>Приор.</th><th>Статус</th></tr>'+
+      (G.clusters||[]).map(c=>`<tr><td>${c.id}</td><td>${esc(c.title)}</td><td>${esc(c.category)}</td><td class="num">${fmtNum(c.count)}</td><td>P${c.priority}</td><td>${esc(c.status)}</td></tr>`).join('')||'<tr><td colspan="6" class="mut">Кластеров нет</td></tr>';
+    document.getElementById('gtasks').innerHTML='<tr><th>#</th><th>Задача</th><th>Статус</th><th>Действия</th></tr>'+
+      (G.tasks||[]).map(t=>`<tr><td>${t.id}</td><td title="${esc((t.spec_text||'').slice(0,300))}">${esc(t.title)}</td><td><span class="badge">${esc(t.status)}</span></td><td>
+        <button class="btn sm ok" onclick="taskAct(${t.id},'in_progress')">В работу</button>
+        <button class="btn sm" onclick="taskAct(${t.id},'done')">Готово</button>
+        <button class="btn sm red" onclick="taskAct(${t.id},'rejected')">Отклонить</button></td></tr>`).join('')||'<tr><td colspan="4" class="mut">Задач нет</td></tr>';
+    const cst=G.content||{};
+    document.getElementById('gcontent').textContent='Черновики: '+(cst.draft||0)+' · опубликовано: '+(cst.published||0)+' · ошибки: '+(cst.error||0)+' · канал: '+(G.settings['content.channel_id']||'не задан');
+    document.getElementById('gposts').innerHTML='<tr><th>#</th><th>Заголовок</th><th>Статус</th><th>Дата</th><th>Действие</th></tr>'+
+      (G.posts||[]).map(p=>`<tr><td>${p.id}</td><td title="${esc((p.text||'').slice(0,400))}">${esc(p.title)}</td><td><span class="badge">${esc(p.status)}</span>${p.error?' <span class="mut">'+esc(p.error.slice(0,50))+'</span>':''}</td><td>${fmtTs(p.ts)}</td><td>${p.status!=='published'?`<button class="btn sm ok" onclick="pubPost(${p.id})">Опубликовать</button>`:''}</td></tr>`).join('')||'<tr><td colspan="5" class="mut">Постов нет — нажмите «Сгенерировать пост»</td></tr>';
+    document.getElementById('gexp').innerHTML='<tr><th>Код</th><th>Название</th><th>Метрика</th><th>Статус</th><th>Победитель</th></tr>'+
+      (G.experiments||[]).map(e=>`<tr><td class="mono">${esc(e.code)}</td><td>${esc(e.name)}</td><td>${esc(e.metric)}</td><td>${esc(e.status)}</td><td>${esc(e.winner)}</td></tr>`).join('')||'<tr><td colspan="5" class="mut">Экспериментов пока нет</td></tr>';
+    const s=G.settings;
+    document.getElementById('s_report').checked=!!s['growth.report_enabled'];
+    document.getElementById('s_rhour').value=s['growth.report_hour'];
+    document.getElementById('s_dhour').value=s['admin.digest_hour'];
+    document.getElementById('s_triage').checked=!!s['feedback.triage_enabled'];
+    document.getElementById('s_tllm').checked=!!s['feedback.triage_llm'];
+    document.getElementById('s_survey').checked=!!s['feedback.survey_enabled'];
+    document.getElementById('s_content').checked=!!s['content.enabled'];
+    document.getElementById('s_channel').value=s['content.channel_id']||'';
+    document.getElementById('s_hours').value=(s['content.hours']||[]).join(',');
+    document.getElementById('s_cap').value=Math.round((s['growth.monthly_cap_u']||0)/100);
+    document.getElementById('s_cac').value=s['growth.cac_max_rub']||0;
+    document.getElementById('s_ads').checked=!!s['ads.enabled'];
+    const base=s.public_base_url||'';
+    document.getElementById('s_pub').innerHTML='Публичный адрес: <span class="mono">'+esc(base)+'</span> · бот: @'+esc(s.bot_username||'—')+
+      (base.indexOf('192.168.')>=0?' <span class="badge warn">локальный адрес — для внешних ссылок нужен HTTPS-домен</span>':'');
+  }catch(e){gmsg('Ошибка загрузки: '+e.message,'err');}
+}
+async function saveCamp(){
+  try{
+    const code=document.getElementById('c_code').value.trim();
+    if(!code){gmsg('Укажите код кампании','err');return;}
+    await api('/api/growth/campaigns','POST',{
+      code:code,name:document.getElementById('c_name').value.trim(),
+      kind:document.getElementById('c_kind').value,
+      channel:document.getElementById('c_channel').value.trim(),
+      cost_u:Math.round(parseFloat(document.getElementById('c_cost').value||'0')*100),
+      budget_u:Math.round(parseFloat(document.getElementById('c_budget').value||'0')*100),
+      status:document.getElementById('c_status').value,
+      note:document.getElementById('c_note').value.trim()});
+    gmsg('Кампания сохранена','okc');loadGrowth();
+  }catch(e){gmsg('Ошибка: '+e.message,'err');}
+}
+async function fbAct(id,status){try{await api('/api/growth/feedback/'+id,'POST',{status:status});gmsg('Отзыв #'+id+' → '+status,'okc');loadGrowth();}catch(e){gmsg('Ошибка: '+e.message,'err');}}
+async function taskAct(id,status){try{await api('/api/growth/tasks/'+id,'POST',{status:status});gmsg('Задача #'+id+' → '+status,'okc');loadGrowth();}catch(e){gmsg('Ошибка: '+e.message,'err');}}
+async function genPost(){try{const r=await api('/api/growth/content/generate','POST',{});gmsg(r.post?('Черновик #'+r.post.id+' создан'):'Нет данных для поста','okc');loadGrowth();}catch(e){gmsg('Ошибка: '+e.message,'err');}}
+async function pubPost(id){try{const r=await api('/api/growth/content/publish','POST',{id:id});gmsg(r.ok?'Опубликовано':'Не опубликовано: '+(r.error||''),r.ok?'okc':'err');loadGrowth();}catch(e){gmsg('Ошибка: '+e.message,'err');}}
+async function saveGrowthSettings(){
+  try{
+    const hours=document.getElementById('s_hours').value.split(',').map(x=>parseInt(x.trim(),10)).filter(x=>!isNaN(x));
+    await api('/api/growth/settings','POST',{
+      'growth.report_enabled':document.getElementById('s_report').checked,
+      'growth.report_hour':parseInt(document.getElementById('s_rhour').value||'9',10),
+      'admin.digest_hour':parseInt(document.getElementById('s_dhour').value||'9',10),
+      'feedback.triage_enabled':document.getElementById('s_triage').checked,
+      'feedback.triage_llm':document.getElementById('s_tllm').checked,
+      'feedback.survey_enabled':document.getElementById('s_survey').checked,
+      'content.enabled':document.getElementById('s_content').checked,
+      'content.channel_id':document.getElementById('s_channel').value.trim(),
+      'content.hours':hours,
+      'growth.monthly_cap_u':Math.round(parseFloat(document.getElementById('s_cap').value||'0')*100),
+      'growth.cac_max_rub':parseFloat(document.getElementById('s_cac').value||'0'),
+      'ads.enabled':document.getElementById('s_ads').checked});
+    gmsg('Настройки сохранены','okc');loadGrowth();
+  }catch(e){gmsg('Ошибка: '+e.message,'err');}
+}
+async function sendReport(){try{const r=await api('/api/growth/report/send','POST',{});gmsg('Отчёт отправлен: '+r.sent+' адресатам','okc');}catch(e){gmsg('Ошибка: '+e.message,'err');}}
+async function runTriage(){try{const r=await api('/api/growth/triage/run','POST',{});gmsg('Триаж: обработано '+r.result.processed+', задач '+r.result.tasks,'okc');loadGrowth();}catch(e){gmsg('Ошибка: '+e.message,'err');}}
+loadGrowth();
+"""
+
+
 def _layout(title: str, active: str, body: str, script: str = "") -> str:
     nav = "".join(
         '<a href="%s" class="%s">%s</a>' % (href, "on" if key == active else "", label)
         for key, href, label in (("analytics", "/", "Аналитика"),
+                                 ("growth", "/growth", "Продвижение"),
                                  ("providers", "/providers", "Провайдеры и очередь"),
                                  ("settings", "/settings", "Настройки")))
     return (
@@ -1152,6 +1354,450 @@ async def api_password(request: web.Request) -> web.Response:
     return _json({"ok": True})
 
 
+# ---------------- 23.12.2026: публичные страницы роста и API панели ----------------
+
+_PUBLIC_CSS = (
+    "body{font-family:system-ui,Segoe UI,Arial,sans-serif;max-width:860px;"
+    "margin:24px auto;padding:0 16px;background:#0b1220;color:#e5edf8}"
+    "a{color:#38bdf8}h1{font-size:26px}h2{font-size:19px;margin-top:22px}"
+    ".card{background:#121c30;border-radius:14px;padding:18px;margin:14px 0}"
+    ".btn{display:inline-block;margin-top:12px;padding:10px 16px;background:"
+    "#38bdf8;color:#062033;border-radius:10px;font-weight:700;"
+    "text-decoration:none}table{width:100%;border-collapse:collapse;"
+    "font-size:14px}td,th{padding:7px 6px;border-bottom:1px solid #22345a;"
+    "text-align:left}.mut{color:#8ea3c4}.price{font-weight:700;color:#34d399}"
+)
+
+
+def _public_page(title: str, desc: str, body: str, url: str = "") -> str:
+    base = (getattr(config, "PUBLIC_BASE_URL", "") or "").rstrip("/")
+    og_url = (base + url) if (base and url) else url
+    return (
+        "<!doctype html><html lang=\"ru\"><head><meta charset=\"utf-8\">"
+        "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
+        f"<title>{html.escape(title)}</title>"
+        f"<meta name=\"description\" content=\"{html.escape(desc)}\">"
+        f"<meta property=\"og:title\" content=\"{html.escape(title)}\">"
+        f"<meta property=\"og:description\" content=\"{html.escape(desc)}\">"
+        + (f"<meta property=\"og:url\" content=\"{html.escape(og_url)}\">"
+           if og_url else "")
+        + "<meta property=\"og:type\" content=\"website\">"
+        "<meta property=\"og:site_name\" content=\"Купи дешевле\">"
+        "<style>" + _PUBLIC_CSS + "</style></head><body>"
+        + body + "</body></html>"
+    )
+
+
+def _bot_deep_link(payload: str) -> str:
+    u = str(getattr(config, "BOT_USERNAME", "") or "").strip().lstrip("@")
+    return f"https://t.me/{u}?start={payload}" if u else ""
+
+
+def _price(u) -> str:
+    try:
+        return f"{int(u or 0) / 100:,.0f}".replace(",", " ") + " ₽"
+    except (TypeError, ValueError):
+        return "—"
+
+
+async def page_about(request: web.Request) -> web.Response:
+    """Публичный лендинг (SEO/органика), ведёт в бота start=seo_landing."""
+    link = _bot_deep_link("seo_landing")
+    body = (
+        "<h1>Купи дешевле — сравнение цен WB, Ozon, Яндекса и Авито</h1>"
+        "<div class=\"card\"><p>Пришли ссылку на товар или название — бот "
+        "найдёт то же самое дешевле на Wildberries, Ozon, Яндекс Маркете и "
+        "Авито, покажет цены, рейтинги и подозрительные предложения.</p>"
+        "<p>Можно следить за ценой и получать уведомление о падении.</p>"
+        + (f"<a class=\"btn\" href=\"{html.escape(link)}\">Открыть бота в "
+           "Telegram</a>" if link else "")
+        + "</div><h2>Что умеет</h2><div class=\"card\"><ul>"
+        "<li>Сравнение цен по 4 площадкам по ссылке, артикулу или названию</li>"
+        "<li>Подписка на снижение цены и целевая цена</li>"
+        "<li>Поиск по фото (скриншоту товара)</li>"
+        "<li>Подборки находок и публичные сравнения</li></ul>"
+        f"<p><a href=\"/top\">Смотреть подборки по категориям</a></p></div>"
+    )
+    title = "Купи дешевле — сравнение цен WB, Ozon, Яндекс Маркета и Авито"
+    desc = ("Бот «Купи дешевле»: сравнивает цены на Wildberries, Ozon, "
+            "Яндекс Маркете и Авито, следит за снижением цены.")
+    return web.Response(text=_public_page(title, desc, body, "/about"),
+                        content_type="text/html")
+
+
+async def page_top(request: web.Request) -> web.Response:
+    """SEO-страницы /top и /top?q=<запрос> из реальных поисков."""
+    q = (request.query.get("q") or "").strip()
+    if q:
+        data = None
+        try:
+            data = content_gen.top_products(q, days=90, limit=30)
+        except Exception:  # noqa: BLE001
+            data = None
+        if not data or not data.get("items"):
+            body = ("<h1>Сравнение цен: " + html.escape(q) + "</h1>"
+                    "<div class=\"card\"><p class=\"mut\">По этому запросу "
+                    "пока нет сохранённых результатов. Запустите поиск в "
+                    "боте — страница наполнится автоматически.</p>"
+                    + (f"<a class=\"btn\" href=\"{html.escape(_bot_deep_link('seo_top'))}\">"
+                       "Открыть бота</a>" if _bot_deep_link("seo_top") else "")
+                    + "</div><p><a href=\"/top\">← Все категории</a></p>")
+            title = f"Сравнение цен: {q[:80]}"
+            return web.Response(text=_public_page(
+                title, "Сравнение цен на " + q[:120] + " — Купи дешевле",
+                body, "/top?q=" + urllib.parse.quote(q)),
+                content_type="text/html", status=200)
+        import hashlib  # noqa: PLC0415
+        h = hashlib.md5(" ".join(q.lower().split()).encode("utf-8")).hexdigest()[:8]
+        link = _bot_deep_link("seo_top_" + h)
+        rows = []
+        for it in data["items"]:
+            extra = []
+            if it.get("rating"):
+                extra.append("★ " + str(it["rating"]).replace(".0", ",0"))
+            if it.get("feedbacks"):
+                extra.append(str(it["feedbacks"]) + " отз.")
+            if it.get("discount_pct"):
+                extra.append("−" + str(it["discount_pct"]) + "%")
+            rows.append(
+                f"<tr><td><a rel=\"nofollow\" href=\"{html.escape(it['url'])}\" "
+                f"target=\"_blank\">{html.escape(it['name'][:100])}</a>"
+                + (f"<div class=\"mut\">{html.escape(', '.join(extra))}</div>"
+                   if extra else "")
+                + f"</td><td class=\"price\">{_price(it['price_u'])}</td></tr>")
+        body = (
+            f"<h1>«{html.escape(str(data.get('query') or q))}» — цены и "
+            "находки</h1>"
+            "<div class=\"card\"><p class=\"mut\">Реальная выдача "
+            "Wildberries; проверьте цену на Ozon, Яндекс Маркете и Авито "
+            "в боте.</p><table><tr><th>Товар</th><th>Цена</th></tr>"
+            + "".join(rows) + "</table>"
+            + (f"<a class=\"btn\" href=\"{html.escape(link)}\">Сравнить цены "
+               "в боте</a>" if link else "")
+            + "</div><p><a href=\"/top\">← Все категории</a></p>")
+        title = f"«{data.get('query') or q}» — сравнение цен | Купи дешевле"
+        return web.Response(text=_public_page(
+            title, f"Находки и цены по запросу «{q[:100]}»",
+            body, "/top?q=" + urllib.parse.quote(q)),
+            content_type="text/html", headers={"Cache-Control": "public, max-age=600"})
+    try:
+        cats = content_gen.top_categories(60, 100)
+    except Exception:  # noqa: BLE001
+        cats = []
+    lis = "".join(
+        "<li><a href=\"/top?q=" + urllib.parse.quote(c["key"]) + "\">"
+        + html.escape(str(c["query"])) + "</a>"
+        + (f" <span class=\"mut\">— {_price(c['min_u'])}"
+           + (f" … {_price(c['max_u'])}" if c.get("max_u") else "") + "</span>"
+           if c.get("min_u") else "")
+        + "</li>" for c in cats)
+    body = (
+        "<h1>Подборки и цены по категориям</h1>"
+        "<div class=\"card\"><p>Страницы наполняются из реальных поисков "
+        "бота «Купи дешевле».</p>"
+        + (f"<ul>{lis}</ul>" if lis else
+           "<p class=\"mut\">Пока нет данных — запустите поиск в боте.</p>")
+        + (f"<a class=\"btn\" href=\"{html.escape(_bot_deep_link('seo_top'))}\">"
+           "Проверить свою покупку</a>" if _bot_deep_link("seo_top") else "")
+        + "</div>")
+    return web.Response(text=_public_page(
+        "Купи дешевле — подборки и сравнение цен", "Цены и находки по категориям",
+        body, "/top"), content_type="text/html")
+
+
+async def page_post(request: web.Request) -> web.Response:
+    """Публичная страница поста из content_posts (для RSS/Дзена/OG)."""
+    try:
+        pid = int(request.match_info.get("pid", "0"))
+    except (TypeError, ValueError):
+        pid = 0
+    rec = store.content_post_get(pid) if pid else None
+    if not rec:
+        return web.Response(text=_public_page(
+            "Пост не найден", "Пост не найден",
+            "<h1>Пост не найден</h1><p><a href=\"/top\">К подборкам</a></p>"),
+            content_type="text/html", status=404)
+    link = _bot_deep_link(f"seo_post_{rec['id']}")
+    body = (
+        f"<h1>{html.escape(rec.get('title') or 'Подборка')}</h1>"
+        "<div class=\"card\">" + (rec.get("text") or "") + "</div>"
+        + (f"<a class=\"btn\" href=\"{html.escape(link)}\">Открыть бота</a>"
+           if link else "")
+        + "<p><a href=\"/top\">← Все подборки</a></p>")
+    return web.Response(text=_public_page(
+        rec.get("title") or "Купи дешевле", "Подборка из бота «Купи дешевле»",
+        body, f"/post/{rec['id']}"), content_type="text/html",
+        headers={"Cache-Control": "public, max-age=600"})
+
+
+async def page_rss(request: web.Request) -> web.Response:
+    try:
+        xml = content_gen.build_rss()
+    except Exception as e:  # noqa: BLE001
+        log.warning("rss: %s", e)
+        xml = content_gen.build_rss.__doc__ and ""
+    return web.Response(text=xml or "<?xml version=\"1.0\"?><rss version=\"2.0\"><channel/></rss>",
+                        content_type="application/rss+xml",
+                        charset="utf-8",
+                        headers={"Cache-Control": "public, max-age=300"})
+
+
+async def page_sitemap(request: web.Request) -> web.Response:
+    try:
+        xml = content_gen.build_sitemap()
+    except Exception as e:  # noqa: BLE001
+        log.warning("sitemap: %s", e)
+        xml = ""
+    return web.Response(text=xml or
+                        "<?xml version=\"1.0\"?><urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\"/>",
+                        content_type="application/xml", charset="utf-8")
+
+
+async def page_robots(request: web.Request) -> web.Response:
+    base = (getattr(config, "PUBLIC_BASE_URL", "") or "").rstrip("/")
+    txt = "User-agent: *\nAllow: /about\nAllow: /top\nAllow: /post/\nAllow: /p/\nDisallow: /api/\nDisallow: /login\n"
+    if base:
+        txt += "Sitemap: " + base + "/sitemap.xml\n"
+    return web.Response(text=txt, content_type="text/plain", charset="utf-8")
+
+
+async def api_growth(request: web.Request) -> web.Response:
+    if not _authed(request):
+        return _unauth(request)
+    try:
+        days = int(request.query.get("days", "30"))
+    except ValueError:
+        days = 30
+    try:
+        days = max(1, min(365, days))
+        ov = store.growth_overview(days)
+        return _json({
+            "ok": True,
+            "days": days,
+            "overview": ov,
+            "settings": growth.settings_snapshot(),
+            "feedback": store.feedback_list_ext(days, limit=100),
+            "clusters": store.feedback_cluster_list(100),
+            "tasks": store.feedback_task_list(100),
+            "posts": store.content_post_list(30),
+            "experiments": store.experiments_list(),
+        })
+    except Exception as e:  # noqa: BLE001
+        log.exception("api_growth")
+        return _json({"ok": False, "error": type(e).__name__}, 500)
+
+
+_CAMP_CODE_RE = __import__("re").compile(r"^[A-Za-z0-9_.:\-]{1,64}$")
+
+
+async def api_growth_campaign(request: web.Request) -> web.Response:
+    if not _authed(request):
+        return _unauth(request)
+    try:
+        body = await request.json()
+    except Exception:  # noqa: BLE001
+        return _json({"ok": False, "error": "неверный JSON"}, 400)
+    body = body or {}
+    code = str(body.get("code") or "").strip()
+    if not _CAMP_CODE_RE.match(code):
+        return _json({"ok": False,
+                      "error": "код: 1–64 символа A-Za-z0-9_.:-"}, 400)
+    kind = str(body.get("kind") or "ad").strip().lower()
+    if kind not in ("ad", "ch", "seo", "dir", "partner", "other"):
+        return _json({"ok": False, "error": "неизвестный тип кампании"}, 400)
+    status = str(body.get("status") or "active").strip().lower()
+    if status not in ("active", "paused", "archived"):
+        return _json({"ok": False, "error": "статус active/paused/archived"}, 400)
+    try:
+        cost_u = max(0, int(body.get("cost_u") or 0))
+        budget_u = max(0, int(body.get("budget_u") or 0))
+    except (TypeError, ValueError):
+        return _json({"ok": False, "error": "расход/лимит — число"}, 400)
+    rec = store.campaign_upsert(
+        code, name=str(body.get("name") or "").strip(),
+        kind=kind, channel=str(body.get("channel") or "").strip(),
+        cost_u=cost_u, budget_u=budget_u, status=status,
+        note=str(body.get("note") or "").strip())
+    return _json({"ok": True, "campaign": rec,
+                  "budget": growth.budget_status()})
+
+
+_FB_STATUSES = ("awaiting", "new", "triaged", "accepted", "fixed",
+                "rejected", "backlog")
+
+
+async def api_growth_feedback(request: web.Request) -> web.Response:
+    if not _authed(request):
+        return _unauth(request)
+    try:
+        fid = int(request.match_info.get("fid", "0"))
+    except ValueError:
+        return _json({"ok": False, "error": "неверный id"}, 400)
+    if not store.feedback_get_ext(fid):
+        return _json({"ok": False, "error": "отзыв не найден"}, 404)
+    try:
+        body = await request.json()
+    except Exception:  # noqa: BLE001
+        return _json({"ok": False, "error": "неверный JSON"}, 400)
+    body = body or {}
+    fields: dict = {}
+    if "status" in body:
+        st = str(body.get("status") or "").strip().lower()
+        if st not in _FB_STATUSES:
+            return _json({"ok": False, "error": "недопустимый статус"}, 400)
+        fields["status"] = st
+    if "priority" in body:
+        try:
+            fields["priority"] = max(0, min(3, int(body.get("priority"))))
+        except (TypeError, ValueError):
+            return _json({"ok": False, "error": "приоритет 0–3"}, 400)
+    if "fixed_commit" in body:
+        fields["fixed_commit"] = str(body.get("fixed_commit") or "")[:80]
+    if not fields:
+        return _json({"ok": False, "error": "нет полей"}, 400)
+    store.feedback_update(fid, **fields)
+    return _json({"ok": True, "feedback": store.feedback_get_ext(fid)})
+
+
+_TASK_STATUSES = ("new", "in_progress", "deploy_ready", "deployed", "done",
+                  "rejected", "backlog")
+
+
+async def api_growth_task(request: web.Request) -> web.Response:
+    if not _authed(request):
+        return _unauth(request)
+    try:
+        tid = int(request.match_info.get("tid", "0"))
+    except ValueError:
+        return _json({"ok": False, "error": "неверный id"}, 400)
+    if not store.feedback_task_get(tid):
+        return _json({"ok": False, "error": "задача не найдена"}, 404)
+    try:
+        body = await request.json()
+    except Exception:  # noqa: BLE001
+        return _json({"ok": False, "error": "неверный JSON"}, 400)
+    body = body or {}
+    fields: dict = {}
+    if "status" in body:
+        st = str(body.get("status") or "").strip().lower()
+        if st not in _TASK_STATUSES:
+            return _json({"ok": False, "error": "недопустимый статус"}, 400)
+        fields["status"] = st
+    if "note" in body:
+        fields["note"] = str(body.get("note") or "")[:2000]
+    if "commit_hash" in body:
+        fields["commit_hash"] = str(body.get("commit_hash") or "")[:80]
+    if not fields:
+        return _json({"ok": False, "error": "нет полей"}, 400)
+    store.feedback_task_update(tid, **fields)
+    return _json({"ok": True, "task": store.feedback_task_get(tid)})
+
+
+async def api_growth_settings(request: web.Request) -> web.Response:
+    if not _authed(request):
+        return _unauth(request)
+    try:
+        body = await request.json()
+    except Exception:  # noqa: BLE001
+        return _json({"ok": False, "error": "неверный JSON"}, 400)
+    body = body or {}
+    bools = ("growth.report_enabled", "feedback.triage_enabled",
+             "feedback.triage_llm", "feedback.survey_enabled",
+             "content.enabled", "ads.enabled")
+    hours = ("growth.report_hour", "admin.digest_hour")
+    ints = ("growth.monthly_cap_u",)
+    for k in bools:
+        if k in body:
+            store.setting_set(k, bool(body[k]))
+    for k in hours:
+        if k in body:
+            try:
+                v = max(0, min(23, int(body[k])))
+            except (TypeError, ValueError):
+                return _json({"ok": False, "error": k + ": 0–23"}, 400)
+            store.setting_set(k, v)
+    for k in ints:
+        if k in body:
+            try:
+                v = max(0, int(body[k]))
+            except (TypeError, ValueError):
+                return _json({"ok": False, "error": k + ": число >= 0"}, 400)
+            store.setting_set(k, v)
+    if "growth.cac_max_rub" in body:
+        try:
+            v = max(0.0, float(body["growth.cac_max_rub"]))
+        except (TypeError, ValueError):
+            return _json({"ok": False, "error": "CAC: число"}, 400)
+        store.setting_set("growth.cac_max_rub", v)
+    if "content.channel_id" in body:
+        ch = str(body.get("content.channel_id") or "").strip()[:80]
+        store.setting_set("content.channel_id", ch)
+    if "content.hours" in body:
+        raw = body.get("content.hours")
+        if isinstance(raw, str):
+            raw = raw.replace(";", ",").split(",")
+        if not isinstance(raw, (list, tuple)):
+            return _json({"ok": False, "error": "content.hours: список часов"}, 400)
+        vals = []
+        for it in raw:
+            try:
+                h = int(it)
+            except (TypeError, ValueError):
+                continue
+            if 0 <= h <= 23 and h not in vals:
+                vals.append(h)
+        if not vals:
+            return _json({"ok": False, "error": "content.hours: 0–23"}, 400)
+        store.setting_set("content.hours", sorted(vals))
+    return _json({"ok": True, "settings": growth.settings_snapshot()})
+
+
+async def api_growth_content_generate(request: web.Request) -> web.Response:
+    if not _authed(request):
+        return _unauth(request)
+    post = content_gen.generate_post()
+    if not post:
+        return _json({"ok": False,
+                      "error": "нет данных поиска для поста"}, 400)
+    return _json({"ok": True, "post": post})
+
+
+async def api_growth_content_publish(request: web.Request) -> web.Response:
+    if not _authed(request):
+        return _unauth(request)
+    try:
+        body = await request.json()
+    except Exception:  # noqa: BLE001
+        body = {}
+    pid = (body or {}).get("id")
+    try:
+        pid = int(pid) if pid else None
+    except (TypeError, ValueError):
+        pid = None
+    res = await content_gen.publish_post(_BOT, pid)
+    return _json(res, 200 if res.get("ok") else 400)
+
+
+async def api_growth_report_send(request: web.Request) -> web.Response:
+    if not _authed(request):
+        return _unauth(request)
+    if _BOT is None:
+        return _json({"ok": False, "error": "бот недоступен"}, 400)
+    sent = await growth.send_admin_text(_BOT, growth.daily_report_text(1))
+    return _json({"ok": True, "sent": sent})
+
+
+async def api_growth_triage_run(request: web.Request) -> web.Response:
+    if not _authed(request):
+        return _unauth(request)
+    try:
+        res = await growth.triage_pending(_BOT, limit=50)
+    except Exception as e:  # noqa: BLE001
+        log.exception("triage run")
+        return _json({"ok": False, "error": type(e).__name__}, 500)
+    return _json({"ok": True, "result": res})
+
+
 async def _on_startup(app: web.Application) -> None:
     store.init_db()
     ensure_password()
@@ -1163,6 +1809,12 @@ def make_app() -> web.Application:
     app.on_startup.append(_on_startup)
     app.router.add_get("/health", health)
     app.router.add_get("/p/{token}", page_share)
+    app.router.add_get("/about", page_about)
+    app.router.add_get("/top", page_top)
+    app.router.add_get("/post/{pid}", page_post)
+    app.router.add_get("/rss.xml", page_rss)
+    app.router.add_get("/sitemap.xml", page_sitemap)
+    app.router.add_get("/robots.txt", page_robots)
     app.router.add_get("/favicon.ico", favicon_ico)
     app.router.add_get("/favicon.svg", favicon_svg)
     app.router.add_get("/favicon-32.png", favicon_png)
@@ -1171,6 +1823,9 @@ def make_app() -> web.Application:
     app.router.add_get("/logout", page_logout)
     app.router.add_get("/", _page_handler(_DASH_BODY, _DASH_JS,
                                           "analytics", "Аналитика"))
+    app.router.add_get("/growth", _page_handler(_GROWTH_BODY, _GROWTH_JS,
+                                                "growth",
+                                                "Продвижение"))
     app.router.add_get("/providers", _page_handler(_PROV_BODY, _PROV_JS,
                                                    "providers",
                                                    "Провайдеры и очередь"))
@@ -1187,11 +1842,25 @@ def make_app() -> web.Application:
     app.router.add_post("/api/queue/reset", api_queue_reset)
     app.router.add_post("/api/settings", api_settings)
     app.router.add_post("/api/password", api_password)
+    app.router.add_get("/api/growth", api_growth)
+    app.router.add_post("/api/growth/campaigns", api_growth_campaign)
+    app.router.add_post("/api/growth/feedback/{fid}", api_growth_feedback)
+    app.router.add_post("/api/growth/tasks/{tid}", api_growth_task)
+    app.router.add_post("/api/growth/settings", api_growth_settings)
+    app.router.add_post("/api/growth/content/generate",
+                        api_growth_content_generate)
+    app.router.add_post("/api/growth/content/publish",
+                        api_growth_content_publish)
+    app.router.add_post("/api/growth/report/send", api_growth_report_send)
+    app.router.add_post("/api/growth/triage/run", api_growth_triage_run)
     return app
 
 
-async def start(host: str | None = None, port: int | None = None):
+async def start(host: str | None = None, port: int | None = None, bot=None):
     """Запустить сервер фоновой задачей. Возвращает AppRunner."""
+    global _BOT
+    if bot is not None:
+        _BOT = bot
     host = host or config.WEBADMIN_HOST
     port = int(port or config.WEBADMIN_PORT)
     runner = web.AppRunner(make_app(), access_log=None)

@@ -465,6 +465,26 @@ VISION_TIMEOUT = float(os.getenv("VISION_TIMEOUT", "40"))
 VISION_MAX_BYTES = int(os.getenv("VISION_MAX_BYTES", "5242880"))
 # Публичная ссылка /p/<token> в веб-панели (OG-превью для мессенджеров).
 PUBLIC_BASE_URL = os.getenv("PUBLIC_BASE_URL", "http://192.168.1.74:8099")
+# --- 23.12.2026: продвижение, фидбек-автоматика, контент (стратегия роста) ---
+GROWTH_REPORT_ENABLED = os.getenv("GROWTH_REPORT_ENABLED", "1").strip().lower() not in (
+    "0", "false", "no", "off")
+GROWTH_REPORT_HOUR = int(os.getenv("GROWTH_REPORT_HOUR", "9"))
+FEEDBACK_TRIAGE_ENABLED = os.getenv("FEEDBACK_TRIAGE_ENABLED", "1").strip().lower() not in (
+    "0", "false", "no", "off")
+FEEDBACK_TRIAGE_INTERVAL_S = int(os.getenv("FEEDBACK_TRIAGE_INTERVAL_S", "1800"))
+FEEDBACK_TRIAGE_LLM = os.getenv("FEEDBACK_TRIAGE_LLM", "0").strip().lower() in (
+    "1", "true", "yes", "on")
+FEEDBACK_SURVEY_ENABLED = os.getenv("FEEDBACK_SURVEY_ENABLED", "1").strip().lower() not in (
+    "0", "false", "no", "off")
+ADMIN_DIGEST_HOUR = int(os.getenv("ADMIN_DIGEST_HOUR", "9"))
+CONTENT_ENABLED = os.getenv("CONTENT_ENABLED", "1").strip().lower() not in (
+    "0", "false", "no", "off")
+CONTENT_HOURS = os.getenv("CONTENT_HOURS", "10,18")
+TG_CHANNEL_ID = os.getenv("TG_CHANNEL_ID", "").strip()
+ADS_ENABLED = os.getenv("ADS_ENABLED", "0").strip().lower() in (
+    "1", "true", "yes", "on")
+ADS_MONTHLY_CAP_U = int(os.getenv("ADS_MONTHLY_CAP_U", "0"))
+ADS_CAC_MAX_RUB = float(os.getenv("ADS_CAC_MAX_RUB", "50"))
 # A/B промптов/правил: бакет по uid; соль меняет разбиение.
 AB_ENABLED = os.getenv("AB_ENABLED", "0").strip().lower() in (
     "1", "true", "yes", "on")

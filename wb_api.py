@@ -270,6 +270,11 @@ async def search(query: str, force: bool = False,
                 store.record_price(int(p["id"]), p.get("salePriceU"), None)
             except (KeyError, TypeError, ValueError):
                 pass
+        # 23.12.2026: реальная выдача с текстом запроса — для /top и контента.
+        try:
+            store.search_log_add(query, products, price_min_u, price_max_u)
+        except Exception:  # noqa: BLE001 — лог поиска не должен ломать поиск
+            pass
     return products, None
 
 

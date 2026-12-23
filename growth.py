@@ -1,0 +1,638 @@
+# -*- coding: utf-8 -*-
+"""23.12.2026: автоматизация продвижения и обратной связи (стратегия роста).
+
+Модуль не хранит секретов; всё состояние — в SQLite (store.py) и
+app_settings. Фоновые циклы запускаются из bot.py main и не должны ронять бота.
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import re
+import time
+from pathlib import Path
+
+import config
+import store
+
+log = logging.getLogger("growth")
+
+SOURCE_KINDS = ("ad", "ch", "seo", "dir", "partner", "share", "ref")
+CAMPAIGN_KINDS = ("ad", "ch", "seo", "dir", "partner")
+
+
+# ---------------- настройки времени выполнения ----------------
+
+def _get_bool(key: str, default: bool) -> bool:
+    raw = store.setting_get(key, None)
+    if raw is None:
+        return bool(default)
+    return bool(raw)
+
+
+def _get_int(key: str, default: int) -> int:
+    raw = store.setting_get(key, None)
+    try:
+        return int(raw) if raw is not None else int(default)
+    except (TypeError, ValueError):
+        return int(default)
+
+
+def report_enabled() -> bool:
+    return _get_bool("growth.report_enabled",
+                     getattr(config, "GROWTH_REPORT_ENABLED", True))
+
+
+def report_hour() -> int:
+    return max(0, min(23, _get_int("growth.report_hour",
+                                   getattr(config, "GROWTH_REPORT_HOUR", 9))))
+
+
+def triage_enabled() -> bool:
+    return _get_bool("feedback.triage_enabled",
+                     getattr(config, "FEEDBACK_TRIAGE_ENABLED", True))
+
+
+def triage_use_llm() -> bool:
+    return _get_bool("feedback.triage_llm",
+                     getattr(config, "FEEDBACK_TRIAGE_LLM", False))
+
+
+def survey_enabled() -> bool:
+    return _get_bool("feedback.survey_enabled",
+                     getattr(config, "FEEDBACK_SURVEY_ENABLED", True))
+
+
+def digest_hour() -> int:
+    return max(0, min(23, _get_int("admin.digest_hour",
+                                   getattr(config, "ADMIN_DIGEST_HOUR", 9))))
+
+
+def content_enabled() -> bool:
+    return _get_bool("content.enabled",
+                     getattr(config, "CONTENT_ENABLED", True))
+
+
+def content_channel() -> str:
+    raw = store.setting_get("content.channel_id", "") or ""
+    return str(raw or getattr(config, "TG_CHANNEL_ID", "") or "").strip()
+
+
+def content_hours() -> list[int]:
+    raw = store.setting_get("content.hours", None)
+    if raw is None:
+        raw = getattr(config, "CONTENT_HOURS", "10,18")
+    out: list[int] = []
+    if isinstance(raw, (list, tuple)):
+        items = raw
+    else:
+        items = str(raw or "").replace(";", ",").split(",")
+    for it in items:
+        try:
+            h = int(str(it).strip())
+        except (TypeError, ValueError):
+            continue
+        if 0 <= h <= 23 and h not in out:
+            out.append(h)
+    return sorted(out) or [10, 18]
+
+
+def monthly_cap_u() -> int:
+    return max(0, _get_int("growth.monthly_cap_u",
+                           getattr(config, "ADS_MONTHLY_CAP_U", 0)))
+
+
+def cac_max_u() -> int:
+    try:
+        rub = float(store.setting_get(
+            "growth.cac_max_rub", getattr(config, "ADS_CAC_MAX_RUB", 50)))
+    except (TypeError, ValueError):
+        rub = 50.0
+    return int(rub * 100)
+
+
+def ads_enabled() -> bool:
+    return _get_bool("ads.enabled", getattr(config, "ADS_ENABLED", False))
+
+
+def budget_status() -> dict:
+    """Сводка бюджета платных кампаний: расход/лимит/перерасход/стоп."""
+    now = time.time()
+    month_start = now - 30 * 86400
+    spent = 0
+    over = []
+    camps = store.campaign_list()
+    for c in camps:
+        if c.get("kind") not in ("ad", "ads"):
+            continue
+        if float(c.get("started_ts") or 0) < month_start and not c.get("cost_u"):
+            continue
+        cost = int(c.get("cost_u") or 0)
+        spent += cost
+        if c.get("budget_u") and cost > int(c["budget_u"]):
+            over.append(c["code"])
+    cap = monthly_cap_u()
+    return {
+        "ads_enabled": ads_enabled(),
+        "monthly_cap_u": cap,
+        "spent_u": spent,
+        "left_u": max(0, cap - spent) if cap else 0,
+        "cap_exceeded": bool(cap and spent > cap),
+        "over_budget_campaigns": over,
+        "cac_max_u": cac_max_u(),
+    }
+
+
+def settings_snapshot() -> dict:
+    return {
+        "growth.report_enabled": report_enabled(),
+        "growth.report_hour": report_hour(),
+        "growth.monthly_cap_u": monthly_cap_u(),
+        "growth.cac_max_rub": round(cac_max_u() / 100.0, 2),
+        "ads.enabled": ads_enabled(),
+        "feedback.triage_enabled": triage_enabled(),
+        "feedback.triage_llm": triage_use_llm(),
+        "feedback.survey_enabled": survey_enabled(),
+        "admin.digest_hour": digest_hour(),
+        "content.enabled": content_enabled(),
+        "content.channel_id": content_channel(),
+        "content.hours": content_hours(),
+        "public_base_url": getattr(config, "PUBLIC_BASE_URL", ""),
+        "bot_username": getattr(config, "BOT_USERNAME", ""),
+        "budget": budget_status(),
+    }
+
+
+# ---------------- атрибуция / клики ----------------
+
+def parse_payload(arg: str | None) -> dict:
+    """Разобрать payload /start: ad_/ch_/seo_/dir_/partner_/share_/ref_."""
+    raw = str(arg or "").strip()
+    if not raw:
+        return {"source": "organic", "code": "", "campaign": "",
+                "ref_id": None, "share_id": None}
+    head = raw.split("_", 1)[0].lower()
+    out = {"source": head if head in SOURCE_KINDS else "other",
+           "code": raw[:64], "campaign": "", "ref_id": None,
+           "share_id": None}
+    if head == "ref":
+        try:
+            out["ref_id"] = int(raw[4:].split("_", 1)[0] or 0) or None
+        except (TypeError, ValueError):
+            out["ref_id"] = None
+    elif head == "share":
+        try:
+            out["share_id"] = int(raw[6:].split("_", 1)[0] or 0) or None
+        except (TypeError, ValueError):
+            out["share_id"] = None
+    elif head in CAMPAIGN_KINDS:
+        out["campaign"] = raw[:64]
+    return out
+
+
+def attribute_start(uid: int | None, arg: str | None) -> dict:
+    """Записать first-touch источник и авто-создать кампанию. Не бросает."""
+    info = parse_payload(arg)
+    try:
+        store.source_register(uid, info["source"],
+                              info["campaign"] or info["code"] or None)
+        if info["campaign"]:
+            store.campaign_ensure(info["campaign"], info["source"],
+                                  info["campaign"])
+    except Exception as e:  # noqa: BLE001
+        log.info("attribute_start: %s", e)
+    return info
+
+
+def log_link_shown(uid: int | None, platform: str, sku: str = "",
+                   url: str = "", context: str = "compare") -> None:
+    """Учёт показа партнёрской/покупательской ссылки (клик напрямую не виден)."""
+    try:
+        src = store.user_source_get(uid)
+        store.click_log(uid, platform, sku, url, src.get("campaign") or "",
+                        context)
+        store.event_log(uid, "buy_link", platform=(platform or None),
+                        payload=(str(sku or "")[:60] or None))
+    except Exception as e:  # noqa: BLE001
+        log.debug("log_link_shown: %s", e)
+
+
+# ---------------- отчёты админу ----------------
+
+def _fmt_rub(u: int | None) -> str:
+    try:
+        v = int(u or 0) / 100.0
+    except (TypeError, ValueError):
+        v = 0.0
+    if abs(v - round(v)) < 0.005:
+        return f"{int(round(v))} ₽"
+    return f"{v:.2f} ₽".replace(".", ",")
+
+
+def daily_report_text(days: int = 1) -> str:
+    """Короткий отчёт по воронке/источникам/бюджету (HTML для Telegram)."""
+    try:
+        g = store.growth_overview(days)
+    except Exception as e:  # noqa: BLE001
+        return "📊 Отчёт роста: ошибка данных (%s)" % type(e).__name__
+    f = g.get("funnel") or {}
+    rt = g.get("retention") or {}
+    fb = g.get("feedback") or {}
+    sources = g.get("sources") or []
+    lines = [
+        "<b>📊 Отчёт роста за %d дн.</b>" % days,
+        f"Старты: {f.get('start', 0)} · активные: {g.get('active_users', 0)} · "
+        f"сравнения: {f.get('compare_ok', 0)}",
+        f"Шеринг: {f.get('share', 0)} · реф-старты: {f.get('ref_start', 0)} · "
+        f"переходы к покупке: {f.get('buy_link', 0)}",
+        f"Оплаты: старт {f.get('pay_start', 0)} / успешно {f.get('pay_ok', 0)}",
+        "D1: %s · D7: %s" % (
+            ("%.0f%%" % (rt["d1"] * 100)) if rt.get("d1") is not None else "—",
+            ("%.0f%%" % (rt["d7"] * 100)) if rt.get("d7") is not None else "—"),
+    ]
+    if sources:
+        parts = []
+        for s in sources[:6]:
+            parts.append("%s: старт %d / акт. %d" % (
+                s.get("source"), s.get("starts", 0), s.get("active", 0)))
+        lines.append("Источники: " + " · ".join(parts))
+    act = [c for c in (g.get("campaigns") or []) if c.get("status") != "archived"]
+    if act:
+        lines.append("Кампании: " + " · ".join(
+            "%s: %d старт/%d акт/%s" % (
+                c["code"], c.get("starts", 0), c.get("active", 0),
+                (_fmt_rub(c.get("cac_u") * 100 if c.get("cac_u") else 0)
+                 if c.get("cac_u") else "CAC —"))
+            for c in act[:5]))
+    b = budget_status()
+    if b.get("monthly_cap_u") or b.get("spent_u"):
+        lines.append("Бюджет рекламы: %s из %s%s" % (
+            _fmt_rub(b.get("spent_u")), _fmt_rub(b.get("monthly_cap_u"))
+            if b.get("monthly_cap_u") else "лимит не задан",
+            " · ПЕРЕРАСХОД" if b.get("cap_exceeded") else ""))
+    lines.append("Фидбек: всего %d (нег. %d, NPS %s) · новых: %d · задач: %d" % (
+        fb.get("total", 0), fb.get("negatives", 0),
+        fb.get("nps_avg") if fb.get("nps_avg") is not None else "—",
+        (fb.get("by_status") or {}).get("new", 0),
+        sum(int(v) for k, v in (fb.get("tasks") or {}).items()
+            if k in ("new", "in_progress", "deploy_ready", "backlog"))))
+    try:
+        pend = store.feedback_pending(1)
+        if pend:
+            lines.append("Есть неразобранные отзывы — разбор в панели /growth.")
+    except Exception:  # noqa: BLE001
+        pass
+    return "\n".join(lines)
+
+
+async def send_admin_text(bot, text: str, kb=None) -> int:
+    """Отправить текст всем админам (TELEGRAM_ADMIN_IDS). Возвращает число."""
+    if bot is None:
+        return 0
+    sent = 0
+    for uid in config.get_admin_ids():
+        try:
+            kwargs = {"parse_mode": "HTML", "disable_web_page_preview": True}
+            if kb is not None:
+                kwargs["reply_markup"] = kb
+            await bot.send_message(int(uid), text, **kwargs)
+            sent += 1
+        except Exception as e:  # noqa: BLE001
+            log.warning("send_admin_text %s: %s", uid, type(e).__name__)
+    return sent
+
+
+def _admin_panel_url() -> str:
+    base = str(getattr(config, "PUBLIC_BASE_URL", "") or "").rstrip("/")
+    return base + "/growth" if base else ""
+
+
+def _digest_kb() -> object | None:
+    try:
+        from aiogram.types import (InlineKeyboardButton,  # noqa: PLC0415
+                                   InlineKeyboardMarkup)
+    except Exception:  # noqa: BLE001
+        return None
+    rows = []
+    for t in store.feedback_task_list(20):
+        if t.get("status") not in ("new", "deploy_ready"):
+            continue
+        tid = int(t["id"])
+        rows.append([
+            InlineKeyboardButton(text=f"▶️ #{tid} в работу",
+                                 callback_data=f"afb:{tid}:work"),
+            InlineKeyboardButton(text="🚫 отклонить",
+                                 callback_data=f"afb:{tid}:reject"),
+        ])
+        if len(rows) >= 5:
+            break
+    url = _admin_panel_url()
+    if url:
+        rows.append([InlineKeyboardButton(text="📈 Панель продвижения",
+                                         url=url)])
+    if not rows:
+        return None
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+async def growth_report_loop(bot) -> None:
+    """Ежедневный отчёт админу (только если за сутки была активность)."""
+    await asyncio.sleep(90)
+    while True:
+        try:
+            if report_enabled():
+                now = time.localtime()
+                day = time.strftime("%Y-%m-%d", now)
+                if now.tm_hour >= report_hour() and \
+                        store.setting_get("growth.last_report_day") != day:
+                    stats = store.stats_period(1)
+                    pending = store.feedback_pending(1)
+                    if stats.get("events") or pending:
+                        text = daily_report_text(1)
+                        sent = await send_admin_text(bot, text)
+                        if sent:
+                            store.setting_set("growth.last_report_day", day)
+                            store.event_log(None, "growth_report_sent",
+                                            payload=day)
+        except Exception as e:  # noqa: BLE001
+            log.warning("growth_report_loop: %s", type(e).__name__)
+        await asyncio.sleep(300)
+
+
+# ---------------- авто-триаж обратной связи ----------------
+
+_P0_RE = re.compile(r"(?i)(деньг|оплат|списал|украл|безопасн|взлом|"
+                     r"мошенн|карт[аыу]|паспорт)")
+_BUG_RE = re.compile(r"(?i)(не работает|не работают|ошибк|сбой|баг|"
+                     r"не приходит|не отвечает|виснет|таймаут|пусто|"
+                     r"не нашёл|не нашел|не находит|не могу)")
+_MATCH_RE = re.compile(r"(?i)(не тот|другой товар|перепутал|аксессуар|"
+                       r"не совпад|цена не|дороже|дешевле на самом|"
+                       r"неверн|неправильн)")
+_SPEED_RE = re.compile(r"(?i)(медленн|долго|тормоз)")
+_FEATURE_RE = re.compile(r"(?i)(добавьте|добавить|хочу|было бы|"
+                         r"предлож|фич|сделайте)")
+_PRAISE_RE = re.compile(r"(?i)(спасибо|класс|супер|удобно|отлично|"
+                        r"помогло|круто)")
+
+
+def classify_feedback(rec: dict) -> dict:
+    """Правила классификации отзыва → category/priority/title/positive."""
+    kind = str(rec.get("kind") or "match")
+    verdict = str(rec.get("verdict") or "")
+    text = str(rec.get("text") or "").strip()
+    score = rec.get("score")
+    out = {"category": "other", "priority": 3, "title": "Отзыв",
+           "positive": False}
+    if kind == "match":
+        if verdict == "other":
+            out.update(category="match", priority=1,
+                       title="Сравнение: предложен другой товар")
+        elif verdict == "unsure":
+            out.update(category="match", priority=2,
+                       title="Сравнение: спорное совпадение товара")
+        elif verdict == "same":
+            out.update(category="match", priority=3, title="Сравнение: верно",
+                       positive=True)
+        else:
+            out.update(category="match", priority=3, title="Оценка сравнения")
+        return out
+    if kind == "help":
+        if score == 0:
+            out.update(category="quality", priority=1,
+                       title="Поиск не помог пользователю")
+        else:
+            out.update(category="quality", priority=3,
+                       title="Поиск помог", positive=True)
+        return out
+    if kind in ("nps", "nps_comment"):
+        try:
+            sc = int(score) if score is not None else 8
+        except (TypeError, ValueError):
+            sc = 8
+        if sc <= 6:
+            out.update(category="satisfaction", priority=2,
+                       title="Низкий NPS (0–6)")
+        elif sc <= 8:
+            out.update(category="satisfaction", priority=3,
+                       title="Средний NPS (7–8)")
+        else:
+            out.update(category="satisfaction", priority=3,
+                       title="Высокий NPS (9–10)", positive=True)
+        if text:
+            out["title"] += ": " + text[:60]
+        return out
+    low = text.lower()
+    if _PRAISE_RE.search(low) and not _BUG_RE.search(low) and \
+            not _MATCH_RE.search(low):
+        return {"category": "praise", "priority": 3,
+                "title": "Благодарность", "positive": True}
+    if _P0_RE.search(low):
+        return {"category": "money_safety", "priority": 0,
+                "title": "Деньги/безопасность: " + (text[:50] or kind),
+                "positive": False}
+    if _BUG_RE.search(low):
+        return {"category": "bug", "priority": 1,
+                "title": "Сбой: " + (text[:50] or kind), "positive": False}
+    if _MATCH_RE.search(low):
+        return {"category": "match", "priority": 1,
+                "title": "Качество сравнения: " + (text[:50] or kind),
+                "positive": False}
+    if _SPEED_RE.search(low):
+        return {"category": "speed", "priority": 2,
+                "title": "Скорость: " + (text[:50] or kind), "positive": False}
+    if _FEATURE_RE.search(low):
+        return {"category": "feature", "priority": 3,
+                "title": "Идея: " + (text[:50] or kind), "positive": False}
+    if kind in ("bug",):
+        return {"category": "bug", "priority": 1,
+                "title": "Сбой: " + (text[:50] or kind), "positive": False}
+    return {"category": "other", "priority": 3,
+            "title": (text[:60] or "Отзыв: " + kind), "positive": False}
+
+
+async def classify_with_llm(rec: dict) -> dict | None:
+    """LLM-уточнение категории/важности для свободного текста (фолбэк — None)."""
+    text = str(rec.get("text") or "").strip()
+    if len(text) < 8:
+        return None
+    try:
+        import verdict  # noqa: PLC0415
+        if not verdict.llm_enabled():
+            return None
+    except Exception:  # noqa: BLE001
+        return None
+    prompt = (
+        "Классифицируй отзыв пользователя Telegram-бота сравнения цен. "
+        "Верни СТРОГО JSON без пояснений: "
+        '{"category":"bug|match|money_safety|speed|ux|feature|praise|other",'
+        '"priority":0-3,"title":"кратко по-русски до 60 символов"}. '
+        "0 — деньги/безопасность, 1 — сбой/неверное сравнение, "
+        "2 — скорость/UX, 3 — идея/прочее.\n\nОтзыв: " + text[:800]
+    )
+    try:
+        import verdict  # noqa: PLC0415
+        raw = await verdict.llm_chat(prompt, temperature=0.1, max_tokens=120,
+                                     review=False, total_timeout=20)
+    except Exception as e:  # noqa: BLE001
+        log.info("triage llm: %s", type(e).__name__)
+        return None
+    if not raw:
+        return None
+    m = re.search(r"\{.*\}", raw, re.S)
+    if not m:
+        return None
+    try:
+        data = json.loads(m.group(0))
+    except (TypeError, ValueError):
+        return None
+    if not isinstance(data, dict):
+        return None
+    cats = ("bug", "match", "money_safety", "speed", "ux", "feature",
+            "praise", "other")
+    cat = str(data.get("category") or "other").strip().lower()
+    if cat not in cats:
+        cat = "other"
+    try:
+        prio = max(0, min(3, int(data.get("priority", 3))))
+    except (TypeError, ValueError):
+        prio = 3
+    title = str(data.get("title") or "").strip()[:80] or "Отзыв"
+    return {"category": cat, "priority": prio, "title": title,
+            "positive": cat == "praise"}
+
+
+def _task_spec(cluster: dict, sample_rec: dict | None = None) -> str:
+    sample = ""
+    if sample_rec:
+        sample = (sample_rec.get("text") or "")[:400]
+        if not sample and sample_rec.get("verdict"):
+            sample = f"verdict={sample_rec.get('verdict')}"
+    return (
+        "GOAL: fix user-reported issue cluster #%s: %s\n"
+        "CATEGORY: %s; PRIORITY: P%s; REPORTS: %s\n"
+        "CTX: bot 'Купи дешевле' (kupl-dev), store.py feedback cluster %s, "
+        "context_json=%s, sample=%s\n"
+        "ACCEPT: reproduce -> fix -> add regression test in wave*_selftest -> "
+        "run selftest+eval/golden_check, report STATUS/FILES/TESTS/RISKS.\n"
+        "DENY: touch secrets/.env, money/billing, prod configs, deploy.\n"
+        "OUT: EN compressed report; commit/deploy only after owner approval."
+        % (cluster.get("id"), cluster.get("title"), cluster.get("category"),
+           cluster.get("priority"), cluster.get("count"),
+           cluster.get("id"), (sample_rec or {}).get("context_json", "")[:200],
+           sample[:400]))
+
+
+async def triage_pending(bot=None, limit: int = 50) -> dict:
+    """Разобрать новые отзывы: классификация, кластер, задача, статус."""
+    processed = tasks_created = 0
+    llm_calls = 0
+    for rec in store.feedback_pending(limit):
+        try:
+            info = classify_feedback(rec)
+            if triage_use_llm() and not info.get("positive") and \
+                    len(str(rec.get("text") or "")) >= 8 and llm_calls < 5:
+                llm_calls += 1
+                alt = await classify_with_llm(rec)
+                if alt:
+                    info.update(alt)
+            fid = int(rec["id"])
+            cid = None
+            if not info.get("positive"):
+                cid = store.feedback_cluster_add_or_inc(
+                    info["title"], info["category"], info["priority"],
+                    sample=str(rec.get("text") or rec.get("verdict") or ""))
+                cl = next((c for c in store.feedback_cluster_list(100)
+                           if int(c["id"]) == int(cid)), None)
+                if cl and int(cl.get("priority", 3)) <= 2 and (
+                        int(cl.get("count", 0)) >= 2
+                        or int(cl.get("priority", 3)) == 1):
+                    tid = store.feedback_task_ensure(
+                        cid, "Исправить: " + cl.get("title", "")[:160],
+                        _task_spec(cl, rec))
+                    if tid:
+                        try:
+                            inbox = config.PROJECT_DIR / "feedback_inbox"
+                            inbox.mkdir(exist_ok=True)
+                            spec_path = inbox / f"task_{tid}.md"
+                            if not spec_path.exists():
+                                spec_path.write_text(
+                                    _task_spec(cl, rec), encoding="utf-8")
+                        except Exception:  # noqa: BLE001
+                            pass
+                        tasks_created += 1
+            store.feedback_update(
+                fid, status="triaged", priority=int(info["priority"]),
+                cluster_id=cid)
+            processed += 1
+        except Exception as e:  # noqa: BLE001
+            log.warning("triage %s: %s", rec.get("id"), type(e).__name__)
+    if processed:
+        log.info("triage: processed=%d tasks_touched=%d", processed,
+                 tasks_created)
+    return {"processed": processed, "tasks": tasks_created}
+
+
+def digest_text() -> str:
+    """Дайджест фидбека для админа (новые, кластеры, задачи, NPS)."""
+    g = store.growth_overview(1)
+    fb = g.get("feedback") or {}
+    lines = ["<b>💬 Обратная связь за сутки</b>",
+             "Новых: %d · всего: %d · негатив: %d · NPS: %s" % (
+                 (fb.get("by_status") or {}).get("new", 0), fb.get("total", 0),
+                 fb.get("negatives", 0),
+                 fb.get("nps_avg") if fb.get("nps_avg") is not None else "—")]
+    recent = store.feedback_list_ext(1, limit=5)
+    if recent:
+        lines.append("")
+        lines.append("<b>Последние:</b>")
+        for r in recent[:5]:
+            score = f" [{r.get('score')}]" if r.get("score") is not None else ""
+            txt = (r.get("text") or r.get("verdict") or r.get("kind") or "")[:80]
+            lines.append("• #%s %s%s: %s" % (
+                r.get("id"), r.get("kind") or "match", score, txt))
+    clusters = [c for c in store.feedback_cluster_list(5)
+                if c.get("status") == "open"]
+    if clusters:
+        lines.append("")
+        lines.append("<b>Кластеры:</b>")
+        for c in clusters:
+            lines.append("• P%s ×%s %s" % (
+                c.get("priority"), c.get("count"), c.get("title")))
+    tasks = [t for t in store.feedback_task_list(10)
+             if t.get("status") == "new"]
+    if tasks:
+        lines.append("")
+        lines.append("<b>Задачи (ждут решения):</b>")
+        for t in tasks[:5]:
+            lines.append("• #%s %s" % (t.get("id"), t.get("title")))
+    return "\n".join(lines)
+
+
+async def feedback_triage_loop(bot) -> None:
+    """Авто-триаж отзывов каждые 15–30 мин + ежедневный дайджест админу."""
+    interval = max(300, int(getattr(config, "FEEDBACK_TRIAGE_INTERVAL_S",
+                                    1800)))
+    await asyncio.sleep(60)
+    while True:
+        try:
+            if triage_enabled():
+                await triage_pending(bot)
+            now = time.localtime()
+            day = time.strftime("%Y-%m-%d", now)
+            if now.tm_hour >= digest_hour() and \
+                    store.setting_get("admin.last_digest_day") != day:
+                last_ts = float(store.setting_get("admin.last_digest_ts", 0)
+                                or 0)
+                fresh = [r for r in store.feedback_list_ext(3, limit=50)
+                         if float(r.get("ts") or 0) > last_ts]
+                if fresh:
+                    kb = _digest_kb()
+                    sent = await send_admin_text(bot, digest_text(), kb=kb)
+                    if sent:
+                        store.setting_set("admin.last_digest_day", day)
+                        store.setting_set("admin.last_digest_ts", time.time())
+        except Exception as e:  # noqa: BLE001
+            log.warning("feedback_triage_loop: %s", type(e).__name__)
+        await asyncio.sleep(interval)

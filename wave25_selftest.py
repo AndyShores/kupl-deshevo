@@ -55,9 +55,13 @@ def run(coro):
 class FakeBot:
     def __init__(self):
         self.sent = []
+        self.photos = []
 
     async def send_message(self, chat_id, text, **kw):
         self.sent.append((chat_id, text, kw))
+
+    async def send_photo(self, chat_id, photo, caption=None, **kw):
+        self.photos.append((chat_id, photo, caption, kw))
 
 
 class FakeMsg:
@@ -284,9 +288,11 @@ try:
           pub_no)
     store.setting_set("content.channel_id", "-1001234567890")
     pub = run(content_gen.publish_post(fb, post["id"]))
-    check("C1 публикация в канал: сообщение ушло, статус published",
-          pub.get("ok") is True and fb.sent
-          and fb.sent[-1][0] == "-1001234567890"
+    check("C1 публикация в канал: фото с подписью ушло, статус published",
+          pub.get("ok") is True and fb.photos
+          and fb.photos[-1][0] == "-1001234567890"
+          and "Ноутбук Taganay" in (fb.photos[-1][2] or "")
+          and pub["results"]["telegram"].get("photo") is True
           and store.content_post_get(post["id"])["status"] == "published", pub)
     rss = content_gen.build_rss("https://example.test")
     check("C1 RSS содержит пост", "<rss" in rss and "example.test/post/" in rss
@@ -403,9 +409,10 @@ try:
             r = await client.post("/api/growth/content/publish",
                                   json={"id": npid})
             j = await r.json()
-            check("W1 POST публикации поста",
+            check("W1 POST публикации поста (фото + подпись)",
                   r.status == 200 and j.get("ok") is True
-                  and webadmin._BOT.sent, j)
+                  and (webadmin._BOT.photos or webadmin._BOT.sent)
+                  and j["results"]["telegram"].get("photo") is True, j)
             r = await client.get("/api/growth?days=30")
             gj = await r.json()
             pubp = [p for p in gj.get("posts", [])
@@ -419,6 +426,15 @@ try:
             check("W1 рост: таблица показывает, куда пошёл контент",
                   "Куда отправлен" in gtxt and "Telegram: " in gtxt
                   and "RSS/сайт" in gtxt and "не отправлен" in gtxt, True)
+            r = await client.get("/rss.xml")
+            rtxt2 = await r.text()
+            r = await client.get("/post/%d" % npid)
+            phtml = await r.text()
+            check("W1 пост с картинкой: enclosure в RSS, og:image и <img> на странице",
+                  ("/post/%d/image.jpg" % npid) in rtxt2
+                  and 'type="image/jpeg"' in rtxt2
+                  and 'property="og:image"' in phtml
+                  and ("/post/%d/image.jpg" % npid) in phtml, True)
 
             # ---------------- IG: Instagram-публикация ----------------
             orig_ig_post = content_gen._ig_form_post

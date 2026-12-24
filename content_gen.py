@@ -246,9 +246,24 @@ def post_image_url(post_id: int, fmt: str = "jpg") -> str:
                                           post_image_token(post_id))
 
 
+def public_post_image_url(post_id: int) -> str:
+    """Публичный URL JPEG-карточки поста (без подписи — только для published)."""
+    base = str(getattr(config, "PUBLIC_BASE_URL", "") or "").rstrip("/")
+    return "%s/post/%d/image.jpg" % (base, int(post_id)) if base else ""
+
+
 def instagram_image_url(post_id: int) -> str:
     # Instagram Graph API принимает JPEG; URL подписан, чтобы черновик не светился.
     return post_image_url(post_id, "jpg")
+
+
+def _tg_input_file(data: bytes, filename: str = "post.jpg"):
+    """BufferedInputFile для aiogram; в тестах/без aiogram — просто bytes."""
+    try:
+        from aiogram.types import BufferedInputFile  # noqa: PLC0415
+        return BufferedInputFile(data, filename=filename)
+    except Exception:  # noqa: BLE001
+        return data
 
 
 async def _ig_form_post(url: str, data: dict) -> dict:
@@ -348,12 +363,37 @@ async def publish_post(bot, post_id: int | None = None) -> dict:
         errors.append("Telegram: бот недоступен")
     else:
         try:
-            await bot.send_message(chat_id=tg_channel, text=rec["text"],
-                                   parse_mode="HTML",
-                                   disable_web_page_preview=True)
+            text = str(rec.get("text") or "")
+            sent_photo = False
+            send_photo = getattr(bot, "send_photo", None)
+            if callable(send_photo):
+                try:
+                    jpeg = render_post_image(rec, "JPEG")
+                    photo = _tg_input_file(jpeg, "post.jpg")
+                    if len(text) <= 1024:
+                        await send_photo(chat_id=tg_channel, photo=photo,
+                                         caption=text, parse_mode="HTML")
+                    else:
+                        # Лимит подписи Telegram — 1024 символа: фото + полный текст
+                        short = _img_clean(rec.get("title") or
+                                           "Подборка «Купи дешевле»")[:900]
+                        await send_photo(chat_id=tg_channel, photo=photo,
+                                         caption=short or "Купи дешевле")
+                        await bot.send_message(chat_id=tg_channel, text=text,
+                                               parse_mode="HTML",
+                                               disable_web_page_preview=True)
+                    sent_photo = True
+                except Exception as e_photo:  # noqa: BLE001
+                    log.warning("publish_post %s photo fallback: %s",
+                                rec["id"], type(e_photo).__name__)
+            if not sent_photo:
+                await bot.send_message(chat_id=tg_channel, text=text,
+                                       parse_mode="HTML",
+                                       disable_web_page_preview=True)
             store.content_delivery_upsert(rec["id"], "telegram", tg_channel,
                                           "published")
-            results["telegram"] = {"ok": True, "target": tg_channel}
+            results["telegram"] = {"ok": True, "target": tg_channel,
+                                   "photo": sent_photo}
         except Exception as e:  # noqa: BLE001
             err = "%s: %s" % (type(e).__name__, str(e)[:200])
             store.content_delivery_upsert(rec["id"], "telegram", tg_channel,
@@ -659,11 +699,14 @@ def build_rss(base_url: str | None = None, limit: int = 20) -> str:
     for p in posts:
         link = f"{base}/post/{p['id']}"
         desc = _strip_html(p.get("text") or "")[:500]
+        img = public_post_image_url(p["id"]) or (link + "/image.jpg")
         items.append(
             "<item><title>%s</title><link>%s</link><guid>%s</guid>"
-            "<pubDate>%s</pubDate><description>%s</description></item>"
+            "<pubDate>%s</pubDate><description>%s</description>"
+            "<enclosure url=\"%s\" type=\"image/jpeg\" length=\"0\"/></item>"
             % (_xml_escape(p.get("title") or "Пост"), _xml_escape(link),
-               _xml_escape(link), _rfc822(p.get("ts")), _xml_escape(desc)))
+               _xml_escape(link), _rfc822(p.get("ts")), _xml_escape(desc),
+               _xml_escape(img)))
     return (
         '<?xml version="1.0" encoding="UTF-8"?>\n'
         '<rss version="2.0"><channel><title>Купи дешевле — находки и цены'

@@ -1446,9 +1446,11 @@ _PUBLIC_CSS = (
 )
 
 
-def _public_page(title: str, desc: str, body: str, url: str = "") -> str:
+def _public_page(title: str, desc: str, body: str, url: str = "",
+                 image: str = "") -> str:
     base = (getattr(config, "PUBLIC_BASE_URL", "") or "").rstrip("/")
     og_url = (base + url) if (base and url) else url
+    og_img = image or ""
     return (
         "<!doctype html><html lang=\"ru\"><head><meta charset=\"utf-8\">"
         "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
@@ -1461,6 +1463,9 @@ def _public_page(title: str, desc: str, body: str, url: str = "") -> str:
         + "<meta property=\"og:type\" content=\"website\">"
         "<meta property=\"og:locale\" content=\"ru_RU\">"
         "<meta property=\"og:site_name\" content=\"Купи дешевле\">"
+        + (f"<meta property=\"og:image\" content=\"{html.escape(og_img)}\">"
+           f"<meta name=\"twitter:card\" content=\"summary_large_image\">"
+           if og_img else "<meta name=\"twitter:card\" content=\"summary\">")
         + (f"<link rel=\"canonical\" href=\"{html.escape(og_url)}\">"
            if og_url else "")
         + "<style>" + _PUBLIC_CSS + "</style></head><body>"
@@ -1783,15 +1788,19 @@ async def page_post(request: web.Request) -> web.Response:
             "<h1>Пост не найден</h1><p><a href=\"/top\">К подборкам</a></p>"),
             content_type="text/html", status=404)
     link = _bot_deep_link(f"seo_post_{rec['id']}")
+    img_url = f"/post/{rec['id']}/image.jpg"
+    og_img = content_gen.public_post_image_url(rec["id"])
     body = (
         f"<h1>{html.escape(rec.get('title') or 'Подборка')}</h1>"
+        f"<img src=\"{img_url}\" alt=\"{html.escape(rec.get('title') or 'Подборка')}\" "
+        "style=\"width:100%;max-width:720px;border-radius:14px;display:block;margin:0 0 12px\">"
         "<div class=\"card\">" + (rec.get("text") or "") + "</div>"
         + (f"<a class=\"btn\" href=\"{html.escape(link)}\">Открыть бота</a>"
            if link else "")
         + "<p><a href=\"/top\">← Все подборки</a></p>")
     return web.Response(text=_public_page(
         rec.get("title") or "Купи дешевле", "Подборка из бота «Купи дешевле»",
-        body, f"/post/{rec['id']}"), content_type="text/html",
+        body, f"/post/{rec['id']}", image=og_img), content_type="text/html",
         headers={"Cache-Control": "public, max-age=600"})
 
 

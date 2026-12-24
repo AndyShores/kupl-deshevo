@@ -302,9 +302,9 @@ def format_deals_post(items: list[dict], query: str = "") -> dict | None:
         lines.append(f"• {name} — <b>{price}</b>{tail}")
         lines.append("")
     if link:
-        lines.append("Сравнить цены на WB, Ozon, Яндексе и Авито: " + link)
+        lines.append("Сравнить цены на WB, Ozon, Авито и Яндекс Маркете: " + link)
     else:
-        lines.append("Сравнить цены на WB, Ozon, Яндексе и Авито — в боте.")
+        lines.append("Сравнить цены на WB, Ozon, Авито и Яндекс Маркете — в боте.")
     lines.append("Данные: актуальная выдача Wildberries на момент поста.")
     text = "\n".join(lines).strip()
     return {"kind": "deals", "title": title, "text": text,

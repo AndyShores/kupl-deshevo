@@ -650,7 +650,7 @@ def _layout(title: str, active: str, body: str, script: str = "") -> str:
         "<link rel=\"apple-touch-icon\" href=\"/apple-touch-icon.png\">"
         "<style>" + _CSS + "</style></head><body>"
         "<header><img src=\"/favicon.svg\" alt=\"logo\">"
-        "<span class=\"brand\">Купить дешевле · админка</span>"
+        "<span class=\"brand\">Купи дешевле · админка</span>"
         "<nav>" + nav + "</nav><span class=\"sp\"></span>"
         "<a class=\"out\" href=\"/logout\">Выйти</a></header>"
         "<main>" + body + "</main>"
@@ -668,7 +668,7 @@ _LOGIN_HTML = (
     "<div class=\"login\"><div class=\"card\">"
     "<div class=\"row\"><img src=\"/favicon.svg\" alt=\"logo\">"
     "<div><div style=\"font-size:18px;font-weight:700\">Админка бота</div>"
-    "<div class=\"mut\">Купить дешевле — WB, Ozon, Авито, ЯМ</div></div></div>"
+    "<div class=\"mut\">Купи дешевле — WB, Ozon, Авито, Яндекс Маркет</div></div></div>"
     "<form method=\"post\" action=\"/login\" style=\"margin-top:18px\">"
     "<label for=\"pw\">Пароль администратора</label>"
     "<input id=\"pw\" name=\"password\" type=\"password\" autofocus "
@@ -1255,7 +1255,7 @@ async def page_share(request: web.Request) -> web.Response:
         f"<meta property=\"og:url\" content=\"{html.escape(page_url)}\">"
         f"<meta property=\"og:type\" content=\"website\">"
         f"<meta name=\"twitter:card\" content=\"summary\">"
-        f"<meta property=\"og:site_name\" content=\"Купить дешевле\">"
+        f"<meta property=\"og:site_name\" content=\"Купи дешевле\">"
         "<style>body{font-family:system-ui,Segoe UI,Arial,sans-serif;"
         "max-width:640px;margin:24px auto;padding:0 16px;background:#0b1220;"
         "color:#e5edf8}h1{font-size:22px}.card{background:#121c30;"
@@ -1631,7 +1631,7 @@ async def page_about(request: web.Request) -> web.Response:
         f'<a href="{html.escape(ch)}">Канал</a> · '
         '<a href="/rss.xml">RSS</a></p></div>'
     )
-    title = "Купи дешевле — сравнение цен на WB, Ozon, Яндекс Маркете и Авито"
+    title = "Купи дешевле — сравнение цен на WB, Ozon, Авито и Яндекс Маркете"
     desc = ("Бот «Купи дешевле» в Telegram: сравнивает цены на Wildberries, "
             "Ozon, Яндекс Маркете и Авито, следит за снижением цены.")
     return web.Response(text=_public_page(title, desc, body, "/about"),

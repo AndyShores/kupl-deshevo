@@ -448,7 +448,7 @@ def _digest_kb() -> object | None:
         rows.append([
             InlineKeyboardButton(text=f"▶️ #{tid} в работу",
                                  callback_data=f"afb:{tid}:work"),
-            InlineKeyboardButton(text="🚫 отклонить",
+            InlineKeyboardButton(text="🚫 Отклонить",
                                  callback_data=f"afb:{tid}:reject"),
         ])
         if len(rows) >= 5:

@@ -638,9 +638,10 @@ async def scenario_item(message: Message, nm: int) -> None:
             card_data, card_ts = cached
     if not card_data:
         store.signal_refresh()
+        log.warning("WB card %s: %s", nm, err)
         await message.answer(
-            f"😕 Не удалось получить карточку {nm}: {err or 'пустой ответ'}.\n"
-            "Демон обновляет куки — попробуй через пару минут. "
+            "😕 Не удалось получить карточку. Попробуй через пару минут — "
+            "данные обновляются автоматически. "
             f"Карточка: {catalog_url(nm)}",
             disable_web_page_preview=True)
         return
@@ -732,7 +733,7 @@ async def scenario_item(message: Message, nm: int) -> None:
         head.append(line)
     else:
         head.append("💰 Цены сейчас не видно: в карточке WB её нет, и поиск "
-                    "не дал совпадения — похоже, позиция снята с продажи.")
+                    "не дал совпадения — похоже, товар снят с продажи.")
     if dup_err:
         head.append("⚠️ Дубликаты сейчас недоступны — проверю позже.")
     _ts_alive = [t for t in (card_ts, dup_ts, rv_ts) if t]
@@ -806,9 +807,9 @@ async def scenario_ozon_item(message: Message, sku: int) -> None:
         try:
             card_data = await ozon_api.card(sku, force=True)
         except ozon_api.OzonError:
+            log.warning("ozon card %s: %s", sku, first_err)
             await message.answer(
-                f"😕 Ozon сейчас не отвечает ({esc(str(first_err)[:100])}). "
-                "Попробуй через пару минут.")
+                "😕 Ozon сейчас не отвечает. Попробуй через пару минут.")
             return
 
     name = card_data.get("name") or f"Товар {sku}"
@@ -916,8 +917,9 @@ async def scenario_yandex_item(message: Message, url: str) -> None:
                 "подтвердить возраст, поэтому цену и характеристики не вижу. "
                 "Открой ссылку в браузере.")
         else:
+            log.warning("yandex card: %s", err)
             await message.answer(
-                f"😕 Не смог разобрать карточку Яндекс Маркета ({esc(err[:100])}). "
+                "😕 Не смог разобрать карточку Яндекс Маркета. "
                 "Попробуй позже или пришли ссылку ещё раз.")
         return
 
@@ -987,8 +989,9 @@ async def scenario_avito_item(message: Message, url: str) -> None:
     try:
         it = await avito_api.item(url)
     except avito_api.AvitoError as e:
+        log.warning("avito item %s: %s", url, e)
         await message.answer(
-            f"😕 Не смог разобрать объявление ({esc(str(e)[:100])}). "
+            "😕 Не смог разобрать объявление. "
             "Попробуй через пару минут или пришли ссылку ещё раз.")
         return
 
@@ -1026,7 +1029,7 @@ async def scenario_avito_item(message: Message, url: str) -> None:
             seller_line += f" · на Авито с {esc(it['seller_since'])}"
         head.append(seller_line)
     if price_u:
-        head.append(f"💰 Цена: <b>{money(price_u)}</b>")
+        head.append(f"💰 Цена сейчас: <b>{money(price_u)}</b>")
         old_u = it.get("old_price_u")
         if old_u and old_u > price_u:
             pct = it.get("discount_pct") or max(
@@ -1299,7 +1302,7 @@ async def scenario_search(message: Message, query: str) -> None:
     # не ищем по мусору, честно просим название товара.
     if price_cap and not q_clean:
         await message.answer(
-            "🤔 Укажите, какой товар искать — например, «наушники до 3000».")
+            "😕 Укажите, какой товар искать — например, «наушники до 3000».")
         return
     search_q = q_clean or query
     band = _budget_band(price_cap)
@@ -1375,7 +1378,7 @@ async def scenario_search(message: Message, query: str) -> None:
                 log.info("fallback search: %s", type(ex).__name__)
                 other = []
             if not other:
-                await _edit("😔 Не получилось получить цены прямо сейчас. "
+                await _edit("😕 Не получилось получить цены прямо сейчас. "
                             "Попробуй ещё раз через пару минут или пришли "
                             "ссылку на товар — сравню цены по площадкам.")
                 return
@@ -1421,7 +1424,7 @@ async def scenario_search(message: Message, query: str) -> None:
         if not rel:
             sample = rows[0]["name"][:60]
             await _edit(
-                f"🤷 WB по запросу «{esc(search_q)}» вернул только неподходящие "
+                f"😕 WB по запросу «{esc(search_q)}» вернул только неподходящие "
                 f"товары (например, «{esc(sample)}») — попробуй другие слова "
                 f"или пришли ссылку на карточку.",
                 parse_mode=ParseMode.HTML)
@@ -1438,7 +1441,7 @@ async def scenario_search(message: Message, query: str) -> None:
         under = [r for r in rows if (r["price_u"] or 0) <= cap_hi_u]
         if not under:
             await _edit(
-                f"🤷 В бюджете до {money(price_cap * 100)} по запросу "
+                f"😕 В бюджете до {money(price_cap * 100)} по запросу "
                 f"«{esc(search_q)}» ничего нет — попробуй другие слова, "
                 f"пришли ссылку на карточку или посмотри варианты дороже.")
             return
@@ -1522,7 +1525,7 @@ _DEFAULT_PCT_TXT = "%g" % float(config.WATCH_DROP_PCT)
 
 START_TEXT = (
     "🛍 <b>Купи дешевле</b>\n"
-    "Сравниваю цены на Wildberries, Ozon, Авито и Яндекс Маркете — "
+    "Сравниваю цены на WB, Ozon, Авито и Яндекс Маркете — "
     "нахожу тот же товар дешевле.\n\n"
     "🔗 Пришли <b>ссылку или артикул</b> — сравню тот же товар на 4 площадках "
     "и дам вердикт.\n"
@@ -1984,7 +1987,7 @@ def _screen_unsuball(uid: int) -> tuple[str, InlineKeyboardMarkup]:
         return _screen_subs(uid)
     text = ("🗑 <b>Отписаться от всех</b>\n\n"
             f"Убрать все подписки ({len(refs)})?")
-    rows = [[InlineKeyboardButton(text="🗑 Да, убрать все",
+    rows = [[InlineKeyboardButton(text="🗑 Да, отписаться от всех",
                                   callback_data="s:unsuball_yes")]]
     return text, _kb_with(rows, "s:subs")
 
@@ -2772,7 +2775,7 @@ async def on_photo(message: Message) -> None:
     title = await vision_extract_title(data) if data else None
     if not title:
         await message.answer(
-            "🤔 Не смог распознать товар на фото. Пришли ссылку на товар "
+            "😕 Не смог распознать товар на фото. Пришли ссылку на товар "
             "или название текстом — сравню цены.")
         return
     try:
@@ -3171,9 +3174,8 @@ async def _send_compare(message, name: str,
         # попытки), поэтому событие логируется ДО раннего возврата.
         store.event_log(uid, "compare", platform=src_key)
         await message.answer(
-            f"🚫 «{esc(name[:70])}» — это не сам товар (аксессуар, запчасть, "
-            "арт-объект или печатная продукция). Сравниваю только целые товары: "
-            "на аксессуары, запчасти и карточки-картины аналоги не подбираю.")
+            f"😕 «{esc(name[:70])}» — это не сам товар (аксессуар, запчасть, "
+            "картина или значок). Сравниваю только целые товары.")
         return
     if rule_rep:
         _trace_reject("replica", source="rule", rule_rep=True, sem_rep=False,
@@ -3293,9 +3295,8 @@ async def _send_compare(message, name: str,
         _timing_save(uid)
         store.event_log(uid, "compare", platform=src_key)
         await message.answer(
-            f"🚫 «{esc(name[:70])}» — это не сам товар (аксессуар, запчасть, "
-            "арт-объект или печатная продукция). Сравниваю только целые товары: "
-            "на аксессуары, запчасти и карточки-картины аналоги не подбираю.")
+            f"😕 «{esc(name[:70])}» — это не сам товар (аксессуар, запчасть, "
+            "картина или значок). Сравниваю только целые товары.")
         return
     if is_rep:
         _trace_reject(
@@ -3320,7 +3321,7 @@ async def _send_compare(message, name: str,
                    "yandex": "Яндекс Маркет"}
         # S3-UI (22.12.2026): meta["stale"] из S1 cross.py — сравнение
         # собрано из кэша, площадка не отвечает.
-        _stale_note = (" (кэш, площадка не отвечает)"
+        _stale_note = (" (некоторые площадки не ответили)"
                        if offers_meta.get("stale") else "")
         head.append("⚠️ Не ответили: " + ", ".join(
             _pnames.get(x, x) for x in _degraded)
@@ -3502,7 +3503,7 @@ async def _send_compare(message, name: str,
                 for _u, _r in zip(_ym_urls, _ym_res):
                     if isinstance(_r, tuple) and len(_r) == 2 and _r[0]:
                         ym_map[_u] = _r[0]
-        head.append("Где дешевле (топ по похожим; 🏆 — лучший без флага):")
+        head.append("Где дешевле (🏆 — лучшая цена без подозрений):")
         av_small = verdict.avito_small_saving(best, source_price_u)
         for o in offers:
             mark = (" 🏆" if (o is best and not av_small
@@ -3721,11 +3722,11 @@ async def _tariff_invoice_links(bot: Bot) -> dict[str, str]:
     """Ссылки на счета Telegram Stars для тарифов (кешировать не нужно)."""
     out: dict[str, str] = {}
     plans = (
-        ("pro5", f"Тариф «{TARIFF_LABELS['pro5']}»",
+        ("pro5", "Тариф Pro5 — 5 отслеживаний",
          "5 отслеживаний цены на 30 дней: WB, Ozon, Авито и Яндекс Маркет "
          "с уведомлениями о падении цены.",
          "tariff:pro5", config.TARIFF_PRO5_STARS, "5 отслеживаний"),
-        ("unlim", f"Тариф «{TARIFF_LABELS['unlim']}»",
+        ("unlim", "Тариф Безлимит",
          "Безлимит отслеживаний цены на 30 дней: WB, Ozon, Авито и Яндекс "
          "Маркет с уведомлениями о падении цены.",
          "tariff:unlim", config.TARIFF_UNLIM_STARS, "Безлимит"),
@@ -3851,7 +3852,7 @@ async def _send_rub_invoices(message: Message) -> None:
     try:
         await message.bot.send_invoice(
             chat_id=message.chat.id,
-            title=f"Тариф «{TARIFF_LABELS['pro5']}»",
+            title="Тариф Pro5 — 5 отслеживаний",
             description="5 отслеживаний цены на 30 дней: WB, Ozon, Авито и "
                         "Яндекс Маркет с уведомлениями о падении цены.",
             payload="tariff:rub:pro5",
@@ -3864,7 +3865,7 @@ async def _send_rub_invoices(message: Message) -> None:
     try:
         await message.bot.send_invoice(
             chat_id=message.chat.id,
-            title=f"Тариф «{TARIFF_LABELS['unlim']}»",
+            title="Тариф Безлимит",
             description="Безлимит отслеживаний цены на 30 дней: WB, Ozon, "
                         "Авито и Яндекс Маркет с уведомлениями.",
             payload="tariff:rub:unlim",
@@ -3887,12 +3888,12 @@ def _with_invite_kb(kb: InlineKeyboardMarkup | None) -> InlineKeyboardMarkup:
 async def _tariff_blocked_message(message: Message, used: int,
                                   limit: int) -> None:
     urls = await _tariff_invoice_links(message.bot)
-    extra = ("\nОплата рублями (карта/СБП) — в /tariff."
+    extra = ("\nОплата рублями (карта/СБП) — в разделе «💳 Тариф и оплата»."
              if config.YOOKASSA_PROVIDER_TOKEN
              else "\nОплата — звёздами Telegram.")
     plus = int(getattr(config, "REF_BONUS_SLOTS", 1))
     await message.answer(
-        f"🚫 Лимит твоего тарифа — {limit} отслеживаний, занято {used}. "
+        f"😕 Лимит твоего тарифа — {limit} отслеживаний, занято {used}. "
         f"Чтобы добавить ещё, расширь тариф или пригласи друга "
         f"(+{plus} слот после его первого сравнения).{extra}",
         parse_mode=ParseMode.HTML,
@@ -3906,7 +3907,7 @@ async def _tariff_blocked_cb(query: CallbackQuery, used: int,
     urls = await _tariff_invoice_links(query.bot)
     plus = int(getattr(config, "REF_BONUS_SLOTS", 1))
     await query.message.answer(
-        f"🚫 Лимит твоего тарифа — {limit} отслеживаний, занято {used}. "
+        f"😕 Лимит твоего тарифа — {limit} отслеживаний, занято {used}. "
         "Расширь тариф (оплата звёздами Telegram) или пригласи друга "
         f"(+{plus} слот после его первого сравнения):",
         parse_mode=ParseMode.HTML,
@@ -3993,8 +3994,9 @@ async def _start_sbp_payment(bot: Bot, chat_id: int, uid: int, plan: str,
         r = await tbank_api.init(order_id, amount, f"Тариф «{label}»",
                                  email=email)
     except tbank_api.TbankError as e:
+        log.warning("tbank invoice %s: %s", plan, e)
         await bot.send_message(
-            chat_id, f"😕 Не смог выставить счёт: {esc(str(e)[:120])}",
+            chat_id, "😕 Не смог выставить счёт. Попробуй через пару минут.",
             reply_markup=_nav_kb("s:tariff"))
         return
     pid = int(r["PaymentId"])
@@ -4089,8 +4091,9 @@ async def _start_card_payment(bot: Bot, chat_id: int, uid: int, plan: str,
         r = await tbank_api.init(order_id, amount, f"Тариф «{label}»",
                                  email=email)
     except tbank_api.TbankError as e:
+        log.warning("tbank invoice %s: %s", plan, e)
         await bot.send_message(
-            chat_id, f"😕 Не смог выставить счёт: {esc(str(e)[:120])}",
+            chat_id, "😕 Не смог выставить счёт. Попробуй через пару минут.",
             reply_markup=_nav_kb("s:tariff"))
         return
     pid = int(r["PaymentId"])
@@ -4153,7 +4156,9 @@ async def on_tariff_sbp_check_cb(query: CallbackQuery) -> None:
         await query.answer("Оплата подтверждена, тариф активирован ✅")
     elif st in tbank_api.ST_FAILED:
         store.tbank_pay_set_status(pid, st)
-        await query.answer(f"Платёж не прошёл ({st})", show_alert=True)
+        log.warning("tbank payment failed: %s", st)
+        await query.answer("Платёж не прошёл — попробуй ещё раз или "
+                           "напиши владельцу.", show_alert=True)
     else:
         await query.answer("Пока не вижу оплату — проверь через минуту",
                            show_alert=True)
@@ -4445,8 +4450,9 @@ async def on_text(message: Message) -> None:
             try:
                 sku = await ozon_api.resolve_short(u)
             except ozon_api.OzonError as e:
+                log.warning("ozon resolve_short %s: %s", u, e)
                 await message.answer(
-                    f"😕 Ozon не открылся ({esc(str(e)[:100])}). "
+                    "😕 Ozon не открылся. "
                     "Попробуй прислать полную ссылку на товар.")
                 return
         if not sku:
@@ -4487,7 +4493,7 @@ async def on_text(message: Message) -> None:
         return
     if not _search_query_ok(text):
         await message.answer(
-            "🤔 Не понял, что искать. Пришли ссылку на товар или артикул WB "
+            "😕 Не понял, что искать. Пришли ссылку на товар или артикул WB "
             "либо напиши название товара — например, «наушники до 3000».",
             reply_markup=_nav_kb("s:home"))
         return
@@ -4616,6 +4622,19 @@ async def _watch_batch_flush(bot: Bot, pending: dict) -> None:
                 log.warning("watch batch %s: %s", uid, e)
 
 
+def _digest_title(table: str, key_col: str, key_val, fallback: str) -> str:
+    """Название товара из кеша карточки (без сети); fallback — сырой артикул."""
+    try:
+        got = store.cache_get_any(table, key_col, key_val)
+        if got and isinstance(got[1], dict):
+            name = got[1].get("name")
+            if name:
+                return str(name)
+    except Exception:  # noqa: BLE001
+        pass
+    return fallback
+
+
 async def digest_loop(bot: Bot) -> None:
     """P1: периодический дайджест «ваши подписки подешевели» (DIGEST_*)."""
     if not getattr(config, "DIGEST_ENABLED", False):
@@ -4632,23 +4651,30 @@ async def digest_loop(bot: Bot) -> None:
                     continue
                 drop = round((1 - last / base) * 100, 1)
                 if drop >= min_pct:
+                    title = _digest_title("card_cache", "nm", w["nm"],
+                                          f"Товар WB {w['nm']}")
                     lines.setdefault(w["user_id"], []).append(
-                        f"• WB {esc(str(w['nm']))}: {money(last)} "
-                        f"(−{drop}%)")
+                        f"• {esc(title)}: {money(last)} (−{drop}%)")
             for w in store.ozon_watch_list():
                 base, last = w.get("base_price_u"), w.get("last_price_u")
                 if base and last and last < base:
                     drop = round((1 - last / base) * 100, 1)
                     if drop >= min_pct:
+                        title = _digest_title("ozon_card_cache", "sku",
+                                              w["sku"],
+                                              f"Товар Ozon {w['sku']}")
                         lines.setdefault(w["user_id"], []).append(
-                            f"• Ozon {esc(str(w['sku']))}: {money(last)} "
-                            f"(−{drop}%)")
+                            f"• {esc(title)}: {money(last)} (−{drop}%)")
             for uid, items in lines.items():
                 text = ("📊 <b>Дайджест подписок</b>\n" + "\n".join(items[:20])
-                        + "\n\nОткрыть подписки — /start → «Подписки».")
+                        + "\n\nОткрыть подписки — кнопка «🔔 Подписки и пороги».")
+                digest_kb = InlineKeyboardMarkup(inline_keyboard=[[
+                    InlineKeyboardButton(text="🔔 Подписки и пороги",
+                                         callback_data="s:subs")]])
                 try:
                     await bot.send_message(uid, text,
-                                           parse_mode=ParseMode.HTML)
+                                           parse_mode=ParseMode.HTML,
+                                           reply_markup=digest_kb)
                 except Exception as e:  # noqa: BLE001
                     log.warning("digest %s: %s", uid, e)
             try:

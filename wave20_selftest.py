@@ -226,7 +226,7 @@ def test_s3ui_string() -> None:
             return ""
         _pnames = {"wb": "Wildberries", "ozon": "Ozon", "avito": "Авито",
                    "yandex": "Яндекс Маркет"}
-        _stale_note = (" (кэш, площадка не отвечает)"
+        _stale_note = (" (некоторые площадки не ответили)"
                        if meta.get("stale") else "")
         return ("⚠️ Не ответили: " + ", ".join(
             _pnames.get(x, x) for x in degraded)
@@ -234,7 +234,7 @@ def test_s3ui_string() -> None:
 
     s = render(["ozon"], {"stale": True, "degraded": ["ozon"]})
     check("s3ui stale note appended",
-          s.endswith("(кэш, площадка не отвечает)"), s)
+          s.endswith("(некоторые площадки не ответили)"), s)
     check("s3ui base text intact", "⚠️ Не ответили: Ozon" in s, s)
     s2 = render(["ozon"], {"degraded": ["ozon"]})
     check("s3ui no stale -> no note",

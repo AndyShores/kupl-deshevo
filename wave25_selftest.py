@@ -316,6 +316,28 @@ try:
           post2 and post2["title"])
     check("C1 после обхода запросов новый дубль не создаётся",
           content_gen.generate_post() is None)
+    dup_prods = [
+        {"id": 9001, "name": "Наушники беспроводные Major 5",
+         "salePriceU": 922500, "priceU": 1473200, "rating": 5,
+         "feedbacks": 3751},
+        {"id": 9002, "name": "Наушники беспроводные  Major 5!",
+         "salePriceU": 922500, "priceU": 1473200, "rating": 5,
+         "feedbacks": 3751},
+        {"id": 9003, "name": "Наушники беспроводные большие Major V, бежевые",
+         "salePriceU": 921300, "priceU": 1200000, "rating": 5,
+         "feedbacks": 2903},
+    ]
+    uniq = content_gen._good_products(dup_prods, "наушники")
+    check("C1 дедуп товаров с одинаковым названием (разные карточки WB)",
+          len(uniq) == 2 and uniq[0]["nm"] in (9001, 9002)
+          and any(u["nm"] == 9003 for u in uniq),
+          [u["name"] for u in uniq])
+    cov = content_gen._cover_text(
+        {"title": "🔎 Находки с высоким рейтингом",
+         "text": "🔎 Находки\n• Товар А — 100 ₽\n• Товар Б — 200 ₽\nСсылка"})
+    check("C1 обложка поста не дублирует список товаров",
+          "Товар" not in (cov["title"] + cov["sub"] + cov["hook"])
+          and "2 находки" in cov["sub"], cov)
 
     # ---------------- C2: сид-темы для контента и продвижение канала --------
     clean, lo_u, hi_u = content_gen.parse_seed_query("наушники до 3000")

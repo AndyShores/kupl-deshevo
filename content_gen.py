@@ -73,6 +73,13 @@ def _product_item(p: dict, query: str = "") -> dict | None:
             "url": f"https://www.wildberries.ru/catalog/{nm}/detail.aspx"}
 
 
+def _name_key(name: str) -> str:
+    """Нормализованное имя товара для дедупа (без регистра/пунктуации/пробелов)."""
+    s = str(name or "").lower().replace("ё", "е")
+    s = re.sub(r"[^\w\s]+", " ", s)
+    return " ".join(s.split())
+
+
 def _good_products(products: list[dict], query: str = "") -> list[dict]:
     out = []
     seen = set()
@@ -86,7 +93,17 @@ def _good_products(products: list[dict], query: str = "") -> list[dict]:
         out.append(it)
     out.sort(key=lambda x: (-(x["rating"] * min(x["feedbacks"], 5000)),
                             x["price_u"]))
-    return out
+    # разные карточки WB с одинаковым названием (другие продавцы) — один товар
+    uniq: list[dict] = []
+    seen_names: set[str] = set()
+    for it in out:
+        nk = _name_key(it["name"])
+        if nk and nk in seen_names:
+            continue
+        if nk:
+            seen_names.add(nk)
+        uniq.append(it)
+    return uniq
 
 
 def _recent_queries(days: int = 21, limit: int = 80) -> list[dict]:
@@ -729,8 +746,33 @@ def _img_clean(s: str) -> str:
     return re.sub(r"[^\w\s.,:;!?%«»—–\-+₽/@#№()…\"'=&]", "", str(s or ""))
 
 
+def _plural_deals(n: int) -> str:
+    n = abs(int(n))
+    if n % 10 == 1 and n % 100 != 11:
+        return "находка"
+    if 2 <= n % 10 <= 4 and not 12 <= n % 100 <= 14:
+        return "находки"
+    return "находок"
+
+
+def _cover_text(rec: dict) -> dict:
+    """Текст обложки-карточки: только заголовок и суть, без дубля списка поста."""
+    title = _img_clean(rec.get("title") or "Купи дешевле").strip() or "Купи дешевле"
+    plain = _strip_html(rec.get("text") or "")
+    n = sum(1 for ln in plain.splitlines() if ln.strip().startswith("•"))
+    sub = ("%d %s в подборке" % (n, _plural_deals(n))) if n else \
+        "Находки и скидки из Wildberries, Ozon, Яндекс Маркета и Авито"
+    return {"kick": "КУПИ ДЕШЕВЛЕ", "title": title, "sub": sub,
+            "hook": "Реальные цены и отзывы — без выдуманных скидок",
+            "footer": "kupdeshevo.ru"}
+
+
 def render_post_image(rec: dict, fmt: str = "PNG") -> bytes:
-    """Карточка 1080×1080 с заголовком, находками и ссылкой (JPEG для Instagram)."""
+    """Обложка 1080×1080 (заголовок + суть), а не копия текста поста.
+
+    Телеграм-пост несёт полный список в подписи, поэтому карточка не повторяет
+    товары; для RSS/OG/Instagram обложка самодостаточна по смыслу.
+    """
     import io as _io  # noqa: PLC0415
     from PIL import Image, ImageDraw, ImageFont  # noqa: PLC0415
     width = height = 1080
@@ -748,52 +790,49 @@ def render_post_image(rec: dict, fmt: str = "PNG") -> bytes:
         except Exception:  # noqa: BLE001
             return ImageFont.load_default()
 
-    title = _img_clean(rec.get("title") or "Купи дешевле").strip() or "Купи дешевле"
-    body = _img_clean(_strip_html(rec.get("text") or ""))
-    lines = [ln.strip() for ln in body.splitlines() if ln.strip()]
-    if lines and title and lines[0][:40] == title[:40]:
-        lines = lines[1:]
-    pad = 64
+    cov = _cover_text(rec)
+    pad = 76
     max_width = width - 2 * pad
-    y = 64
-    f_title = font(bold_path, 54)
-    for ln in _wrap_text(draw, title, f_title, max_width)[:3]:
-        draw.text((pad, y), ln, font=f_title, fill="#f8fafc")
-        y += 66
-    y += 14
-    draw.line([(pad, y), (width - pad, y)], fill="#334155", width=2)
-    y += 28
-    avail = height - y - 110
-    body_size = 20
-    wrapped: list[str] = []
-    for size in (36, 34, 32, 30, 28, 26, 24, 22, 20):
-        f_body = font(reg_path, size)
-        cand: list[str] = []
-        for ln in lines:
-            cand.extend(_wrap_text(draw, ln, f_body, max_width))
-        if len(cand) * int(size * 1.34) <= avail:
-            body_size, wrapped = size, cand
+    kick_font = font(bold_path, 30)
+    draw.text((pad, 92), cov["kick"], font=kick_font, fill="#38bdf8")
+    draw.line([(pad, 146), (pad + 118, 146)], fill="#38bdf8", width=6)
+
+    title = cov["title"]
+    title_size, wrapped = 78, []
+    for size in (78, 72, 66, 60, 54, 48, 44, 40):
+        f_try = font(bold_path, size)
+        cand = _wrap_text(draw, title, f_try, max_width)
+        if len(cand) <= 4:
+            title_size, wrapped = size, cand
             break
-    f_body = font(reg_path, body_size)
-    line_h = int(body_size * 1.34)
-    max_lines = max(1, avail // line_h)
     if not wrapped:
-        cand = []
-        for ln in lines:
-            cand.extend(_wrap_text(draw, ln, f_body, max_width))
-        wrapped = cand[:max_lines]
-        if len(cand) > max_lines and wrapped:
-            wrapped[-1] = wrapped[-1][:-1] + "…" if len(wrapped[-1]) > 1 \
-                else wrapped[-1] + "…"
+        f_try = font(bold_path, title_size)
+        wrapped = _wrap_text(draw, title, f_try, max_width)[:4]
+    f_title = font(bold_path, title_size)
+    y = 214
+    line_h = int(title_size * 1.2)
     for ln in wrapped:
-        draw.text((pad, y), ln, font=f_body, fill="#e2e8f0")
+        draw.text((pad, y), ln, font=f_title, fill="#f8fafc")
         y += line_h
-    footer_font = font(reg_path, 26)
-    footer = "kupdeshevo.ru"
+    y += 36
+    draw.line([(pad, y), (width - pad, y)], fill="#334155", width=2)
+    y += 44
+    sub_font = font(bold_path, 46)
+    for ln in _wrap_text(draw, cov["sub"], sub_font, max_width)[:3]:
+        draw.text((pad, y), ln, font=sub_font, fill="#a7f3d0")
+        y += 58
+    y += 18
+    hook_font = font(reg_path, 32)
+    for ln in _wrap_text(draw, cov["hook"], hook_font, max_width)[:3]:
+        draw.text((pad, y), ln, font=hook_font, fill="#cbd5e1")
+        y += 44
+
+    footer_font = font(reg_path, 30)
+    footer = cov["footer"]
     uname = _img_clean(str(getattr(config, "BOT_USERNAME", "") or "")).strip()
     if uname:
         footer += " · @" + uname
-    draw.text((pad, height - 74), footer, font=footer_font, fill="#94a3b8")
+    draw.text((pad, height - 86), footer, font=footer_font, fill="#94a3b8")
     buf = _io.BytesIO()
     if str(fmt or "").upper() in ("JPG", "JPEG"):
         img.save(buf, format="JPEG", quality=90, optimize=True)

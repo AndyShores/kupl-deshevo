@@ -964,7 +964,7 @@ def build_rss(base_url: str | None = None, limit: int = 20) -> str:
         '<image><url>%s</url><title>Купи дешевле</title><link>%s</link>'
         '</image>%s</channel></rss>'
         % (_xml_escape(base + "/about"),
-           _xml_escape(base + "/about"),
+           _xml_escape(base + "/apple-touch-icon.png"),
            _xml_escape(base + "/about"), "".join(items)))
 
 

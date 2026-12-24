@@ -499,6 +499,7 @@ try:
                   and 'type="image/jpeg"' in rtxt2
                   and "<content:encoded>" in rtxt2
                   and "<media:content" in rtxt2
+                  and "/apple-touch-icon.png" in rtxt2
                   and 'property="og:image"' in phtml
                   and ("/post/%d/image.jpg" % npid) in phtml, True)
 

@@ -131,6 +131,19 @@ def main() -> int:
         vlog.setLevel(_old_level)
         verdict._ARTIFACT_WARNED.clear()
 
+    # --- AGE-FIX (wave-d-review): age-токены в generic-target relaxation ---
+    ok &= check("agefix: _age_tokens «детские» ≠ пусто",
+                bool(cross._age_tokens("Кроссовки Nike детские")))
+    ok &= check("agefix: _age_tokens «взрослые» ≠ пусто",
+                bool(cross._age_tokens("Кроссовки Nike взрослые")))
+    ok &= check("agefix: _age_tokens generic «Кроссовки Nike» пусто",
+                not cross._age_tokens("Кроссовки Nike"))
+    # kid-vs-adult отвергнут: age-токен кандидата «взрослые» блокирует
+    # relaxation, «детские» источника остаётся в sig → strict-гейт не проходит.
+    _v = cross._similar("Кроссовки Nike детские", "Кроссовки Nike взрослые")
+    ok &= check("agefix: kid-vs-adult отвергнут (verdict не True)",
+                _v is not True, f"verdict={_v}")
+
     print("RESULT:", "ALL PASS" if ok else "FAILURES PRESENT")
     return 0 if ok else 1
 

@@ -1449,6 +1449,23 @@ def _gender_class(text: str) -> str | None:
     return None
 
 
+# Волна D review (AGE-FIX): возраст-токены для generic-target relaxation win4
+# (_strict_title_match). «детские»/«взрослые»/«подростковые» — класс возраста;
+# kids/adult/child/teen — латинские аналоги. Пустое множество = возраст не
+# указан (кандидат generic). Стиль как у gender-regex (кириллица через
+# lookaround, латиница через word-edge) — не ловим подстроки.
+_AGE_RE = re.compile(
+    r"(?<![а-яё])(детск\w*|детей|дети|ребен[кч]\w*|взросл\w*|подростк\w*|малыш\w*)"
+    r"(?![а-яё])|(?<![a-z])(kids?|child|adult|teen|baby)(?![a-z])",
+    re.I)
+
+
+def _age_tokens(text: str) -> set[str]:
+    """Класс возраста в тексте (kids/adult/teen); пусто = возраст не указан."""
+    low = (text or "").lower().replace("ё", "е")
+    return {m.group(0).lower() for m in _AGE_RE.finditer(low)}
+
+
 def _gender_conflict(title: str, cand: str) -> bool:
     """Пол парфюмерии = идентичность товара (волна 8A).
 
@@ -1639,7 +1656,11 @@ def _strict_title_match(title: str, cand: str) -> bool:
     # бренд+тип (review §4: две цветовые версии могут совпасть с общим target —
     # принято). Гейт 4c (цвет с обеих сторон) НЕ трогаем. Если после снятия
     # модификаторов остаётся <2 слов — откат к исходному sig (не рискуем).
-    if not _color_cores(cand) and _gender_class(cand) is None:
+    # Волна D review (AGE-FIX): relaxation срабатывает только если у кандидата
+    # НЕТ color/gender/age — иначе «детские» источника снимались при generic-
+    # кандидате «взрослые» и kids матчились со взрослыми (ложный same).
+    if not _color_cores(cand) and _gender_class(cand) is None \
+            and not _age_tokens(cand):
         _brand_t = brand_tokens(bare_t)
         _type_ids = set(_GARMENT_CANON.values()) | set(_COSMETIC_FORM.values())
         _aliases = strategies.brand_aliases()

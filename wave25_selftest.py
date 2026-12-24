@@ -325,7 +325,14 @@ try:
             check("W1 /api/growth без входа → 401", r.status, 401)
             r = await client.post("/login", data={"password": "testpass123"},
                                   allow_redirects=False)
-            check("W1 вход в панель", r.status == 302, r.status)
+            check("W1 вход в панель", r.status == 302
+                  and r.headers.get("Location") == "/analytics",
+                  (r.status, r.headers.get("Location")))
+            r = await client.get("/analytics")
+            atxt = await r.text()
+            check("W1 страница /analytics 200 (дашборд панели)",
+                  r.status == 200 and "Аналитика" in atxt
+                  and 'href="/growth"' in atxt, r.status)
             r = await client.get("/growth")
             txt = await r.text()
             check("W1 страница /growth 200 с разделом",

@@ -547,7 +547,7 @@ loadGrowth();
 def _layout(title: str, active: str, body: str, script: str = "") -> str:
     nav = "".join(
         '<a href="%s" class="%s">%s</a>' % (href, "on" if key == active else "", label)
-        for key, href, label in (("analytics", "/", "Аналитика"),
+        for key, href, label in (("analytics", "/analytics", "Аналитика"),
                                  ("growth", "/growth", "Продвижение"),
                                  ("providers", "/providers", "Провайдеры и очередь"),
                                  ("settings", "/settings", "Настройки")))
@@ -959,13 +959,14 @@ reload().catch(e=>show('Ошибка: '+e.message));
 
 async def page_login(request: web.Request) -> web.Response:
     if _authed(request):
-        raise web.HTTPFound("/")
+        raise web.HTTPFound("/analytics")
     err = ""
     if request.method == "POST":
         data = await request.post()
         pw = str(data.get("password") or "")
         if _check_password(pw):
-            resp = web.HTTPFound("/")
+            # на проде nginx отдаёт "/" публичный лендинг — ведём в панель
+            resp = web.HTTPFound("/analytics")
             resp.set_cookie(COOKIE, _make_session(),
                             max_age=int(config.WEBADMIN_SESSION_TTL),
                             httponly=True, samesite="Lax")
@@ -2034,6 +2035,8 @@ def make_app() -> web.Application:
     app.router.add_get("/logout", page_logout)
     app.router.add_get("/", _page_handler(_DASH_BODY, _DASH_JS,
                                           "analytics", "Аналитика"))
+    app.router.add_get("/analytics", _page_handler(_DASH_BODY, _DASH_JS,
+                                                   "analytics", "Аналитика"))
     app.router.add_get("/growth", _page_handler(_GROWTH_BODY, _GROWTH_JS,
                                                 "growth",
                                                 "Продвижение"))

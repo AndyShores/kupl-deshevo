@@ -732,6 +732,15 @@ _IMAGE_BYTES_CACHE: "OrderedDict[tuple[int, str], tuple[float, bytes]]" = \
 _IMAGE_BYTES_MAX = 16
 
 
+def evict_image_cache(post_id: int) -> None:
+    """Волна A-review (FIX 1): удалить кэш байтов обложки для post_id во
+    всех форматах. Вызывается store.content_post_update при правке text/
+    title (смена обложки) — иначе render_post_image отдаёт устаревшие bytes."""
+    pid = int(post_id)
+    for key in [k for k in _IMAGE_BYTES_CACHE if k[0] == pid]:
+        del _IMAGE_BYTES_CACHE[key]
+
+
 def _image_font_paths() -> tuple[str, str]:
     import os  # noqa: PLC0415
     bold = str(getattr(config, "INSTAGRAM_IMAGE_FONT_BOLD", "") or "")

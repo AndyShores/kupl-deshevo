@@ -14,6 +14,7 @@ import io
 import os
 import sys
 import asyncio
+import sqlite3
 import tempfile
 from pathlib import Path
 
@@ -202,6 +203,89 @@ def _t_wavea_h2():
 
 
 _t_wavea_h2()
+
+# --- Волна A-review (FIX 1): сброс кэша обложки при правке text/title ---
+def _t_wavea_cache_invalidate():
+    tmpdir = tempfile.mkdtemp(prefix="kupl_wavea_cache_")
+    orig_db = config.DB_FILE
+    config.DB_FILE = Path(tmpdir) / "cache_inv.db"
+    store.init_db()
+    try:
+        import content_gen
+        content_gen._IMAGE_BYTES_CACHE.clear()
+        pid = store.content_post_add("deals", "Test post", "body text v1")
+        # симулируем заполненный кэш (render не требует шрифта здесь)
+        content_gen._IMAGE_BYTES_CACHE[(pid, "png")] = (
+            store.content_post_get(pid)["ts"], b"stale-bytes")
+        check("A.FIX1: кэш обложки заполнен до правки",
+              (pid, "png") in content_gen._IMAGE_BYTES_CACHE)
+        store.content_post_update(pid, text="body text v2")
+        check("A.FIX1: кэш сброшен после правки text",
+              (pid, "png") not in content_gen._IMAGE_BYTES_CACHE)
+        content_gen._IMAGE_BYTES_CACHE[(pid, "png")] = (1.0, b"x")
+        store.content_post_update(pid, title="New title")
+        check("A.FIX1: кэш сброшен после правки title",
+              (pid, "png") not in content_gen._IMAGE_BYTES_CACHE)
+        content_gen._IMAGE_BYTES_CACHE[(pid, "png")] = (1.0, b"x")
+        store.content_post_update(pid, status="published")
+        check("A.FIX1: правка status обложку не меняет — кэш цел",
+              (pid, "png") in content_gen._IMAGE_BYTES_CACHE)
+    finally:
+        content_gen._IMAGE_BYTES_CACHE.clear()
+        config.DB_FILE = orig_db
+
+
+_t_wavea_cache_invalidate()
+
+# --- Волна A-review (FIX 2): строки событий переживают сбой flush ---
+def _t_wavea_flush_requeue():
+    tmpdir = tempfile.mkdtemp(prefix="kupl_wavea_requeue_")
+    orig_db = config.DB_FILE
+    orig_db_fn = store.db
+    config.DB_FILE = Path(tmpdir) / "requeue.db"
+    store.init_db()
+    try:
+        store._event_buf.clear()
+        store.event_log(7, "rq_evt", platform="wb")
+        store.event_log(8, "rq_evt")
+        check("A.FIX2: события в буфере до flush",
+              len(store._event_buf) == 2, store._event_buf)
+
+        # первый flush: executemany падает → строки возвращаются в очередь
+        class FailingCon:
+            def executemany(self, *a, **k):
+                raise sqlite3.Error("simulated failure")
+
+            def commit(self):
+                return None
+
+            def close(self):
+                return None
+
+        store.db = lambda: FailingCon()
+        n = store.flush_events()
+        check("A.FIX2: сбойный flush возвращает 0", n == 0)
+        check("A.FIX2: строки переживают сбойный flush (requeue)",
+              len(store._event_buf) == 2, store._event_buf)
+
+        # повторный flush реальным соединением → пачка записывается
+        store.db = orig_db_fn
+        n = store.flush_events()
+        check("A.FIX2: повторный flush пишет строки", n == 2)
+        con = store.db()
+        try:
+            cnt = con.execute(
+                "SELECT COUNT(*) FROM events WHERE event='rq_evt'").fetchone()[0]
+        finally:
+            con.close()
+        check("A.FIX2: строки сохранены в БД после повтора", cnt == 2)
+    finally:
+        store.db = orig_db_fn
+        store._event_buf.clear()
+        config.DB_FILE = orig_db
+
+
+_t_wavea_flush_requeue()
 
 print("\nCHECKS=%d FAILS=%d" % (CHECKS, len(FAILS)))
 if FAILS:

@@ -1807,6 +1807,11 @@ def _event_flush() -> int:
             con.close()
     except Exception:  # noqa: BLE001
         _write_lost("event_flush")
+        # Волна A-review (FIX 2): при сбое executemany/commit строки НЕ теряются
+        # — возвращаем их в очередь; повторный flush запишет пачкой. Очередь
+        # очищается только после успешного executemany+commit.
+        with _lock:
+            _event_buf.extend(rows)
         return 0
     return len(rows)
 
@@ -3354,9 +3359,19 @@ def content_post_update(pid: int, **fields) -> bool:
         cur = con.execute("UPDATE content_posts SET " + ", ".join(sets)
                           + " WHERE id=?", tuple(vals))
         con.commit()
-        return cur.rowcount > 0
+        ok = cur.rowcount > 0
     finally:
         con.close()
+    # Волна A-review (FIX 1): правка text/title меняет обложку поста — сбросить
+    # кэш байтов обложки (content_gen._IMAGE_BYTES_CACHE), иначе следующий
+    # render_post_image отдаст устаревшие bytes. Статус/канал обложку не меняют.
+    if ok and ("text" in fields or "title" in fields):
+        try:
+            import content_gen  # noqa: PLC0415 — ленивый импорт (store↔content_gen)
+            content_gen.evict_image_cache(pid)
+        except Exception:  # noqa: BLE001
+            pass
+    return ok
 
 
 def content_delivery_upsert(post_id: int, network: str, target: str = "",

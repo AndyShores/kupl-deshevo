@@ -282,7 +282,12 @@ try:
     check("C1 дубль payload не генерируется (слот пропущен)", again is None,
           again and again.get("title"))
     fb = FakeBot()
+    # 24.12.2026: на проде config.TG_CHANNEL_ID задан из .env — без его гашения
+    # growth.content_channel() даёт канал из конфига и сценарий «канала нет» недостижим.
+    _ch_saved = getattr(config, "TG_CHANNEL_ID", "")
+    config.TG_CHANNEL_ID = ""
     pub_no = run(content_gen.publish_post(fb, post["id"]))
+    config.TG_CHANNEL_ID = _ch_saved
     check("C1 без канала публикация не падает",
           pub_no.get("ok") is False and "канал" in pub_no.get("error", ""),
           pub_no)

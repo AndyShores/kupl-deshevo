@@ -25,6 +25,9 @@ sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8",
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SKIP = {"wave4C_selftest.py", "wave24_selftest.py"}
 TIMEOUT_S = 120
+# 24.12.2026: wave25 дергает LLM-цепочку (генерация заголовков поста) — на сервере
+# под нагрузкой стабильно дольше 120 с; ставим ему собственный бюджет.
+TIMEOUTS = {"wave25_selftest.py": 420}
 
 
 def main() -> int:
@@ -41,9 +44,9 @@ def main() -> int:
             p = subprocess.run([sys.executable, rel], cwd=ROOT, env=env,
                                capture_output=True, text=True,
                                encoding="utf-8", errors="replace",
-                               timeout=TIMEOUT_S)
+                               timeout=TIMEOUTS.get(rel, TIMEOUT_S))
         except subprocess.TimeoutExpired:
-            print("FAIL %s timeout>%ss" % (rel, TIMEOUT_S))
+            print("FAIL %s timeout>%ss" % (rel, TIMEOUTS.get(rel, TIMEOUT_S)))
             return 1
         out = ((p.stdout or "") + (p.stderr or "")).strip().splitlines()
         tail = out[-1][:200] if out else ""

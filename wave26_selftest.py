@@ -13,14 +13,19 @@
 import io
 import os
 import sys
+import asyncio
+import tempfile
+from pathlib import Path
 
 sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8",
                               errors="replace")
 REPO = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, REPO)
 
+import config  # noqa: E402
 import cross  # noqa: E402
 import semantic  # noqa: E402
+import store  # noqa: E402
 
 CHECKS = 0
 FAILS = []
@@ -143,6 +148,60 @@ _mr = eval_gate.compute_metrics(
 check("W8 legacy-отказ без trace: reject_text_only=1, miss=0",
       (_mr.get("reject_text_only"), _mr.get("reject_missing_reason", 0)) == (1, 0),
       _mr)
+
+# --- Волна A (H1): конкурентная изоляция warnings мэтчинга ---
+async def _t_wavea_h1():
+    async def compare(warns):
+        # точка входа сравнения (cross.offers) выставляет fresh ContextVar
+        cross._match_warnings_var.set([])
+        for w in warns:
+            cross._register_warning(w)
+        await asyncio.sleep(0.02)  # гарантированное переключение задач
+        return cross.matching_warnings()
+
+    a, b = await asyncio.gather(compare(["w1", "w2"]), compare(["w3"]))
+    check("A.H1: два конкурентных compare не смешивают warnings",
+          sorted(a) == ["w1", "w2"] and b == ["w3"], (a, b))
+    # фолбэк без контекста — старая семантика (общий список)
+    cross._match_warnings_var.set(None)
+    cross._register_warning("fb1")
+    out = cross.matching_warnings()
+    check("A.H1: фолбэк без контекста — накопление/чтение работает",
+          out == ["fb1"] and not cross._match_warnings, out)
+
+
+asyncio.run(_t_wavea_h1())
+
+# --- Волна A (H2): буферизация event_log ---
+def _t_wavea_h2():
+    tmpdir = tempfile.mkdtemp(prefix="kupl_wavea_h2_")
+    orig_db = config.DB_FILE
+    config.DB_FILE = Path(tmpdir) / "h2.db"
+    store.init_db()
+    try:
+        store._event_buf.clear()
+        store.event_log(7, "h2_evt", platform="wb")
+        store.event_log(8, "h2_evt")
+        # буфер не пуст — строки ещё не записаны отдельным commit
+        check("A.H2: события накоплены в буфере (без per-message commit)",
+              len(store._event_buf) == 2, store._event_buf)
+        # следующий db()-вызов flush-ит буфер пачкой (executemany+commit)
+        con = store.db()
+        try:
+            n = con.execute(
+                "SELECT COUNT(*) FROM events WHERE event='h2_evt'").fetchone()[0]
+        finally:
+            con.close()
+        check("A.H2: flush на следующем db()-вызове (executemany пачкой)",
+              n == 2 and not store._event_buf, (n, store._event_buf))
+        check("A.H2: flush пустого буфера — 0 строк, идемпотентно",
+              store.flush_events() == 0 and store.flush_events() == 0)
+    finally:
+        store._event_buf.clear()
+        config.DB_FILE = orig_db
+
+
+_t_wavea_h2()
 
 print("\nCHECKS=%d FAILS=%d" % (CHECKS, len(FAILS)))
 if FAILS:

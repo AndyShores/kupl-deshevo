@@ -23,6 +23,7 @@ import json
 import logging
 import re
 import time
+from contextvars import ContextVar
 
 import avito_api
 import config
@@ -2332,20 +2333,30 @@ _last_ym_alert = 0.0
 
 # Волна 8A: предупреждения о расхождениях параметров (регион смартфонов).
 # Заполняется в _similar(), читается через matching_warnings() и очищается.
+# Волна A (H1, 24.12.2026): per-compare список через ContextVar — два
+# конкурентных сравнения больше не делят и не очищают один глобальный
+# список (паттерн _review_var из verdict.py). Без контекста — фолбэк
+# _match_warnings (старая семантика, как в тестах/служебных вызовах).
 _match_warnings: list[str] = []
+_match_warnings_var: ContextVar[list[str] | None] = ContextVar(
+    "kupl_match_warnings", default=None)
 
 
 def matching_warnings() -> list[str]:
-    """Прочитать и очистить накопленные предупреждения мэтчинга."""
-    out = list(_match_warnings)
-    _match_warnings.clear()
+    """Прочитать и очистить предупреждения мэтчинга текущего сравнения."""
+    s = _match_warnings_var.get()
+    lst = _match_warnings if s is None else s
+    out = list(lst)
+    lst.clear()
     return out
 
 
 def _register_warning(warning: str) -> None:
     """Добавить предупреждение к результатам текущего сравнения."""
-    if warning not in _match_warnings:
-        _match_warnings.append(warning)
+    s = _match_warnings_var.get()
+    lst = _match_warnings if s is None else s
+    if warning not in lst:
+        lst.append(warning)
 
 
 def _ym_unavailable_alert() -> None:
@@ -2589,7 +2600,19 @@ def _mark_source(item: dict | None, source: dict | None,
 # (fails=0); отказ → open с cooldown*2 (кап 3600 с). Пока probe не
 # разрешился, остальные конкурентные запросы ждут (open).
 _BREAKER: dict[str, dict] = {}
+# Волна A (H1, 24.12.2026): per-compare degraded-список через ContextVar;
+# _last_degraded оставлен кросс-контекстным фолбэком — webadmin /health
+# читает его из своей задачи (last-writer-wins, как раньше).
 _last_degraded: list[str] = []
+_last_degraded_var: ContextVar[list[str] | None] = ContextVar(
+    "kupl_last_degraded", default=None)
+
+
+def _set_degraded(degraded) -> None:
+    """Зафиксировать degraded-список текущего сравнения: fresh-список в
+    ContextVar + in-place копия в кросс-контекстный фолбэк."""
+    _last_degraded_var.set([str(x) for x in degraded])
+    _last_degraded[:] = [str(x) for x in degraded]
 PLATFORMS = ("wb", "ozon", "avito", "yandex")
 _BREAKER_COOLDOWN_CAP_S = 3600
 
@@ -2674,7 +2697,8 @@ def breaker_status() -> dict:
 
 
 def last_degraded() -> list[str]:
-    return list(_last_degraded)
+    s = _last_degraded_var.get()
+    return list(_last_degraded if s is None else s)
 
 
 def _platform_metric(pname: str, seconds: float, ok: bool) -> None:
@@ -2921,8 +2945,12 @@ async def offers(title: str, source: dict | None = None,
     которых в ней не хватало, сейчас недоступны (breaker открыт или они
     в последнем деградированном наборе) — отдаётся устаревший кэш с
     meta["stale"]=True и meta["degraded"].
+
+    Волна A (H1, 24.12.2026): точка входа сравнения — fresh
+    ContextVar-список предупреждений мэтчинга (конкурентные compare не
+    смешивают warnings).
     """
-    global _last_degraded
+    _match_warnings_var.set([])
     q_wb = query_for(title, platform="wb")
     q_oz = query_for(title, platform="ozon")
     q_other = q_wb
@@ -2953,8 +2981,7 @@ async def offers(title: str, source: dict | None = None,
                     meta["degraded"] = [str(x) for x in
                                         (pl.get("degraded") or [])]
                     meta["cached"] = True
-                _last_degraded = [str(x) for x in
-                                  (pl.get("degraded") or [])]
+                _set_degraded(pl.get("degraded") or [])
                 return list(pl.get("offers") or [])
             elif (age <= 3 * ttl and not pl.get("refusal")
                     and list(pl.get("degraded") or [])):
@@ -2962,13 +2989,14 @@ async def offers(title: str, source: dict | None = None,
                 # Отдаём её, если все площадки, которых в ней не хватало,
                 # сейчас недоступны — свежий сбор всё равно даст деградацию.
                 stale_deg = [str(x) for x in (pl.get("degraded") or [])]
-                if all(_breaker_open(p) or p in _last_degraded
+                cur_deg = _last_degraded_var.get() or []
+                if all(_breaker_open(p) or p in cur_deg
                        for p in stale_deg):
                     if meta is not None:
                         meta["degraded"] = stale_deg
                         meta["cached"] = True
                         meta["stale"] = True
-                    _last_degraded = stale_deg
+                    _set_degraded(stale_deg)
                     return list(pl.get("offers") or [])
 
     timeout = float(getattr(config, "PLATFORM_TIMEOUT_S", 25) or 25)
@@ -3042,10 +3070,10 @@ async def offers(title: str, source: dict | None = None,
                 pass
         if meta is not None:
             meta["degraded"] = degraded
-        _last_degraded = degraded
+        _set_degraded(degraded)
         raise Refusal(msg)
 
-    _last_degraded = degraded
+    _set_degraded(degraded)
     if meta is not None:
         meta["degraded"] = degraded
         meta["cached"] = False

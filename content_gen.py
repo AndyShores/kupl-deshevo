@@ -13,6 +13,7 @@ import json
 import logging
 import re
 import time
+from collections import OrderedDict
 from datetime import datetime, timezone
 from urllib.parse import quote
 
@@ -336,10 +337,19 @@ def instagram_graph_url(path: str) -> str:
 
 
 def post_image_token(post_id: int) -> str:
-    """Подпись URL картинки поста (HMAC), чтобы Meta могла забрать картинку черновика."""
+    """Подпись URL картинки поста (HMAC), чтобы Meta могла забрать картинку черновика.
+
+    Волна A (M13, 24.12.2026): HMAC-ключ = отдельный стабильный секрет
+    POST_IMAGE_SECRET (env/config), а не пароль панели — ротация/генерация
+    пароля панели больше не меняет подпись, старые ссылки (Дзен/Meta-кэш)
+    не отваливаются. Цепочка фолбэков: webadmin_password → BOT_TOKEN →
+    ярлыковая константа "kupl-deshevo".
+    """
     import hashlib  # noqa: PLC0415
     import hmac  # noqa: PLC0415
-    key = str(store.setting_get("webadmin_password", "") or "")
+    key = str(getattr(config, "POST_IMAGE_SECRET", "") or "").strip()
+    if not key:
+        key = str(store.setting_get("webadmin_password", "") or "")
     if not key:
         key = str(getattr(config, "BOT_TOKEN", "") or "kupl-deshevo")
     return hmac.new(key.encode("utf-8"),
@@ -537,7 +547,8 @@ async def publish_vk(rec: dict) -> dict:
                 timeout=aiohttp.ClientTimeout(total=timeout)) as s:
             attachment = ""
             try:
-                jpeg = render_post_image(rec, "JPEG")
+                # Волна A (H3): sync PIL-рендер вне event loop.
+                jpeg = await asyncio.to_thread(render_post_image, rec, "JPEG")
                 up_srv = await _vk_api_call(
                     s, "photos.getWallUploadServer",
                     {"group_id": gid}, token, version)
@@ -608,7 +619,9 @@ async def publish_post(bot, post_id: int | None = None) -> dict:
             send_photo = getattr(bot, "send_photo", None)
             if callable(send_photo):
                 try:
-                    jpeg = render_post_image(rec, "JPEG")
+                    # Волна A (H3): sync PIL-рендер вне event loop.
+                    jpeg = await asyncio.to_thread(render_post_image, rec,
+                                                    "JPEG")
                     photo = _tg_input_file(jpeg, "post.jpg")
                     if len(text) <= 1024:
                         await send_photo(chat_id=tg_channel, photo=photo,
@@ -705,6 +718,20 @@ async def publish_post(bot, post_id: int | None = None) -> dict:
 
 # ---------------- PNG-карточка поста (Instagram / OG) ----------------
 
+# Волна A (H3, 24.12.2026): module-level кэш шрифтов — truetype(path,size)
+# выполняется один раз на пару (path, size); конкурентные рендеры переис-
+# пользуют готовые объекты. Ключ — (path, size), значение — ImageFont или
+# дефолтный шрифт при ошибке.
+_FONT_CACHE: dict[tuple[str, int], object] = {}
+
+# Волна A (H3, 24.12.2026): LRU-кэш готовых байтов обложки по ключу
+# (post_id, fmt) — publish/веб-хендлеры отдают картинку без пересчёта.
+# Значение несёт ts поста: правка текста сбрасывает кэш для post_id.
+_IMAGE_BYTES_CACHE: "OrderedDict[tuple[int, str], tuple[float, bytes]]" = \
+    OrderedDict()
+_IMAGE_BYTES_MAX = 16
+
+
 def _image_font_paths() -> tuple[str, str]:
     import os  # noqa: PLC0415
     bold = str(getattr(config, "INSTAGRAM_IMAGE_FONT_BOLD", "") or "")
@@ -785,10 +812,27 @@ def render_post_image(rec: dict, fmt: str = "PNG") -> bytes:
 
     Телеграм-пост несёт полный список в подписи, поэтому карточка не повторяет
     товары; для RSS/OG/Instagram обложка самодостаточна по смыслу.
+
+    Волна A (H3, 24.12.2026): шрифт — из module-level кэша _FONT_CACHE
+    (truetype один раз на (path,size)); готовые байты — LRU-кэш
+    _IMAGE_BYTES_CACHE по (post_id, fmt) со сбросом при правке текста
+    (значение несёт ts поста). Синхронный рендер в async-циклах зовётся
+    через asyncio.to_thread (publish_vk/publish tg + webadmin page_post).
     """
     import io as _io  # noqa: PLC0415
     from PIL import Image, ImageDraw, ImageFont  # noqa: PLC0415
     width = height = 1080
+
+    post_id = int(rec.get("id") or 0)
+    fmt_key = "jpg" if str(fmt or "").upper() in ("JPG", "JPEG") else "png"
+    cache_key = (post_id, fmt_key)
+    rec_ts = float(rec.get("ts") or 0.0)
+    if post_id:
+        hit = _IMAGE_BYTES_CACHE.get(cache_key)
+        if hit is not None and abs(hit[0] - rec_ts) < 0.001:
+            _IMAGE_BYTES_CACHE.move_to_end(cache_key)
+            return hit[1]
+
     img = Image.new("RGB", (width, height), "#0b1220")
     draw = ImageDraw.Draw(img)
     draw.rectangle([0, 0, width, 14], fill="#38bdf8")
@@ -798,10 +842,15 @@ def render_post_image(rec: dict, fmt: str = "PNG") -> bytes:
         raise RuntimeError("нет TTF-шрифта для картинки поста (INSTAGRAM_IMAGE_FONT)")
 
     def font(path: str, size: int):
-        try:
-            return ImageFont.truetype(path, size)
-        except Exception:  # noqa: BLE001
-            return ImageFont.load_default()
+        key = (path, size)
+        f = _FONT_CACHE.get(key)
+        if f is None:
+            try:
+                f = ImageFont.truetype(path, size)
+            except Exception:  # noqa: BLE001
+                f = ImageFont.load_default()
+            _FONT_CACHE[key] = f
+        return f
 
     cov = _cover_text(rec)
     pad = 76
@@ -847,11 +896,17 @@ def render_post_image(rec: dict, fmt: str = "PNG") -> bytes:
         footer += " · @" + uname
     draw.text((pad, height - 86), footer, font=footer_font, fill="#94a3b8")
     buf = _io.BytesIO()
-    if str(fmt or "").upper() in ("JPG", "JPEG"):
+    if fmt_key == "jpg":
         img.save(buf, format="JPEG", quality=90, optimize=True)
     else:
         img.save(buf, format="PNG", optimize=True)
-    return buf.getvalue()
+    data = buf.getvalue()
+    if post_id:
+        _IMAGE_BYTES_CACHE[cache_key] = (rec_ts, data)
+        _IMAGE_BYTES_CACHE.move_to_end(cache_key)
+        while len(_IMAGE_BYTES_CACHE) > _IMAGE_BYTES_MAX:
+            _IMAGE_BYTES_CACHE.popitem(last=False)
+    return data
 
 
 async def content_loop(bot) -> None:
@@ -982,8 +1037,7 @@ def build_rss(base_url: str | None = None, limit: int = 20) -> str:
     """RSS 2.0 с полным текстом и обложкой (для Дзена, VK и импорта)."""
     base = str(base_url or getattr(config, "PUBLIC_BASE_URL", "")
                or "").rstrip("/")
-    posts = [p for p in store.content_post_list(int(limit or 20))
-             if p.get("status") == "published"]
+    posts = store.content_post_list(int(limit or 20), status="published")
     items = []
     for p in posts:
         link = f"{base}/post/{p['id']}"
@@ -1026,9 +1080,10 @@ def build_sitemap(base_url: str | None = None) -> str:
     urls = [base + "/about", base + "/privacy", base + "/top"]
     for c in top_categories(60, 200):
         urls.append(base + "/top?q=" + quote(c["key"]))
-    for p in store.content_post_list(200):
-        if p.get("status") == "published":
-            urls.append(f"{base}/post/{p['id']}")
+    # Волна A (M4): фильтр status в SQL — published не недобираются из-за
+    # черновиков в выборке.
+    for p in store.content_post_list(200, status="published"):
+        urls.append(f"{base}/post/{p['id']}")
     try:
         con = store.db()
         try:

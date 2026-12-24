@@ -480,7 +480,16 @@ VISION_MODEL = os.getenv("VISION_MODEL", "")
 VISION_TIMEOUT = float(os.getenv("VISION_TIMEOUT", "40"))
 VISION_MAX_BYTES = int(os.getenv("VISION_MAX_BYTES", "5242880"))
 # Публичная ссылка /p/<token> в веб-панели (OG-превью для мессенджеров).
-PUBLIC_BASE_URL = os.getenv("PUBLIC_BASE_URL", "http://192.168.1.74:8099")
+# Волна A (M5, 24.12.2026): дефолт — env/config, не хардкод дев-хоста как
+# «молчаливый» прод-дефолт. Пустая строка обрабатывается gracefully
+# (post_image_url/sitemap пропускают ссылки); PUBLIC_BASE_URL_FALLBACK —
+# ЯРЛЫКОВЫЙ конфигурируемый фолбэк (по умолчанию дев-хост) при пустом env.
+PUBLIC_BASE_URL_FALLBACK = os.getenv("PUBLIC_BASE_URL_FALLBACK",
+                                     "http://192.168.1.74:8099")
+PUBLIC_BASE_URL = os.getenv("PUBLIC_BASE_URL", PUBLIC_BASE_URL_FALLBACK)
+# Волна A (M13, 24.12.2026): стабильный секрет подписи URL картинок постов
+# (HMAC); отвязан от пароля панели — ротация пароля не ломает старые ссылки.
+POST_IMAGE_SECRET = os.getenv("POST_IMAGE_SECRET", "")
 # --- 23.12.2026: продвижение, фидбек-автоматика, контент (стратегия роста) ---
 GROWTH_REPORT_ENABLED = os.getenv("GROWTH_REPORT_ENABLED", "1").strip().lower() not in (
     "0", "false", "no", "off")
@@ -546,6 +555,28 @@ HEALTH_WINDOW_H = int(os.getenv("HEALTH_WINDOW_H", "24"))
 EVENTS_AGG_KEEP_DAYS = int(os.getenv("EVENTS_AGG_KEEP_DAYS", "365"))
 CACHE_KEEP_DAYS = int(os.getenv("CACHE_KEEP_DAYS", "30"))
 PENDING_INPUT_TTL_S = int(os.getenv("PENDING_INPUT_TTL_S", "3600"))
+# Волна A (H4, 24.12.2026): ретенция бесконечно растущих таблиц (дни).
+# Дефолты разумные (аналитика/день — дольше, поисковый хвост — короче);
+# переопределение по таблице через env RET_<TABLE>_KEEP_DAYS
+# (напр. RET_PRICE_HISTORY_KEEP_DAYS). prune_caches чистит по ts,
+# day_stats — по `day`.
+RETENTION_DAYS = {
+    "price_history": int(os.getenv("RET_PRICE_HISTORY_KEEP_DAYS", "90")),
+    "price_obs": int(os.getenv("RET_PRICE_OBS_KEEP_DAYS", "30")),
+    "stage_timings": int(os.getenv("RET_STAGE_TIMINGS_KEEP_DAYS", "30")),
+    "feedback": int(os.getenv("RET_FEEDBACK_KEEP_DAYS", "365")),
+    "shares": int(os.getenv("RET_SHARES_KEEP_DAYS", "365")),
+    "day_stats": int(os.getenv("RET_DAY_STATS_KEEP_DAYS", "365")),
+    "outbound_clicks": int(os.getenv("RET_OUTBOUND_CLICKS_KEEP_DAYS", "90")),
+    "search_log": int(os.getenv("RET_SEARCH_LOG_KEEP_DAYS", "90")),
+    "content_posts": int(os.getenv("RET_CONTENT_POSTS_KEEP_DAYS", "365")),
+    "sem_cards": int(os.getenv("RET_SEM_CARDS_KEEP_DAYS", "90")),
+    "sem_labels": int(os.getenv("RET_SEM_LABELS_KEEP_DAYS", "90")),
+    "tbank_payments": int(os.getenv("RET_TBANK_PAYMENTS_KEEP_DAYS", "365")),
+    "feedback_clusters": int(os.getenv("RET_FEEDBACK_CLUSTERS_KEEP_DAYS",
+                                      "365")),
+    "feedback_tasks": int(os.getenv("RET_FEEDBACK_TASKS_KEEP_DAYS", "365")),
+}
 # Калибровка уверенности семантики: включена, минимальный размер выборки.
 SEMANTIC_CALIBRATE = os.getenv("SEMANTIC_CALIBRATE", "1").strip().lower() not in (
     "0", "false", "no", "off")

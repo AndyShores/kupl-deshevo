@@ -510,10 +510,16 @@ def db() -> sqlite3.Connection:
     """Одно общее соединение на процесс (WAL, timeout=15,
     check_same_thread=False); конкурентность расхлёбывает _lock (RLock).
     При смене config.DB_FILE (тесты: временная SQLite) старое соединение
-    закрывается и открывается новое — как при per-call db() в wave S1."""
+    закрывается и открывается новое — как при per-call db() в wave S1.
+
+    Волна A (H2, 24.12.2026): следующий db()-вызов сбрасывает буфер
+    событий (executemany + один commit) — read-your-writes без
+    INSERT+commit (fsync) на каждое сообщение."""
     global _con, _con_path
     path = str(config.DB_FILE)
     with _lock:
+        if _event_buf:
+            _event_flush()
         if _con is None or _con_path != path:
             if _con is not None:
                 try:
@@ -1760,24 +1766,54 @@ def pending_input_clear(user_id: int, kind: str) -> None:
 
 # ---------------- статистика пользования (события) ----------------
 
+# Волна A (H2, 24.12.2026): буферизация событий — in-memory очередь;
+# executemany пачкой + один commit в maintenance_loop и в shutdown-хуке;
+# без INSERT+commit (WAL fsync) на каждое сообщение. При переполнении
+# (_EVENT_BUF_MAX) — немедленный flush, чтобы не держать лишнее.
+_EVENT_BUF_MAX = 1000
+_event_buf: list[tuple] = []
+
+
 def event_log(user_id: int | None, event: str, platform: str | None = None,
               city: str | None = None, method: str | None = None,
               payload: str | None = None) -> None:
     """Записать одно событие для /stats. НИКОГДА не бросает исключений —
     статистика не должна ронять хендлеры."""
     try:
+        _event_buf.append((int(time.time()), user_id, event, platform, city,
+                           method, payload))
+        if len(_event_buf) >= _EVENT_BUF_MAX:
+            _event_flush()
+    except Exception:  # noqa: BLE001
+        _write_lost("event_log")
+
+
+def _event_flush() -> int:
+    """Записать очередь событий пачкой (executemany + один commit).
+    Не бросает; возвращает число записанных строк."""
+    if not _event_buf:
+        return 0
+    with _lock:
+        rows = list(_event_buf)
+        _event_buf.clear()
+    try:
         con = db()
         try:
-            con.execute(
+            con.executemany(
                 "INSERT INTO events(ts, user_id, event, platform, city, "
-                "method, payload) VALUES(?,?,?,?,?,?,?)",
-                (int(time.time()), user_id, event, platform, city, method,
-                 payload))
+                "method, payload) VALUES(?,?,?,?,?,?,?)", rows)
             con.commit()
         finally:
             con.close()
     except Exception:  # noqa: BLE001
-        _write_lost("event_log")
+        _write_lost("event_flush")
+        return 0
+    return len(rows)
+
+
+def flush_events() -> int:
+    """Публичный flush очереди событий (maintenance_loop + shutdown-хук)."""
+    return _event_flush()
 
 
 def _events_since(days: int) -> int:
@@ -2431,6 +2467,25 @@ def prune_caches(keep_days: int | None = None) -> int:
                 total += int(cur.rowcount or 0)
             except Exception:  # noqa: BLE001
                 _write_lost("prune_caches:pending_inputs")
+            # Волна A (H4, 24.12.2026): ретенция 14 бесконечно растущих
+            # таблиц (price_history ... feedback_tasks) — сроки по
+            # таблице из config.RETENTION_DAYS (разумные дефолты);
+            # day_stats считается по `day`. Не бросает.
+            for _t, _rdays in (getattr(config, "RETENTION_DAYS", None)
+                                or {}).items():
+                try:
+                    if _t == "day_stats":
+                        _cut_day = int(time.time() // 86400) - max(
+                            1, int(_rdays))
+                        cur = con.execute(
+                            "DELETE FROM day_stats WHERE day<?", (_cut_day,))
+                    else:
+                        cur = con.execute(
+                            "DELETE FROM %s WHERE ts<?" % _t,
+                            (time.time() - max(1, int(_rdays)) * 86400,))
+                    total += int(cur.rowcount or 0)
+                except Exception:  # noqa: BLE001
+                    _write_lost("prune_caches:%s" % _t)
             con.commit()
         finally:
             con.close()

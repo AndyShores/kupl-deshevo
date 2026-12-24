@@ -1863,7 +1863,9 @@ async def page_post_image(request: web.Request) -> web.Response:
             return web.Response(status=404, text="not found")
     is_jpg = request.path.lower().endswith((".jpg", ".jpeg"))
     try:
-        body = content_gen.render_post_image(rec, "JPEG" if is_jpg else "PNG")
+        # Волна A (H3): sync PIL-рендер вне event loop.
+        body = await asyncio.to_thread(
+            content_gen.render_post_image, rec, "JPEG" if is_jpg else "PNG")
     except Exception as e:  # noqa: BLE001
         log.warning("post image %s: %s", pid, e)
         return web.Response(status=503, text="image unavailable")

@@ -80,7 +80,30 @@ CACHE_NOTE = "🕒 Данные на {t} (кеш), точность может �
 BOT_USERNAME = ""
 
 _trace_var: ContextVar[dict | None] = ContextVar("kupl_trace", default=None)
-_FALLBACK_TRACE: dict = {}
+
+
+class _ReadOnlyTrace(dict):
+    """Волна A (M12, 24.12.2026): IMMUTABLE-фолбэк трассы — прямые
+    мутации общего контейнера запрещены; per-compare контекст
+    инициализируется _trace_reset() в точке входа сравнения."""
+
+    def __setitem__(self, key, value):
+        raise KeyError("kupl_trace: fallback immutable")
+
+    def setdefault(self, key, default=None):
+        raise KeyError("kupl_trace: fallback immutable")
+
+    def update(self, *a, **k):
+        raise KeyError("kupl_trace: fallback immutable")
+
+    def pop(self, *a, **k):
+        raise KeyError("kupl_trace: fallback immutable")
+
+    def clear(self):
+        raise KeyError("kupl_trace: fallback immutable")
+
+
+_FALLBACK_TRACE: dict = _ReadOnlyTrace()
 
 
 def get_trace() -> dict:
@@ -4682,6 +4705,7 @@ async def maintenance_loop() -> None:
     while True:
         try:
             removed = store.prune_caches(config.CACHE_KEEP_DAYS)
+            store.flush_events()  # Волна A (H2): пачкой буфер событий
             store.day_stats_rollup(1)  # вчера + сегодня
             store.db().execute("PRAGMA wal_checkpoint(TRUNCATE)")
             log.info("maintenance: caches pruned=%d, rollup+checkpoint done",
@@ -5032,6 +5056,10 @@ async def main() -> None:
     global BOT_USERNAME
     BOT_USERNAME = str(getattr(me, "username", "") or "").strip().lstrip("@")
     if TEST:
+        try:
+            store.flush_events()  # Волна A (H2): буфер на выходе
+        except Exception:  # noqa: BLE001
+            pass
         await bot.session.close()
         return
     PID = config.PROJECT_DIR / "bot.pid"
@@ -5109,6 +5137,10 @@ async def main() -> None:
         task.cancel()
         for _t in extra_tasks:
             _t.cancel()
+        try:
+            store.flush_events()  # Волна A (H2): буфер на выходе
+        except Exception:  # noqa: BLE001
+            pass
         if web_runner is not None:
             try:
                 await web_runner.cleanup()

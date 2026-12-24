@@ -329,8 +329,13 @@ async def _stream_chat(ep: dict, prompt: str, system_prompt: str = SYS_PROMPT,
 # R1 (22.12.2026): per-compare флаги через contextvars — одновременные
 # сравнения больше не смешиваются в один _REVIEW_FLAGS. Фолбэк без
 # контекста — _FALLBACK_FLAGS (старая семантика).
-_FALLBACK_FLAGS: set[str] = set()
-_REVIEW_FLAGS: set[str] = _FALLBACK_FLAGS
+# Волна A (M12, 24.12.2026): фолбэки — IMMUTABLE (frozenset): конкурентные
+# сравнения не мутируют общий контейнер. Per-compare контекст
+# самоинициализируется: get_review_flags() выставляет свежий set в
+# contextvar текущего сравнения (паттерн clear_review_flags);
+# _FALLBACK_FLAGS/_REVIEW_FLAGS остаются read-only-пустышками.
+_FALLBACK_FLAGS: frozenset[str] = frozenset()
+_REVIEW_FLAGS: frozenset[str] = _FALLBACK_FLAGS
 
 _review_var: ContextVar[set[str] | None] = ContextVar(
     "kupl_review_flags", default=None)
@@ -338,9 +343,13 @@ _review_var: ContextVar[set[str] | None] = ContextVar(
 
 def get_review_flags() -> set[str]:
     """Флаги риска текущего сравнения: множество из contextvar; без
-    контекста — фолбэк _FALLBACK_FLAGS."""
+    контекста — свежий per-compare set (immutable _FALLBACK_FLAGS
+    остаётся read-only, общий set больше не мутируется)."""
     s = _review_var.get()
-    return _FALLBACK_FLAGS if s is None else s
+    if s is None:
+        s = set()
+        _review_var.set(s)
+    return s
 
 
 def set_review_flags(*flags) -> None:

@@ -418,6 +418,7 @@ _GROWTH_BODY = r"""
       <div><label><input id="s_content" type="checkbox" style="width:auto"> Автоконтент</label></div>
       <div><label>ID канала (напр. -1001234567890)</label><input id="s_channel" type="text"></div>
       <div><label>Часы публикаций (через запятую)</label><input id="s_hours" type="text" placeholder="10,18"></div>
+      <div style="grid-column:1/-1"><label>Темы для контента, если нет новых поисков (через запятую или с новой строки)</label><textarea id="s_seeds" rows="4" placeholder="наушники беспроводные до 3000, аэрогриль до 7000"></textarea></div>
       <div><label><input id="s_ig_enabled" type="checkbox" style="width:auto"> Публиковать в Instagram</label></div>
       <div><label>Instagram user ID (Business/Creator)</label><input id="s_ig_user" type="text" placeholder="17841400000000000"></div>
       <div><label>Instagram @ник (для отображения)</label><input id="s_ig_handle" type="text" placeholder="@kupl_deshevo"></div>
@@ -531,6 +532,7 @@ async function loadGrowth(){
     document.getElementById('s_content').checked=!!s['content.enabled'];
     document.getElementById('s_channel').value=s['content.channel_id']||'';
     document.getElementById('s_hours').value=(s['content.hours']||[]).join(',');
+    document.getElementById('s_seeds').value=(s['content.seed_queries']||[]).join(', ');
     document.getElementById('s_ig_enabled').checked=s['content.instagram_enabled']!==false;
     document.getElementById('s_ig_user').value=s['content.instagram_user_id']||'';
     document.getElementById('s_ig_handle').value=s['content.instagram_handle']||'';
@@ -582,6 +584,7 @@ async function saveGrowthSettings(){
       'content.enabled':document.getElementById('s_content').checked,
       'content.channel_id':document.getElementById('s_channel').value.trim(),
       'content.hours':hours,
+      'content.seed_queries':document.getElementById('s_seeds').value,
       'content.instagram_enabled':document.getElementById('s_ig_enabled').checked,
       'content.instagram_user_id':document.getElementById('s_ig_user').value.trim(),
       'content.instagram_handle':document.getElementById('s_ig_handle').value.trim(),
@@ -1516,7 +1519,8 @@ async def page_about(request: web.Request) -> web.Response:
         '</span><span class="badge">Авито</span>'
         '<span class="badge">Бесплатно в Telegram</span></div>'
         + btn
-        + '<a class="btn2" href="/top">Смотреть подборки</a>'
+        + f'<a class="btn2" href="{html.escape(ch)}" target="_blank" rel="noopener">Канал с находками</a>'
+        '<a class="btn2" href="/top">Смотреть подборки</a>'
         '<p class="mut">Без установки приложений. Сравнение цен — бесплатно.'
         '</p></div>'
         '<h2>Как это работает</h2><div class="grid">'
@@ -1547,7 +1551,9 @@ async def page_about(request: web.Request) -> web.Response:
         '</a>.</p></div>'
         f'<div class="card"><h3>Канал с находками</h3><p>Новые находки и '
         f'снижения цен публикуем в <a href="{html.escape(ch)}" '
-        'target="_blank" rel="noopener">Telegram-канале</a>.</p></div></div>'
+        'target="_blank" rel="noopener">Telegram-канале</a>.</p>'
+        f'<a class="btn2" href="{html.escape(ch)}" target="_blank" '
+        'rel="noopener">Подписаться на канал</a></div></div>'
         '<h2>Тарифы</h2>'
         '<p class="mut">Сравнение цен — бесплатно. Оплата нужна только для '
         'дополнительных слотов отслеживания.</p><div class="grid">'
@@ -2078,6 +2084,12 @@ async def api_growth_settings(request: web.Request) -> web.Response:
         if not vals:
             return _json({"ok": False, "error": "content.hours: 0–23"}, 400)
         store.setting_set("content.hours", sorted(vals))
+    if "content.seed_queries" in body:
+        raw = body.get("content.seed_queries")
+        if isinstance(raw, (list, tuple)):
+            raw = "\n".join(str(x) for x in raw)
+        text = str(raw or "")
+        store.setting_set("content.seed_queries", text[:4000])
     return _json({"ok": True, "settings": growth.settings_snapshot()})
 
 

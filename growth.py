@@ -98,6 +98,36 @@ def content_hours() -> list[int]:
     return sorted(out) or [10, 18]
 
 
+def content_seed_queries() -> list[str]:
+    """Темы для автоконтента, когда нет новых поисков пользователей.
+
+    Настройка content.seed_queries (список или строка через запятую/перенос);
+    пусто — сид-поиск выключен. Дубликаты и пустые строки отбрасываются.
+    """
+    raw = store.setting_get("content.seed_queries", None)
+    if raw is None:
+        raw = getattr(config, "CONTENT_SEED_QUERIES", "") or ""
+    if isinstance(raw, (list, tuple)):
+        items = [str(x) for x in raw]
+    else:
+        items = str(raw or "").replace(";", ",").replace("\r", "\n").split("\n")
+        parts: list[str] = []
+        for chunk in items:
+            parts.extend(chunk.split(","))
+        items = parts
+    out: list[str] = []
+    seen: set[str] = set()
+    for it in items:
+        q = " ".join(str(it or "").split())[:120]
+        key = q.lower()
+        if q and key not in seen:
+            seen.add(key)
+            out.append(q)
+        if len(out) >= 100:
+            break
+    return out
+
+
 # ---------------- Instagram (24.12.2026) ----------------
 
 def instagram_enabled() -> bool:
@@ -184,6 +214,7 @@ def settings_snapshot() -> dict:
         "content.enabled": content_enabled(),
         "content.channel_id": content_channel(),
         "content.hours": content_hours(),
+        "content.seed_queries": content_seed_queries(),
         "content.instagram_enabled": instagram_enabled(),
         "content.instagram_user_id": instagram_user_id(),
         "content.instagram_handle": instagram_handle(),

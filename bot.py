@@ -244,6 +244,16 @@ def _deep_link(src_bot, payload: str) -> str:
     return f"https://t.me/{u}?start={payload}" if u else ""
 
 
+def _channel_url() -> str:
+    """Публичная ссылка на канал с находками (для кнопок продвижения)."""
+    ch = str(getattr(config, "TG_CHANNEL_ID", "") or "").strip()
+    if ch.startswith("@"):
+        return "https://t.me/" + ch[1:]
+    if ch.startswith("http://") or ch.startswith("https://"):
+        return ch
+    return "https://t.me/kupl_deshevo"
+
+
 def cache_note(ts: float | None) -> str:
     if not ts:
         return ""
@@ -1487,6 +1497,7 @@ START_TEXT = (
     "🔗 Пришли <b>ссылку или артикул</b> — сравню тот же товар на 4 площадках "
     "и дам вердикт.\n"
     "💬 Напиши, <b>что ищешь</b> («наушники до 3000») — подберу лучшее.\n\n"
+    "📣 Больше находок и снижений цен — в нашем канале (кнопка ниже).\n\n"
     "👇 Всё остальное — кнопками ниже."
 )
 
@@ -1531,6 +1542,7 @@ def start_kb() -> InlineKeyboardMarkup:
         [InlineKeyboardButton(text="🔔 Подписки и пороги", callback_data="s:subs"),
          InlineKeyboardButton(text="📍 Город", callback_data="s:city")],
         [InlineKeyboardButton(text="💳 Тариф и оплата", callback_data="s:tariff")],
+        [InlineKeyboardButton(text="📣 Канал с находками", url=_channel_url())],
     ])
 
 
@@ -3003,6 +3015,10 @@ def _compare_kb(offers: list[dict], best: dict | None,
     if recompute_cb:
         rows.append([InlineKeyboardButton(text="🔄 Пересчитать",
                                           callback_data=recompute_cb)])
+    ch_url = _channel_url()
+    if ch_url:
+        rows.append([InlineKeyboardButton(text="📣 Канал с находками",
+                                          url=ch_url)])
     return InlineKeyboardMarkup(inline_keyboard=rows) if rows else None
 
 

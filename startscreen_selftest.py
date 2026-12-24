@@ -122,11 +122,13 @@ check("старого блока команд нет", not hasattr(bot, "START_C
 kb = bot.start_kb()
 rows = kb.inline_keyboard
 flat = flat_buttons(kb)
-check("start_kb: 3 ряда", len(rows) == 3, len(rows))
-check("start_kb: 5 кнопок", len(flat) == 5, len(flat))
-check("start_kb: callback_data",
+check("start_kb: 4 ряда", len(rows) == 4, len(rows))
+check("start_kb: 6 кнопок", len(flat) == 6, len(flat))
+check("start_kb: callback_data и ссылка на канал",
       [b.callback_data for b in flat]
-      == ["s:how", "s:ex", "s:subs", "s:city", "s:tariff"])
+      == ["s:how", "s:ex", "s:subs", "s:city", "s:tariff", None]
+      and "t.me/kupl_deshevo" in (flat[-1].url or ""),
+      [b.callback_data for b in flat])
 kb_ok("start_kb", kb, None)
 
 # --- 3. Тексты экранов ---

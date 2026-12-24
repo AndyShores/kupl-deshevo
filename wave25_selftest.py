@@ -317,6 +317,59 @@ try:
     check("C1 после обхода запросов новый дубль не создаётся",
           content_gen.generate_post() is None)
 
+    # ---------------- C2: сид-темы для контента и продвижение канала --------
+    clean, lo_u, hi_u = content_gen.parse_seed_query("наушники до 3000")
+    check("C2 разбор сид-запроса: бюджет отдельно от текста",
+          clean == "наушники" and lo_u == 180000
+          and hi_u is not None and 300000 <= hi_u <= 320000,
+          (clean, lo_u, hi_u))
+    store.setting_set("content.seed_queries",
+                      "наушники до 3000, аэрогриль до 7000\nнаушники до 3000")
+    store.setting_set("content.seed_last", "")
+    seeds = growth.content_seed_queries()
+    check("C2 настройка сид-тем: разбор и дедуп",
+          seeds == ["наушники до 3000", "аэрогриль до 7000"], seeds)
+    s1 = content_gen.next_seed_query()
+    s2 = content_gen.next_seed_query()
+    s3 = content_gen.next_seed_query()
+    check("C2 сид-темы идут по кругу",
+          (s1, s2, s3) == ("наушники до 3000", "аэрогриль до 7000",
+                           "наушники до 3000"), (s1, s2, s3))
+    import wb_api  # noqa: E402
+    orig_wb_search = wb_api.search
+    seed_calls = []
+
+    async def fake_wb_search(query, force=False, price_min_u=None,
+                             price_max_u=None):
+        seed_calls.append((query, force, price_min_u, price_max_u))
+        prods = [{"id": 880011, "name": "Аэрогриль Kitfort KT-2231 5 л",
+                  "brand": "Kitfort", "salePriceU": 649000, "priceU": 899000,
+                  "rating": 4.8, "feedbacks": 420}]
+        store.search_log_add(query, prods, price_min_u, price_max_u)
+        return prods, None
+
+    wb_api.search = fake_wb_search
+    try:
+        store.setting_set("content.seed_queries", "аэрогриль до 7000")
+        seed_post = run(content_gen._seed_search_and_generate(attempts=1))
+    finally:
+        wb_api.search = orig_wb_search
+        store.setting_set("content.seed_queries", "")
+    check("C2 без поисков пользователей пост строится из сид-темы WB",
+          seed_post and "Аэрогриль Kitfort" in seed_post["text"]
+          and "аэрогриль" in (seed_post["title"] or "").lower()
+          and seed_calls and seed_calls[0][0] == "аэрогриль"
+          and seed_calls[0][1] is True and seed_calls[0][2] == 420000,
+          (seed_calls, seed_post and seed_post["title"]))
+    kb_start = bot.start_kb()
+    ch_urls = [b.url for row in kb_start.inline_keyboard for b in row if b.url]
+    kb_cmp = bot._compare_kb([], None, None)
+    ch_cmp = [b.url for row in kb_cmp.inline_keyboard for b in row if b.url]
+    check("C2 кнопка «Канал с находками» в меню бота и под сравнением",
+          any("t.me/kupl_deshevo" in (u or "") for u in ch_urls)
+          and any("t.me/kupl_deshevo" in (u or "") for u in ch_cmp),
+          (ch_urls, ch_cmp))
+
     # ---------------- W1: веб-панель ----------------
     config.WEBADMIN_PASSWORD = "testpass123"
     config.BOT_USERNAME = "kupl_deshevo_bot"
@@ -374,6 +427,14 @@ try:
                   and store.setting_get("content.channel_id") == "-100777"
                   and store.setting_get("content.hours") == [9, 21]
                   and store.setting_get("growth.monthly_cap_u") == 1500000, j)
+            r = await client.post("/api/growth/settings", json={
+                "content.seed_queries": "наушники до 3000, аэрогриль до 7000"})
+            j = await r.json()
+            check("W1 настройки: сид-темы сохраняются и видны в snapshot",
+                  r.status == 200 and j.get("ok") is True
+                  and j["settings"].get("content.seed_queries")
+                  == ["наушники до 3000", "аэрогриль до 7000"],
+                  j.get("settings", {}).get("content.seed_queries"))
             r = await client.post("/api/growth/feedback/%d" % fid1,
                                   json={"status": "backlog", "priority": 2})
             j = await r.json()
@@ -551,7 +612,10 @@ try:
                   "start=seo_landing" in abut and "Pro5" in abut
                   and "Частые вопросы" in abut
                   and 'href="/privacy"' in abut
-                  and "Купи дешевле" in abut, abut[:200])
+                  and "Купи дешевле" in abut
+                  and "Канал с находками" in abut
+                  and "Подписаться на канал" in abut
+                  and 'href="https://t.me/' in abut, abut[:200])
             r = await client.get("/privacy")
             pvt = await r.text()
             check("W1 политика: оператор, РКН, права субъекта",

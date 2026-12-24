@@ -11,6 +11,7 @@ import asyncio
 import html
 import json
 import logging
+import re
 import time
 from datetime import datetime, timezone
 from urllib.parse import quote
@@ -129,6 +130,85 @@ def _rotated_queries(days: int = 21, limit: int = 80) -> list[dict]:
             i = keys.index(last)
             rows = rows[i + 1:] + rows[:i + 1]
     return rows
+
+
+_SEED_CAP_RE = re.compile(
+    r"(?:\s|^)до\s+(\d[\d\s]{0,9}?)\s*(?:₽|руб\.?|р\.?)?\s*$", re.I)
+
+
+def parse_seed_query(seed: str) -> tuple[str, int | None, int | None]:
+    """Сид-запрос «наушники до 3000» → (чистый запрос, min_u, max_u).
+
+    Бюджет отделяется от текста, чтобы «до 3000» не шло в поиск WB словами
+    (как в сценарии поиска бота: полоса 60–103 % бюджета).
+    """
+    s = " ".join(str(seed or "").split())
+    m = _SEED_CAP_RE.search(s)
+    if not m:
+        return s, None, None
+    digits = re.sub(r"\s+", "", m.group(1))
+    if not digits.isdigit():
+        return s, None, None
+    cap = int(digits)
+    if cap <= 0 or cap > 100_000_000:
+        return s, None, None
+    clean = s[:m.start()].strip(" ,;:-")
+    if not clean:
+        return s, None, None
+    lo_ratio = float(getattr(config, "SEARCH_BUDGET_FLOOR_RATIO", 0.6))
+    top_ratio = float(getattr(config, "SEARCH_BUDGET_TOP_RATIO", 1.0333))
+    min_cap = int(getattr(config, "SEARCH_BUDGET_FLOOR_MIN_CAP", 1000))
+    lo_u = int(cap * lo_ratio) * 100 if cap >= min_cap else None
+    hi_u = int(cap * top_ratio * 100)
+    return clean, lo_u, hi_u
+
+
+def next_seed_query() -> str | None:
+    """Следующая тема из content.seed_queries (ротация по кругу)."""
+    seeds = growth.content_seed_queries()
+    if not seeds:
+        return None
+    last = " ".join(str(store.setting_get("content.seed_last") or "")
+                    .lower().split())
+    idx = 0
+    if last:
+        keys = [" ".join(s.lower().split()) for s in seeds]
+        if last in keys:
+            idx = (keys.index(last) + 1) % len(seeds)
+    q = seeds[idx]
+    store.setting_set("content.seed_last", q)
+    return q
+
+
+async def _seed_search_and_generate(attempts: int = 3) -> dict | None:
+    """Нет свежих поисков пользователей — реальный поиск WB по сид-темам."""
+    try:
+        import wb_api  # noqa: PLC0415
+    except Exception as e:  # noqa: BLE001
+        log.info("seed content: wb_api недоступен: %s", type(e).__name__)
+        return None
+    for _ in range(max(1, int(attempts))):
+        seed = next_seed_query()
+        if not seed:
+            return None
+        clean, lo_u, hi_u = parse_seed_query(seed)
+        kw: dict = {}
+        if lo_u is not None:
+            kw["price_min_u"] = lo_u
+        if hi_u is not None:
+            kw["price_max_u"] = hi_u
+        try:
+            products, _ = await wb_api.search(clean, force=True, **kw)
+        except Exception as e:  # noqa: BLE001
+            log.warning("seed search «%s»: %s", clean, type(e).__name__)
+            continue
+        if not products:
+            continue
+        post = generate_post()
+        if post:
+            log.info("seed content: тема «%s» → пост #%s", seed, post.get("id"))
+            return post
+    return None
 
 
 def collect_deals(limit: int = 6,
@@ -590,6 +670,8 @@ async def content_loop(bot) -> None:
                                  and growth.instagram_configured())
                         if channel or ig_on:
                             post = generate_post()
+                            if not post:
+                                post = await _seed_search_and_generate()
                             if post:
                                 await publish_post(bot, post.get("id"))
                             else:
@@ -600,6 +682,8 @@ async def content_loop(bot) -> None:
                             # канала ещё нет — копим черновики (1 в день)
                             if store.setting_get("content.last_draft_day") != day:
                                 post = generate_post()
+                                if not post:
+                                    post = await _seed_search_and_generate()
                                 if post:
                                     store.setting_set("content.last_draft_day",
                                                       day)

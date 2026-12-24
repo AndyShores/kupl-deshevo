@@ -183,12 +183,14 @@ try:
     kb = bot._compare_kb(offers, offers[0], None, source_url="",
                          source_label="", src_key="yandex",
                          url_map={MARKET_URL: SHORT_URL})
-    urls = [b.url for row in kb.inline_keyboard for b in row]
+    urls = [b.url for row in kb.inline_keyboard for b in row
+            if "kupl_deshevo" not in (b.url or "")]
     check("Y6 _compare_kb: кнопка «Купить» на короткой реферальной ссылке",
           urls == [SHORT_URL], urls)
     kb2 = bot._compare_kb(offers, offers[0], None, source_url="",
                           source_label="", src_key="yandex")
-    urls2 = [b.url for row in kb2.inline_keyboard for b in row]
+    urls2 = [b.url for row in kb2.inline_keyboard for b in row
+             if "kupl_deshevo" not in (b.url or "")]
     check("Y6 _compare_kb без url_map: исходный URL (совместимость)",
           urls2 == [MARKET_URL], urls2)
 

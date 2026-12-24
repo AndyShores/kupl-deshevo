@@ -285,7 +285,13 @@ def format_deals_post(items: list[dict], query: str = "") -> dict | None:
         return None
     stamp = time.strftime("%Y%m%d")
     link = _bot_link(f"ch_{stamp}")
-    title = ("🔎 «%s»: находки с высоким рейтингом" % query) if query \
+    # Волна D2 (L15): пост доставляется в Telegram с parse_mode=HTML, поэтому
+    # запрос пользователя экранируем HTML-спецсимволы (<, >, &) — иначе они
+    # ломают разметку <b>/...</b>. Экранивание через html.escape (тот же
+    # примитив, что в bot.esc; quote=False — апострофы брендов не трогаем).
+    # content_gen не может импортировать bot.esc (циклический импорт bot→content_gen).
+    title = ("🔎 «%s»: находки с высоким рейтингом"
+             % html.escape(str(query), quote=False)) if query \
         else "🔎 Находки с высоким рейтингом"
     lines = ["<b>" + title + "</b>", ""]
     for it in items:
@@ -523,8 +529,10 @@ async def publish_vk(rec: dict) -> dict:
     if gid <= 0:
         return {"ok": False, "target": target, "error": "VK: неверный group_id"}
     token = growth.vk_token()
-    version = str(getattr(config, "VK_API_VERSION", "5.199") or "5.199")
-    timeout = float(getattr(config, "VK_TIMEOUT", 60) or 60)
+    # Волна D2 (L13): версия API и таймаут VK — единственный источник config
+    # (VK_API_VERSION / VK_TIMEOUT); дублирующиеся литералы убраны отсюда.
+    version = str(getattr(config, "VK_API_VERSION", "") or "")
+    timeout = float(getattr(config, "VK_TIMEOUT", 0) or 0)
     pid = rec.get("id") or 0
     text = _strip_html(rec.get("text") or "")
     if not text:
@@ -813,7 +821,9 @@ def _cover_text(rec: dict) -> dict:
         "Находки и скидки из Wildberries, Ozon, Яндекс Маркета и Авито"
     return {"kick": "КУПИ ДЕШЕВЛЕ", "title": title, "sub": sub,
             "hook": "Реальные цены и отзывы — без выдуманных скидок",
-            "footer": "kupdeshevo.ru"}
+            # Волна D2 (L11): домен подвала из конфига (FOOTER_DOMAIN),
+            # фолбэк-значение — в config.py; раньше домен был захардкожен здесь.
+            "footer": str(getattr(config, "FOOTER_DOMAIN", "") or "").strip()}
 
 
 def render_post_image(rec: dict, fmt: str = "PNG") -> bytes:

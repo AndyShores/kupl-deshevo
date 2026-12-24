@@ -129,11 +129,11 @@ check("own_dup: нет «подозрительно дёшево» про выб
       "Подозрительно дёшево" in lines, False)
 
 # --- LLM-артефакты и обрезка ---
-check("art: иероглифы ловятся", verdict._has_artifacts("Цена 100 ₽ 中文"), True)
+check("art: иероглифы ловятся", bool(verdict._has_artifacts("Цена 100 ₽ 中文")), True)
 check("art: англ. вставка ловится",
-      verdict._has_artifacts("Vivo — recognized китайский бренд", "Vivo"), True)
+      bool(verdict._has_artifacts("Vivo — recognized китайский бренд", "Vivo")), True)
 check("art: бренд из входа разрешён",
-      verdict._has_artifacts("Vivo X300 — хороший смартфон.", "Vivo X300"), False)
+      bool(verdict._has_artifacts("Vivo X300 — хороший смартфон.", "Vivo X300")), False)
 check("art: чистка иероглифов", verdict._FOREIGN_SCRIPT_RE.search(
     verdict._strip_foreign("Цена 100 ₽ 中文")), None)
 _sf = verdict._strip_foreign(
@@ -168,13 +168,13 @@ check("suspicious: реально ниже медианы → медиана",
 
 # --- 18.12.2026: ретест 206: стандартные термины не артефакты ---
 check("art: no-name/Android/iOS/ABS/TPE разрешены",
-      verdict._has_artifacts(
+      bool(verdict._has_artifacts(
           "Товар no-name, поддержка Android и iOS, ABS-пластик, TPE, Ethernet, LAN, 1600 dpi.",
-          "Смартфон"), False)
+          "Смартфон")), False)
 check("art: Type-C и USB-C из входа разрешены",
-      verdict._has_artifacts("Кабель USB-C, разъём Type-C.", "Кабель USB-C, Type-C"), False)
+      bool(verdict._has_artifacts("Кабель USB-C, разъём Type-C.", "Кабель USB-C, Type-C")), False)
 check("art: выдуманное англ. слово по-прежнему ловится",
-      verdict._has_artifacts("Бренд recognized производитель", "Товар"), True)
+      bool(verdict._has_artifacts("Бренд recognized производитель", "Товар")), True)
 _sf2 = verdict._strip_foreign(
     "Бренд no-name, Android и iOS, Ethernet, recognised качество.", "Товар")
 check("art: чистка сохраняет термины, убирает мусор",

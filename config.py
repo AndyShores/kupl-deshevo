@@ -529,6 +529,15 @@ INSTAGRAM_TIMEOUT = float(os.getenv("INSTAGRAM_TIMEOUT", "60"))
 # Шрифты для PNG-карточки поста (пусто — системные DejaVu/Liberation/Arial).
 INSTAGRAM_IMAGE_FONT = os.getenv("INSTAGRAM_IMAGE_FONT", "")
 INSTAGRAM_IMAGE_FONT_BOLD = os.getenv("INSTAGRAM_IMAGE_FONT_BOLD", "")
+# --- каталожные ссылки и подвал (волна D2, L11/L12): URL-шаблоны каталогов
+# WB/Ozon и домен подвала обложки вынесены в конфиг (раньше хардкод в bot.py и
+# content_gen.py). Фолбэки — текущие прод-значения (ярко помечены); всё
+# переопределяется через .env. Шаблон каталога содержит плейсхолдер {nm}/{sku}.
+FOOTER_DOMAIN = os.getenv("FOOTER_DOMAIN", "kupdeshevo.ru")
+CATALOG_URL_WB = os.getenv(
+    "CATALOG_URL_WB", "https://www.wildberries.ru/catalog/{nm}/detail.aspx")
+CATALOG_URL_OZON = os.getenv(
+    "CATALOG_URL_OZON", "https://www.ozon.ru/product/{sku}/")
 ADS_ENABLED = os.getenv("ADS_ENABLED", "0").strip().lower() in (
     "1", "true", "yes", "on")
 ADS_MONTHLY_CAP_U = int(os.getenv("ADS_MONTHLY_CAP_U", "0"))

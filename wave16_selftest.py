@@ -208,11 +208,11 @@ check("eval _card_allowed: отзывы карточки разрешены",
 
 # ---------------- 5. verdict артефакты/unescape ----------------
 check("_has_artifacts: &amp; — не иноязычная вставка",
-      verdict._has_artifacts("Товар A&amp;D отличный") is False)
+      verdict._has_artifacts("Товар A&amp;D отличный") == [])
 check("_has_artifacts: чужое слово из отзыва — артефакт без allowed_extra",
-      verdict._has_artifacts("Товар отличный Flickr") is True)
+      verdict._has_artifacts("Товар отличный Flickr") == ["Flickr"])
 check("_has_artifacts: Flickr из отзыва — не артефакт с allowed_extra",
-      verdict._has_artifacts("Товар отличный Flickr", "отзыв: Flickr") is False)
+      verdict._has_artifacts("Товар отличный Flickr", "отзыв: Flickr") == [])
 check("_strip_foreign: &amp; разворачивается и не режется",
       verdict._strip_foreign("Товар A&amp;D отличный", "A&D")
       == "Товар A&D отличный")

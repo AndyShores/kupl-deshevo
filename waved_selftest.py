@@ -76,6 +76,61 @@ def main() -> int:
     ok &= check("win5: _state_level «Товар уцененный» == 0",
                 cross._state_level("Товар уцененный") == 0)
 
+    # --- L15: экранирование запроса в заголовке deals-поста (HTML parse-mode) ---
+    import content_gen
+    post = content_gen.format_deals_post(
+        [{"nm": 1, "name": "Тест", "price_u": 10000, "old_u": 0,
+          "discount_pct": 0, "rating": 0, "feedbacks": 0}],
+        query='<script>A&D "бренд"')
+    ok &= check("L15: <script> в query экранирован в заголовке",
+                post is not None and "<script>" not in post["title"]
+                and "&lt;script&gt;" in post["title"],
+                post["title"] if post else "None")
+    ok &= check("L15: & экранирован в заголовке и в HTML-тексте поста",
+                post is not None and "A&amp;D" in post["title"]
+                and "A&amp;D" in post["text"], "")
+
+    # --- L16: WARNING об артефактах = ключ товара + найденные слова; дедуп ---
+    import logging
+    import verdict
+    verdict._ARTIFACT_WARNED.clear()
+    records: list[logging.LogRecord] = []
+
+    class _Cap(logging.Handler):
+        def emit(self, record):
+            records.append(record)
+
+    vlog = logging.getLogger("verdict")
+    _h = _Cap()
+    vlog.addHandler(_h)
+    _old_level = vlog.level
+    vlog.setLevel(logging.DEBUG)
+    try:
+        pkey = verdict._artifact_product_key("Товар Тест (бренд X).")
+        words = ["Flickr"]
+        lvl1 = verdict._log_artifact_warning("tesla", pkey, words)
+        warns1 = [r for r in records if r.levelno == logging.WARNING]
+        ok &= check("L16: первая детекция → WARNING",
+                    lvl1 == "warning" and len(warns1) == 1)
+        ok &= check("L16: WARNING содержит ключ товара и найденное слово",
+                    len(warns1) == 1 and pkey in warns1[0].getMessage()
+                    and "Flickr" in warns1[0].getMessage(),
+                    warns1[0].getMessage() if warns1 else "")
+        lvl2 = verdict._log_artifact_warning("tesla", pkey, words)
+        warns2 = [r for r in records if r.levelno == logging.WARNING]
+        dbg2 = [r for r in records if r.levelno == logging.DEBUG]
+        ok &= check("L16: повтор (тот же ключ+вызов) → DEBUG, без 2-го WARNING",
+                    lvl2 == "debug" and len(warns2) == 1 and len(dbg2) >= 1,
+                    f"warns={len(warns2)} debug={len(dbg2)}")
+        lvl3 = verdict._log_artifact_warning("tesla4070", pkey, words)
+        warns3 = [r for r in records if r.levelno == logging.WARNING]
+        ok &= check("L16: другой LLM-вызов → снова WARNING",
+                    lvl3 == "warning" and len(warns3) == 2)
+    finally:
+        vlog.removeHandler(_h)
+        vlog.setLevel(_old_level)
+        verdict._ARTIFACT_WARNED.clear()
+
     print("RESULT:", "ALL PASS" if ok else "FAILURES PRESENT")
     return 0 if ok else 1
 

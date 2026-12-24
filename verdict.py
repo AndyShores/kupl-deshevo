@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import html
 import json
 from contextvars import ContextVar
@@ -139,22 +140,59 @@ def _latin_allowed(word: str, low_allowed: str) -> bool:
     return False
 
 
-def _has_artifacts(text: str, allowed_text: str = "") -> bool:
-    """Есть ли в ответе иероглифы/иностранные вставки (латиница, которой не
-    было во входных данных, кроме брендов/моделей/единиц).
+def _has_artifacts(text: str, allowed_text: str = "") -> list[str]:
+    """Найденные артефакты — список слов/фрагментов (иероглифы + латиница,
+    которой не было во входных данных, кроме брендов/моделей/единиц). Пустой
+    список = артефактов нет (falsy — прежние вызовы `if _has_artifacts(...)`
+    и `_review_needed(..., artifacts)` работают без изменений).
+    Волна D2 (L16): вместо bool возвращаем найденные слова, чтобы WARNING-лог
+    мог показать, что именно поймано. Строгость детекции не изменена:
+    текст помечается артефактом тогда же, когда раньше (bool(found)).
     22.12.2026: HTML-сущности (`A&amp;D`) разворачиваем ДО разбора — иначе
     «amp» считался иноязычной вставкой."""
     if not text:
-        return False
+        return []
     plain = html.unescape(text)
+    found: list[str] = []
     if _FOREIGN_SCRIPT_RE.search(plain):
-        return True
+        # иероглифы/иностранные алфавиты — для лога берём сами фрагменты
+        found.extend(re.findall(
+            r"[\u0600-\u06ff\u0750-\u077f\u3040-\u30ff\u3400-\u4dbf"
+            r"\u4e00-\u9fff\uac00-\ud7af]+", plain))
     low_allowed = (html.unescape(allowed_text or "").lower() + " "
                    + SYS_PROMPT.lower())
     for w in _LATIN_WORD_RE.findall(plain):
         if not _latin_allowed(w, low_allowed):
-            return True
-    return False
+            found.append(w)
+    return found
+
+
+# Волна D2 (L16): дедуп WARNING об артефактах — не чаще одного на пару
+# (ключ товара, вызов LLM); повторные детекции той же пары идут в DEBUG.
+_ARTIFACT_WARNED: set[tuple[str, str]] = set()
+
+
+def _artifact_product_key(prompt: str) -> str:
+    """Короткий стабильный ключ товара/запроса (для дедупа WARNING и лога).
+    Хэш промпта: одинаковый товар/запрос → одинаковый ключ между вызовами."""
+    return hashlib.sha1((prompt or "").encode("utf-8", "replace")).hexdigest()[:8]
+
+
+def _log_artifact_warning(name: str, product_key: str,
+                          words: list[str]) -> str:
+    """WARNING об артефактах в ответе LLM: содержит ключ товара и найденные
+    слова. Дедуп: первая детекция пары (product_key, name) → WARNING,
+    повторные → DEBUG (без второго WARNING). Возвращает уровень ('warning'/
+    'debug') — для тестов."""
+    key = (product_key, name)
+    if key in _ARTIFACT_WARNED:
+        log.debug("LLM %s: артефакты (повтор) product=%s words=%s",
+                  name, product_key, words)
+        return "debug"
+    _ARTIFACT_WARNED.add(key)
+    log.warning("LLM %s: артефакты в ответе — перегенерация "
+                "product=%s words=%s", name, product_key, words)
+    return "warning"
 
 
 def _strip_foreign(text: str, allowed_text: str = "") -> str:
@@ -540,13 +578,16 @@ async def llm_chat(prompt: str, temperature: float = 0.4,
                     if fixed:
                         log.info("LLM: ответ %s проверен и исправлен fevm", name)
                         text = fixed
-                        artifacts = False
+                        artifacts = []
                     else:
                         log.info("LLM: ответ %s без проверки fevm", name)
                 if artifacts:
                     # не отдаём пользователю иероглифы/англ. вставки: одна
-                    # перегенерация с жёстким требованием русского языка
-                    log.warning("LLM %s: артефакты в ответе — перегенерация", name)
+                    # перегенерация с жёстким требованием русского языка.
+                    # Волна D2 (L16): WARNING содержит ключ товара и найденные
+                    # слова; дедуп по (ключ, вызов LLM) — повторы идут в DEBUG.
+                    _log_artifact_warning(
+                        name, _artifact_product_key(prompt), artifacts)
                     strict_prompt = (
                         prompt + "\n\nВАЖНО: предыдущий ответ содержал иероглифы или "
                         "английские слова. Напиши ответ заново СТРОГО на русском "
@@ -570,7 +611,7 @@ async def llm_chat(prompt: str, temperature: float = 0.4,
                                 text2, allowed_text=allowed, force=True)
                             if fixed2:
                                 text2 = fixed2
-                                art2 = False
+                                art2 = []
                         text = _strip_foreign(text2, allowed) if art2 else text2
                     else:
                         text = _strip_foreign(text, allowed)

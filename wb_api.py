@@ -255,9 +255,6 @@ async def search(query: str, force: bool = False,
                     if isinstance(p, dict)]
         if len(products) >= 5:
             break
-    else:
-        # последний ответ закешируем даже урезанным — лучше, чем ничего
-        pass
     if products:
         # 17.12.2026: урезанную выдачу (1 товар — часто нерелевантный мусор,
         # «куртка зимняя» → кроссовки) в кэш не кладём.

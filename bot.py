@@ -320,7 +320,9 @@ def esc(s) -> str:
 
 
 def catalog_url(nm) -> str:
-    return f"https://www.wildberries.ru/catalog/{nm}/detail.aspx"
+    # Волна D2 (L12): шаблон из конфига (CATALOG_URL_WB), фолбэк-значение —
+    # в config.py; раньше URL был захардкожен здесь.
+    return str(getattr(config, "CATALOG_URL_WB", "")).format(nm=nm)
 
 
 def buy_kb(nm) -> InlineKeyboardMarkup:
@@ -343,7 +345,9 @@ def buy_watch_kb(nm, subscribed: bool = False) -> InlineKeyboardMarkup:
 
 
 def ozon_url(sku) -> str:
-    return f"https://www.ozon.ru/product/{sku}/"
+    # Волна D2 (L12): шаблон из конфига (CATALOG_URL_OZON); раньше URL был
+    # захардкожен здесь.
+    return str(getattr(config, "CATALOG_URL_OZON", "")).format(sku=sku)
 
 
 def ozon_kb(sku, subscribed: bool = False) -> InlineKeyboardMarkup:

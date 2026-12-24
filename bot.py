@@ -145,6 +145,13 @@ class _TraceProxy:
     def copy(self):
         return dict(get_trace())
 
+    def to_dict(self):
+        """24.12.2026: настоящий dict для JSON-сериализации трассы
+        (probe: trace.card, trace.reject.source). _TraceProxy сам по себе
+        не dict — json.dumps(..., default=str) давал repr-строку вместо
+        трассы; прогон использует to_dict()/dict(LAST_TRACE)."""
+        return dict(get_trace())
+
     def clear(self):
         get_trace().clear()
 

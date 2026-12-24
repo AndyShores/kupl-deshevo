@@ -17,6 +17,41 @@ import strategies
 
 log = logging.getLogger("verdict")
 
+# M3 (25.12.2026): общая ленивая aiohttp-сессия — пул соединений и
+# SSL-контекст переиспользуются всеми служебными запросами (_ep_ready,
+# _ep_busy, _stream_chat) вместо новой сессии на каждый вызов.
+# Закрытие — close_llm_sessions() в хуке выхода (bot.main finally).
+_llm_session: aiohttp.ClientSession | None = None
+
+
+def _get_llm_session() -> aiohttp.ClientSession:
+    global _llm_session
+    if _llm_session is None or _llm_session.closed:
+        _llm_session = aiohttp.ClientSession()
+    return _llm_session
+
+
+async def close_llm_sessions() -> None:
+    """Закрыть общую сессию (хук выхода). Идемпотентно, не бросает."""
+    global _llm_session
+    if _llm_session is not None and not _llm_session.closed:
+        try:
+            await _llm_session.close()
+        except Exception:  # noqa: BLE001
+            pass
+    _llm_session = None
+
+
+class _shared_session:
+    """M3: async with-обёртка вокруг общей сессии — выход из блока НЕ
+    закрывает её (управляет close_llm_sessions)."""
+
+    async def __aenter__(self) -> aiohttp.ClientSession:
+        return _get_llm_session()
+
+    async def __aexit__(self, *exc) -> bool:
+        return False
+
 SYS_PROMPT = ("ты аналитик цен на маркетплейсах (Wildberries, Ozon, Авито, Яндекс Маркет), отвечай СТРОГО на русском "
               "языке, до 900 символов, без воды, давай конкретные рекомендации по цифрам. "
               "Пиши только по-русски: никаких иероглифов и вставок на других языках; латиницей — только "
@@ -170,11 +205,12 @@ async def _ep_ready(ep: dict) -> bool:
     if not url:
         return True
     try:
-        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=2.5)) as s:
-            async with s.get(url, headers={"Authorization": f"Bearer {ep.get('api_key', '')}"}) as r:
-                if r.status != 200:
-                    return False
-                data = await r.json()
+        s = _get_llm_session()
+        async with s.get(url, headers={"Authorization": f"Bearer {ep.get('api_key', '')}"},
+                         timeout=aiohttp.ClientTimeout(total=2.5)) as r:
+            if r.status != 200:
+                return False
+            data = await r.json()
         for m in (data.get("data") or []):
             if m.get("id") == ep.get("model"):
                 return ((m.get("status") or {}).get("value") == "loaded")
@@ -192,17 +228,18 @@ async def _ep_busy(ep: dict) -> bool:
     key = getattr(config, "SLOTS_API_KEY", "local")
     states: list[bool | None] = []
     try:
-        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=1.5)) as s:
-            for u in urls:
-                try:
-                    async with s.get(u, headers={"Authorization": f"Bearer {key}"}) as r:
-                        if r.status != 200:
-                            states.append(None)
-                            continue
-                        data = await r.json()
-                    states.append(any(bool(x.get("is_processing")) for x in data if isinstance(x, dict)))
-                except Exception:  # noqa: BLE001
-                    states.append(None)
+        s = _get_llm_session()
+        for u in urls:
+            try:
+                async with s.get(u, headers={"Authorization": f"Bearer {key}"},
+                                 timeout=aiohttp.ClientTimeout(total=1.5)) as r:
+                    if r.status != 200:
+                        states.append(None)
+                        continue
+                    data = await r.json()
+                states.append(any(bool(x.get("is_processing")) for x in data if isinstance(x, dict)))
+            except Exception:  # noqa: BLE001
+                states.append(None)
     except Exception:  # noqa: BLE001
         return False
     known = [x for x in states if x is not None]
@@ -271,7 +308,7 @@ async def _stream_chat(ep: dict, prompt: str, system_prompt: str = SYS_PROMPT,
     stall = float(first_wait) if first_wait else total
     name = ep.get("name") or "?"
     try:
-        async with aiohttp.ClientSession() as s:
+        async with _shared_session() as s:
             async with s.post(
                 url, json=body,
                 headers={"Authorization": f"Bearer {ep.get('api_key', '')}"},

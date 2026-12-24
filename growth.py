@@ -669,8 +669,9 @@ async def triage_pending(bot=None, limit: int = 50) -> dict:
                 cid = store.feedback_cluster_add_or_inc(
                     info["title"], info["category"], info["priority"],
                     sample=str(rec.get("text") or rec.get("verdict") or ""))
-                cl = next((c for c in store.feedback_cluster_list(100)
-                           if int(c["id"]) == int(cid)), None)
+                # M2 (25.12.2026): точечное чтение кластера вместо
+                # перечитывания списка (100 записей) на каждую запись.
+                cl = store.feedback_cluster_get(cid)
                 if cl and int(cl.get("priority", 3)) <= 2 and (
                         int(cl.get("count", 0)) >= 2
                         or int(cl.get("priority", 3)) == 1):

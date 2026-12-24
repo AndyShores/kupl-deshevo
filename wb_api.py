@@ -264,11 +264,18 @@ async def search(query: str, force: bool = False,
         if len(products) > 1:
             store.cache_set("search_cache", "query_hash", qh,
                             {"products": products})
-        # копим историю цен по товарам выдачи
+        # копим историю цен по товарам выдачи (M7, 25.12.2026: один
+        # executemany на всю пачку вместо N INSERT на каждый товар).
+        vals = []
         for p in products[:20]:
             try:
-                store.record_price(int(p["id"]), p.get("salePriceU"), None)
+                vals.append((int(p["id"]), p.get("salePriceU"), None))
             except (KeyError, TypeError, ValueError):
+                pass
+        if vals:
+            try:
+                store.record_prices_batch(vals)
+            except Exception:  # noqa: BLE001
                 pass
         # 23.12.2026: реальная выдача с текстом запроса — для /top и контента.
         try:

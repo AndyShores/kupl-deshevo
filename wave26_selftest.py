@@ -287,6 +287,199 @@ def _t_wavea_flush_requeue():
 
 _t_wavea_flush_requeue()
 
+# ================= Волна C2 (25.12.2026): efficiency MED M1-M11 ============
+
+# --- M1/M6: индексы через схему (CREATE INDEX IF NOT EXISTS) ---
+def _t_wavec2_indexes():
+    tmpdir = tempfile.mkdtemp(prefix="kupl_wavec2_idx_")
+    orig_db = config.DB_FILE
+    config.DB_FILE = Path(tmpdir) / "idx.db"
+    store.init_db()
+    try:
+        con = store.db()
+        try:
+            names = {str(r[0]) for r in con.execute(
+                "SELECT name FROM sqlite_master WHERE type='index'")}
+        finally:
+            con.close()
+        check("C2.M1: idx_cposts_status на content_posts(status)",
+              "idx_cposts_status" in names, sorted(names))
+        check("C2.M8: idx_feedback_status на feedback(status)",
+              "idx_feedback_status" in names)
+        check("C2.M6: idx_price_obs_pu покрывает price_u",
+              "idx_price_obs_pu" in names)
+    finally:
+        config.DB_FILE = orig_db
+
+
+_t_wavec2_indexes()
+
+# --- M9: tariff_watch_count — один UNION ALL == сумма старых 4 COUNT ---
+def _t_wavec2_m9():
+    tmpdir = tempfile.mkdtemp(prefix="kupl_wavec2_m9_")
+    orig_db = config.DB_FILE
+    config.DB_FILE = Path(tmpdir) / "m9.db"
+    store.init_db()
+    try:
+        uid = 42
+        con = store.db()
+        try:
+            now = 1000.0
+            for i in range(3):  # 3 wb-подписки
+                con.execute(
+                    "INSERT INTO watches(user_id, nm, base_price_u, "
+                    "created_ts, updated_ts) VALUES(?,?,?,?,?)",
+                    (uid, 100 + i, 5000, now, now))
+            con.execute(
+                "INSERT INTO ozon_watches(user_id, sku, base_price_u, "
+                "created_ts, updated_ts) VALUES(?,?,?,?,?)",
+                (uid, 7, 3000, now, now))
+            for i in range(2):  # 2 avito-подписки
+                con.execute(
+                    "INSERT INTO avito_watches(user_id, item_id, url, "
+                    "base_price_u, created_ts, updated_ts) VALUES(?,?,?,?,?,?)",
+                    (uid, 20 + i, "https://a/%d" % (20 + i), 1000, now, now))
+            con.commit()
+            # старая реализация: 4 отдельных COUNT
+            old_n = 0
+            for table in ("watches", "ozon_watches", "avito_watches",
+                          "yandex_watches"):
+                old_n += con.execute(
+                    "SELECT COUNT(*) FROM %s WHERE user_id=?" % table,
+                    (uid,)).fetchone()[0]
+        finally:
+            con.close()
+        new_n = store.tariff_watch_count(uid)
+        check("C2.M9: UNION ALL == сумма 4 COUNT (3+1+2+0=6)",
+              new_n == old_n == 6, (new_n, old_n))
+        check("C2.M9: чужой пользователь — 0",
+              store.tariff_watch_count(999) == 0)
+    finally:
+        config.DB_FILE = orig_db
+
+
+_t_wavec2_m9()
+
+# --- M11: settings_snapshot == per-key reads; кэш инвалидируется записью ---
+def _t_wavec2_m11():
+    tmpdir = tempfile.mkdtemp(prefix="kupl_wavec2_m11_")
+    orig_db = config.DB_FILE
+    config.DB_FILE = Path(tmpdir) / "m11.db"
+    store.init_db()
+    store._settings_cache.clear()
+    try:
+        import json as _json
+        import growth
+        store.setting_set("growth.report_enabled", False)
+        store.setting_set("admin.digest_hour", 5)
+        snap = growth.settings_snapshot()
+        # сверка ссылок напрямую с БД (не через кэшированный setting_get)
+        con = store.db()
+        try:
+            raw = con.execute(
+                "SELECT value_json FROM app_settings "
+                "WHERE key='growth.report_enabled'").fetchone()
+            expect_re = _json.loads(raw[0]) if raw else True
+            raw2 = con.execute(
+                "SELECT value_json FROM app_settings "
+                "WHERE key='admin.digest_hour'").fetchone()
+            expect_hr = _json.loads(raw2[0]) if raw2 else 9
+        finally:
+            con.close()
+        check("C2.M11: snapshot == per-key reads из БД",
+              snap["growth.report_enabled"] == expect_re
+              and snap["admin.digest_hour"] == expect_hr
+              and expect_re is False and expect_hr == 5,
+              (snap["growth.report_enabled"], snap["admin.digest_hour"],
+               expect_re, expect_hr))
+        check("C2.M11: значения попали в TTL-кэш",
+              "growth.report_enabled" in store._settings_cache)
+        # read-your-writes: setting_set инвалидирует кэш
+        store.setting_set("growth.report_enabled", True)
+        snap2 = growth.settings_snapshot()
+        check("C2.M11: setting_set инвалидирует кэш (read-your-writes)",
+              snap2["growth.report_enabled"] is True,
+              snap2["growth.report_enabled"])
+        store.setting_delete("admin.digest_hour")
+        check("C2.M11: setting_delete инвалидирует кэш",
+              "admin.digest_hour" not in store._settings_cache)
+    finally:
+        store._settings_cache.clear()
+        config.DB_FILE = orig_db
+
+
+_t_wavec2_m11()
+
+# --- M8: feedback_pending без COALESCE — NULL+'new' попадают, triaged нет ---
+def _t_wavec2_m8():
+    tmpdir = tempfile.mkdtemp(prefix="kupl_wavec2_m8_")
+    orig_db = config.DB_FILE
+    config.DB_FILE = Path(tmpdir) / "m8.db"
+    store.init_db()
+    try:
+        con = store.db()
+        try:
+            for ts, verdict, status in ((100.0, "v_null", None),
+                                        (101.0, "v_new", "new"),
+                                        (102.0, "v_triaged", "triaged")):
+                con.execute(
+                    "INSERT INTO feedback(ts, verdict, status) "
+                    "VALUES(?,?,?)", (ts, verdict, status))
+            con.commit()
+        finally:
+            con.close()
+        pend = store.feedback_pending(100)
+        got = {str(r.get("verdict")) for r in pend}
+        check("C2.M8: pending = NULL+new (индекс-friendly WHERE)",
+              got == {"v_null", "v_new"}, got)
+    finally:
+        config.DB_FILE = orig_db
+
+
+_t_wavec2_m8()
+
+# --- M3: общая aiohttp-сессия — без per-call создания ---
+def _t_wavec2_m3():
+    import warnings
+    import aiohttp
+    import verdict
+    verdict._llm_session = None
+    created: list = []
+    orig_cls = aiohttp.ClientSession
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", DeprecationWarning)
+
+        class CountingSession(orig_cls):
+            def __init__(self, *a, **k):
+                super().__init__(*a, **k)
+                created.append(self)
+
+    aiohttp.ClientSession = CountingSession
+
+    async def run():
+        ep = {"name": "t", "model": "m", "api_key": "",
+              "status_url": "http://127.0.0.1:1/v1/models",
+              "slots_urls": ["http://127.0.0.1:1/slots"]}
+        r1 = await verdict._ep_ready(ep)
+        r2 = await verdict._ep_ready(ep)
+        r3 = await verdict._ep_busy(ep)
+        await verdict.close_llm_sessions()
+        return r1, r2, r3
+
+    try:
+        r1, r2, r3 = asyncio.run(run())
+    finally:
+        aiohttp.ClientSession = orig_cls
+    check("C2.M3: _ep_ready×2+_ep_busy — ровно одна сессия (без per-call)",
+          len(created) == 1 and verdict._llm_session is None,
+          (len(created), r1, r2, r3))
+    check("C2.M3: close_llm_sessions идемпотентна",
+          asyncio.run(verdict.close_llm_sessions()) is None)
+
+
+_t_wavec2_m3()
+
 print("\nCHECKS=%d FAILS=%d" % (CHECKS, len(FAILS)))
 if FAILS:
     print("FAILED:", ", ".join(FAILS))

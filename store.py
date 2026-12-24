@@ -165,6 +165,8 @@ CREATE TABLE IF NOT EXISTS price_obs(
     ts REAL NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_price_obs ON price_obs(concept_key, platform, ts);
+-- 25.12.2026 (M6): покрывающий индекс с price_u — дедуп-выборки по цене.
+CREATE INDEX IF NOT EXISTS idx_price_obs_pu ON price_obs(concept_key, platform, price_u, ts);
 CREATE TABLE IF NOT EXISTS avito_links(
     item_id INTEGER PRIMARY KEY,
     url TEXT NOT NULL,
@@ -363,6 +365,8 @@ CREATE TABLE IF NOT EXISTS feedback(
     delta_pct REAL
 );
 CREATE INDEX IF NOT EXISTS idx_feedback_ts ON feedback(ts);
+-- idx_feedback_status создаётся в init_db после миграции колонки status
+-- (в базовой схеме feedback колонки status нет).
 CREATE TABLE IF NOT EXISTS day_stats(
     day INTEGER NOT NULL,
     metric TEXT NOT NULL,
@@ -429,6 +433,8 @@ CREATE TABLE IF NOT EXISTS content_posts(
     published_ts REAL,
     error TEXT NOT NULL DEFAULT ''
 );
+-- 25.12.2026 (M1): горячий WHERE/GROUP BY по status (панель, RSS, дайджест).
+CREATE INDEX IF NOT EXISTS idx_cposts_status ON content_posts(status);
 CREATE TABLE IF NOT EXISTS content_deliveries(
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     post_id INTEGER NOT NULL,
@@ -619,6 +625,10 @@ def init_db() -> None:
                 if _col not in cols:
                     con.execute("ALTER TABLE feedback ADD COLUMN %s %s"
                                 % (_col, _ddl))
+            # 25.12.2026 (M8): индекс по status — feedback_pending без
+            # COALESCE (индекс-friendly WHERE). После добавления колонки.
+            con.execute("CREATE INDEX IF NOT EXISTS idx_feedback_status "
+                        "ON feedback(status)")
         con.commit()
     finally:
         con.close()
@@ -922,6 +932,25 @@ def record_price(nm: int, price_u: int | None, min_price_u: int | None) -> None:
         con.close()
 
 
+def record_prices_batch(rows: list | tuple) -> int:
+    """Пакетная запись истории цен (M7, 25.12.2026): [(nm, price_u,
+    min_price_u), ...] → один executemany вместо N INSERT на каждый товар
+    выдачи поиска. Возвращает число вставок."""
+    now = time.time()
+    vals = [(int(nm), now, pu, mpu) for nm, pu, mpu in rows if (pu or mpu)]
+    if not vals:
+        return 0
+    con = db()
+    try:
+        con.executemany(
+            "INSERT INTO price_history(nm, ts, price_u, min_price_u) "
+            "VALUES(?,?,?,?)", vals)
+        con.commit()
+        return len(vals)
+    finally:
+        con.close()
+
+
 def last_own_prices(nm: int, limit: int = 20) -> list[tuple[float, int | None, int | None]]:
     """Последние записи своей истории по артикулу: [(ts, price_u, min_price_u)] (свежие первыми)."""
     con = db()
@@ -984,19 +1013,21 @@ def record_price_obs(concept_key: str, platform: str,
     added = 0
     con = db()
     try:
-        for v in vals:
-            row = con.execute(
-                "SELECT 1 FROM price_obs WHERE concept_key=? AND platform=? "
-                "AND price_u=? AND ts>=? LIMIT 1",
-                (concept_key, platform, v, day_ago)).fetchone()
-            if row:
-                continue
-            con.execute(
+        # M6 (25.12.2026): один SELECT по (concept_key, platform, ts>=day_ago)
+        # + множество существующих цен, затем executemany пачкой — вместо
+        # SELECT+INSERT на каждую цену (N+1 на оффер).
+        rows = con.execute(
+            "SELECT price_u FROM price_obs WHERE concept_key=? AND platform=? "
+            "AND ts>=?", (concept_key, platform, day_ago)).fetchall()
+        existing = {int(r[0]) for r in rows}
+        batch = [(concept_key, platform, v, now)
+                 for v in vals if v not in existing]
+        if batch:
+            con.executemany(
                 "INSERT INTO price_obs(concept_key, platform, price_u, ts) "
-                "VALUES(?,?,?,?)",
-                (concept_key, platform, v, now))
-            added += 1
-        con.commit()
+                "VALUES(?,?,?,?)", batch)
+            con.commit()
+            added = len(batch)
     finally:
         con.close()
     return added
@@ -1399,18 +1430,19 @@ def tariff_limit(user_id: int) -> int:
 
 
 def tariff_watch_count(user_id: int) -> int:
-    """Сколько всего отслеживаний у пользователя (все площадки вместе)."""
+    """Сколько всего отслеживаний у пользователя (все площадки вместе).
+    M9 (25.12.2026): один UNION ALL-запрос вместо четырёх COUNT под lock."""
     con = db()
     try:
-        n = 0
-        for table in ("watches", "ozon_watches", "avito_watches",
-                      "yandex_watches"):
-            n += con.execute(
-                f"SELECT COUNT(*) FROM {table} WHERE user_id=?",
-                (user_id,)).fetchone()[0]
+        rows = con.execute(
+            "SELECT COUNT(*) FROM watches WHERE user_id=? "
+            "UNION ALL SELECT COUNT(*) FROM ozon_watches WHERE user_id=? "
+            "UNION ALL SELECT COUNT(*) FROM avito_watches WHERE user_id=? "
+            "UNION ALL SELECT COUNT(*) FROM yandex_watches WHERE user_id=?",
+            (user_id, user_id, user_id, user_id)).fetchall()
+        return sum(int(r[0] or 0) for r in rows)
     finally:
         con.close()
-    return n
 
 
 def tariff_can_watch(user_id: int) -> tuple[int, int | None]:
@@ -2550,28 +2582,46 @@ def retention_stats(days: int = 30) -> dict:
 
 # ---------------- настройки времени выполнения (веб-панель) ----------------
 
+# M11 (25.12.2026): короткий TTL-кэш setting_get — снапшоты настроек (~25
+# setting_get на каждый вызов) читают из памяти; инвалидация в setting_set/
+# setting_delete сохраняет read-your-writes. TTL — страховка от внешних
+# правок БД в обход store.
+_settings_cache: dict[str, tuple[float, object]] = {}
+_SETTINGS_CACHE_TTL = 30.0
+_MISSING = object()  # ключ отсутствует в БД (кэшируем, чтобы не переспрашивать)
+
+
 def setting_get(key: str, default=None):
     """Значение настройки из app_settings (JSON) или default."""
+    key = str(key)
+    now = time.time()
+    hit = _settings_cache.get(key)
+    if hit is not None and now - hit[0] < _SETTINGS_CACHE_TTL:
+        return default if hit[1] is _MISSING else hit[1]
     try:
         con = db()
         try:
             row = con.execute(
                 "SELECT value_json FROM app_settings WHERE key=?",
-                (str(key),)).fetchone()
+                (key,)).fetchone()
         finally:
             con.close()
     except Exception:  # noqa: BLE001
         return default
-    if not row:
+    if row is None:
+        _settings_cache[key] = (now, _MISSING)
         return default
     try:
-        return json.loads(row[0])
+        value = json.loads(row[0])
     except (TypeError, ValueError):
         return default
+    _settings_cache[key] = (now, value)
+    return value
 
 
 def setting_set(key: str, value) -> None:
     """Сохранить настройку (JSON-сериализуемое значение)."""
+    _settings_cache.pop(str(key), None)  # M11: инвалидация кэша
     con = db()
     try:
         con.execute(
@@ -2585,6 +2635,7 @@ def setting_set(key: str, value) -> None:
 
 
 def setting_delete(key: str) -> None:
+    _settings_cache.pop(str(key), None)  # M11: инвалидация кэша
     con = db()
     try:
         con.execute("DELETE FROM app_settings WHERE key=?", (str(key),))
@@ -2649,18 +2700,21 @@ def analytics_overview(days: int = 30) -> dict:
     caches = {}
     con = db()
     try:
-        totals["events_all"] = _count(con, "events")
+        # M10 (25.12.2026): 4 COUNT-запросов по events → один агрегирующий
+        # (COUNT(*) / COUNT(DISTINCT) / CASE-суммы по окну).
         try:
-            totals["users_all"] = int(con.execute(
-                "SELECT COUNT(DISTINCT user_id) FROM events "
-                "WHERE user_id IS NOT NULL").fetchone()[0] or 0)
+            r = con.execute(
+                "SELECT COUNT(*), COUNT(DISTINCT user_id), "
+                "SUM(CASE WHEN ts>=? THEN 1 ELSE 0 END), "
+                "COUNT(DISTINCT CASE WHEN ts>=? THEN user_id END) "
+                "FROM events", (since, since)).fetchone()
+            totals["events_all"] = int(r[0] or 0)
+            totals["users_all"] = int(r[1] or 0)
+            totals["events"] = int(r[2] or 0)
+            totals["users"] = int(r[3] or 0)
         except Exception:  # noqa: BLE001
-            totals["users_all"] = 0
-        totals["events"] = int(con.execute(
-            "SELECT COUNT(*) FROM events WHERE ts>=?", (since,)).fetchone()[0] or 0)
-        totals["users"] = int(con.execute(
-            "SELECT COUNT(DISTINCT user_id) FROM events "
-            "WHERE ts>=? AND user_id IS NOT NULL", (since,)).fetchone()[0] or 0)
+            totals["events_all"] = totals["users_all"] = 0
+            totals["events"] = totals["users"] = 0
         per_day = {}
         for d, cnt, usr in con.execute(
                 "SELECT (ts+10800)/86400 AS d, COUNT(*), "
@@ -2693,15 +2747,24 @@ def analytics_overview(days: int = 30) -> dict:
         recent = [[int(r[0]), r[1], r[2], r[3], r[4]] for r in con.execute(
             "SELECT ts, user_id, event, platform, method FROM events "
             "ORDER BY id DESC LIMIT 40").fetchall()]
-        for p, table in (("wb", "watches"), ("ozon", "ozon_watches"),
-                         ("avito", "avito_watches"), ("yandex", "yandex_watches")):
-            try:
-                n, u = con.execute(
-                    "SELECT COUNT(*), COUNT(DISTINCT user_id) FROM %s" % table
-                ).fetchone()
-            except Exception:  # noqa: BLE001
-                n, u = 0, 0
-            watchers[p] = {"count": int(n or 0), "users": int(u or 0)}
+        # M10: 4 COUNT по watch-таблицам → один UNION ALL-запрос.
+        watch_map: dict = {}
+        try:
+            rows = con.execute(
+                "SELECT 'wb', COUNT(*), COUNT(DISTINCT user_id) FROM watches "
+                "UNION ALL SELECT 'ozon', COUNT(*), COUNT(DISTINCT user_id) "
+                "FROM ozon_watches "
+                "UNION ALL SELECT 'avito', COUNT(*), COUNT(DISTINCT user_id) "
+                "FROM avito_watches "
+                "UNION ALL SELECT 'yandex', COUNT(*), COUNT(DISTINCT user_id) "
+                "FROM yandex_watches").fetchall()
+            watch_map = {str(x[0]): (int(x[1] or 0), int(x[2] or 0))
+                         for x in rows}
+        except Exception:  # noqa: BLE001
+            watch_map = {}
+        for p in ("wb", "ozon", "avito", "yandex"):
+            n, u = watch_map.get(p, (0, 0))
+            watchers[p] = {"count": n, "users": u}
         try:
             act = con.execute(
                 "SELECT plan, COUNT(*), COALESCE(SUM(stars),0) FROM tariffs "
@@ -2735,14 +2798,23 @@ def analytics_overview(days: int = 30) -> dict:
                "labels_by_src": {k: int(v) for k, v in labels.items()},
                "price_obs": int(obs or 0),
                "price_concepts": int(concepts or 0)}
-        caches = {t: _count(con, t) for t in (
-            "card_cache", "search_cache", "dup_cache", "ozon_card_cache",
-            "ozon_search_cache", "avito_item_cache", "avito_search_cache",
-            "yandex_item_cache", "yandex_search_cache", "reviews_cache",
-            "offers_cache")}
+        # M10: 11 COUNT по кэш-таблицам → один UNION ALL-запрос.
+        _cache_tables = ("card_cache", "search_cache", "dup_cache",
+                         "ozon_card_cache", "ozon_search_cache",
+                         "avito_item_cache", "avito_search_cache",
+                         "yandex_item_cache", "yandex_search_cache",
+                         "reviews_cache", "offers_cache")
+        caches = {t: 0 for t in _cache_tables}
+        try:
+            rows = con.execute(" UNION ALL ".join(
+                "SELECT '%s', COUNT(*) FROM %s" % (t, t)
+                for t in _cache_tables)).fetchall()
+            for t, c in rows:
+                caches[str(t)] = int(c or 0)
+        except Exception:  # noqa: BLE001
+            pass
         # P1/P2: виральность, экономия, фидбек, A/B, дневные агрегаты.
-        viral = {"shares": _count(con, "shares"),
-                 "sharers": 0, "referrals": 0, "rewarded": 0,
+        viral = {"shares": 0, "sharers": 0, "referrals": 0, "rewarded": 0,
                  "ref_starts": int(by_event.get("ref_start", 0)),
                  "ref_bonus": int(by_event.get("ref_bonus", 0)),
                  "share_visits": int(by_event.get("share_visit", 0)),
@@ -2750,16 +2822,20 @@ def analytics_overview(days: int = 30) -> dict:
                  "k_factor": 0.0,
                  "invites": 0, "invites_ok": 0}
         try:
-            viral["sharers"] = int(con.execute(
-                "SELECT COUNT(DISTINCT user_id) FROM shares").fetchone()[0] or 0)
-            r = con.execute(
-                "SELECT COUNT(*), COALESCE(SUM(rewarded),0) FROM referrals"
+            # M10: 2 COUNT по shares → один запрос.
+            n_sh, sharers = con.execute(
+                "SELECT COUNT(*), COUNT(DISTINCT user_id) FROM shares"
             ).fetchone()
-            viral["referrals"], viral["rewarded"] = int(r[0] or 0), int(r[1] or 0)
-            r = con.execute(
-                "SELECT COALESCE(SUM(invites),0), COALESCE(SUM(invites_ok),0) "
-                "FROM user_stats").fetchone()
-            viral["invites"], viral["invites_ok"] = int(r[0] or 0), int(r[1] or 0)
+            viral["shares"], viral["sharers"] = int(n_sh or 0), int(sharers or 0)
+            # M10: referrals + user_stats-приглашения → один UNION ALL.
+            rows = con.execute(
+                "SELECT 'ref', COUNT(*), COALESCE(SUM(rewarded),0) "
+                "FROM referrals "
+                "UNION ALL SELECT 'us', COALESCE(SUM(invites),0), "
+                "COALESCE(SUM(invites_ok),0) FROM user_stats").fetchall()
+            m = {str(x[0]): (int(x[1] or 0), int(x[2] or 0)) for x in rows}
+            viral["referrals"], viral["rewarded"] = m.get("ref", (0, 0))
+            viral["invites"], viral["invites_ok"] = m.get("us", (0, 0))
             users_n = int(totals.get("users") or 0)
             if users_n > 0:
                 viral["k_factor"] = round(viral["referrals"] / float(users_n),
@@ -3138,9 +3214,12 @@ def feedback_update(fid: int, **fields) -> bool:
 def feedback_pending(limit: int = 100) -> list[dict]:
     con = db()
     try:
+        # M8 (25.12.2026): без COALESCE(status,'new') — индекс idx_feedback_status
+        # используется; семантика та же (NULL трактуется как 'new').
         rows = con.execute(
             "SELECT " + _FEEDBACK_COLS + " FROM feedback "
-            "WHERE COALESCE(status,'new')='new' ORDER BY ts ASC LIMIT ?",
+            "WHERE status IS NULL OR status='new' "
+            "ORDER BY ts ASC LIMIT ?",
             (max(1, min(500, int(limit or 100))),)).fetchall()
     finally:
         con.close()
@@ -3184,6 +3263,20 @@ def feedback_cluster_add_or_inc(title: str, category: str = "other",
         return int(cur.lastrowid)
     finally:
         con.close()
+
+
+def feedback_cluster_get(cluster_id: int) -> dict | None:
+    """Одна кластер-запись по id (M2, 25.12.2026): точечное чтение вместо
+    перечитывания списка кластеров на каждую запись триажа."""
+    con = db()
+    try:
+        row = con.execute(
+            "SELECT id, ts, updated_ts, title, category, priority, count, "
+            "status, sample_json FROM feedback_clusters WHERE id=?",
+            (int(cluster_id),)).fetchone()
+    finally:
+        con.close()
+    return _cluster_row(row) if row else None
 
 
 def feedback_cluster_list(limit: int = 100) -> list[dict]:

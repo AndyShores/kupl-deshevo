@@ -5183,6 +5183,11 @@ async def main() -> None:
                 await web_runner.cleanup()
             except Exception:  # noqa: BLE001
                 pass
+        # M3 (25.12.2026): закрыть общую LLM-сессию aiohttp на выходе.
+        try:
+            await verdict.close_llm_sessions()
+        except Exception:  # noqa: BLE001
+            pass
 
 
 if __name__ == "__main__":

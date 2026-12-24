@@ -242,11 +242,21 @@ def _stored_scalars() -> dict:
     return out
 
 
+_ALIASES = dict(getattr(config, "LLM_PROVIDER_ALIASES", {}) or {})
+
+
+def _norm_name(name: str) -> str:
+    """Старое имя провайдера (scout) → актуальное (tesla4070)."""
+    n = str(name or "")
+    return _ALIASES.get(n, n)
+
+
 def _stored_providers() -> dict:
     out = {}
     for k, v in store.settings_prefix("p.").items():
         if isinstance(v, dict):
-            out[k[2:]] = v
+            n = _norm_name(k[2:])
+            out.setdefault(n, v)
     return out
 
 
@@ -275,7 +285,8 @@ def apply_overrides() -> None:
     config.LLM_ENDPOINTS = eps
     stored_chain = store.setting_get("chain", None)
     if isinstance(stored_chain, list):
-        chain = [n for n in stored_chain if isinstance(n, str) and n in eps]
+        chain = [_norm_name(n) for n in stored_chain
+                 if isinstance(n, str) and _norm_name(n) in eps]
         if not chain:
             chain = [n for n in _BUILTIN_CHAIN if n in eps] or \
                     [n for n in eps if eps[n].get("api_key")]
@@ -383,6 +394,7 @@ def reset_scalars(names: list | None = None) -> tuple[bool, str]:
 
 def update_provider(name: str, fields: dict) -> tuple[bool, str]:
     """Изменить провайдера (встроенного или добавленного)."""
+    name = _norm_name(name)
     if not isinstance(name, str) or not _NAME_RE.match(name):
         return False, "имя провайдера: латиница/цифры, 2–32 символа"
     if not isinstance(fields, dict):
@@ -453,6 +465,7 @@ def add_provider(fields: dict) -> tuple[bool, str]:
 
 def delete_provider(name: str) -> tuple[bool, str]:
     """Удалить добавленного провайдера (встроенные можно только отключить)."""
+    name = _norm_name(name)
     if name in _BUILTIN:
         return False, "встроенного провайдера нельзя удалить — только отключить"
     eps = getattr(config, "LLM_ENDPOINTS", {}) or {}
@@ -472,7 +485,7 @@ def set_chain(chain: list) -> tuple[bool, str]:
         return False, "chain: ожидается список имён"
     out = []
     for n in chain:
-        n = str(n).strip()
+        n = _norm_name(str(n).strip())
         if n not in eps:
             return False, "неизвестный провайдер: %s" % n
         if n not in out:
@@ -486,6 +499,7 @@ def set_chain(chain: list) -> tuple[bool, str]:
 
 def reset_provider(name: str) -> tuple[bool, str]:
     """Вернуть встроенному провайдеру значения из .env."""
+    name = _norm_name(name)
     if name not in _BUILTIN:
         return delete_provider(name)
     store.setting_delete("p." + name)

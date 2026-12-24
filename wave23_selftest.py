@@ -249,16 +249,16 @@ try:
           and OLD_MARK not in card_text and SHORT_URL in kb_urls,
           ([t[:80] for t, _, _ in msg.sent], card_text[-200:], kb_urls))
 
-    # ---------------- Y8: эндпоинты LLM (scout .77, tesla .74) ----------
+    # ---------------- Y8: эндпоинты LLM (tesla4070 .77, tesla .74) -------
     ep = config.LLM_ENDPOINTS
-    check("Y8 scout → .77 (2 слота 8097/8098, busy_when=all), tesla → .74",
-          ep["scout"]["base_url"].startswith("http://192.168.1.77:8081")
-          and ep["scout"]["busy_when"] == "all"
-          and len(ep["scout"]["slots_urls"]) == 2
-          and all("192.168.1.77:809" in u for u in ep["scout"]["slots_urls"])
+    check("Y8 tesla4070 → .77 (2 слота 8097/8098, busy_when=all), tesla → .74",
+          ep["tesla4070"]["base_url"].startswith("http://192.168.1.77:8081")
+          and ep["tesla4070"]["busy_when"] == "all"
+          and len(ep["tesla4070"]["slots_urls"]) == 2
+          and all("192.168.1.77:809" in u for u in ep["tesla4070"]["slots_urls"])
           and ep["tesla"]["base_url"].startswith("http://192.168.1.74:8081"),
-          (ep["scout"]["base_url"], ep["scout"]["slots_urls"],
-           ep["scout"]["busy_when"], ep["tesla"]["base_url"]))
+          (ep["tesla4070"]["base_url"], ep["tesla4070"]["slots_urls"],
+           ep["tesla4070"]["busy_when"], ep["tesla"]["base_url"]))
 
 finally:
     ym_partner._get = orig_get

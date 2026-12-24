@@ -29,15 +29,16 @@ def check(name, got, want):
     print("%-4s %s (got=%r want=%r)" % ("OK" if ok else "FAIL", name, got, want))
 
 
-# --- 17.12.2026: цепочка LLM fevm -> scout -> tesla ---
-check("LLM: цепочка по умолчанию fevm,scout,tesla",
-      config.LLM_CHAIN, ["fevm", "scout", "tesla"])
-check("LLM: endpoint fevm ведёт на qwen3.8",
-      config.LLM_ENDPOINTS["fevm"]["model"].startswith("qwen3.8"), True)
-# 23.12.2026 (вечер): старый алиас qwen4-bel-scout на .77 удалён (404) —
-# оба роутера 8081 (.77 и .74) отдают qwen4-bel-iq3.
-check("LLM: scout/tesla — алиасы роутера 8081",
-      (config.LLM_ENDPOINTS["scout"]["model"], config.LLM_ENDPOINTS["tesla"]["model"]),
+# --- 24.12.2026: цепочка LLM tesla -> tesla4070 -> fevm ---
+check("LLM: цепочка по умолчанию tesla,tesla4070,fevm",
+      config.LLM_CHAIN, ["tesla", "tesla4070", "fevm"])
+check("LLM: endpoint fevm ведёт на Qwen4-35B-A3B",
+      config.LLM_ENDPOINTS["fevm"]["model"],
+      "qwen4-35b-a3b-uncensored-ud-q4-k-xl")
+# 24.12.2026: .77 — провайдер tesla4070 (бывшее имя scout); старый алиас
+# qwen4-bel-scout удалён (404), оба роутера 8081 (.77 и .74) отдают qwen4-bel-iq3.
+check("LLM: tesla4070/tesla — алиасы роутера 8081",
+      (config.LLM_ENDPOINTS["tesla4070"]["model"], config.LLM_ENDPOINTS["tesla"]["model"]),
       ("qwen4-bel-iq3", "qwen4-bel-iq3"))
 check("LLM: fevm-проверка включена и просит убрать иероглифы",
       ("иероглифы" in verdict.REVIEW_SYS_PROMPT), True)

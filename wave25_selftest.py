@@ -406,6 +406,19 @@ try:
             check("W1 POST публикации поста",
                   r.status == 200 and j.get("ok") is True
                   and webadmin._BOT.sent, j)
+            r = await client.get("/api/growth?days=30")
+            gj = await r.json()
+            pubp = [p for p in gj.get("posts", [])
+                    if p.get("id") == npid][0]
+            check("W1 рост: у поста указан канал и время публикации",
+                  pubp.get("channel") == "-100777"
+                  and pubp.get("status") == "published"
+                  and bool(pubp.get("published_ts")), pubp)
+            r = await client.get("/growth")
+            gtxt = await r.text()
+            check("W1 рост: таблица показывает, куда пошёл контент",
+                  "Куда отправлен" in gtxt and "Telegram: " in gtxt
+                  and "RSS/сайт" in gtxt and "не отправлен" in gtxt, True)
             r = await client.post("/api/growth/report/send", json={})
             j = await r.json()
             check("W1 POST отчёта админу",

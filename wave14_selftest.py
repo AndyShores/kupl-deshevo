@@ -252,7 +252,7 @@ async def run():
         # --- переопределения переживают перезапуск ---
         r = await client.post("/api/settings", json={
             "scalars": {"LLM_TOTAL_TIMEOUT": "77"}})
-        r = await client.post("/api/providers/scout", json={"model": "scout-x"})
+        r = await client.post("/api/providers/tesla4070", json={"model": "4070-x"})
         check("подготовка к рестарту 200", r.status, 200)
         config.LLM_TOTAL_TIMEOUT = 150.0
         config.LLM_ENDPOINTS = copy.deepcopy(def_eps)
@@ -260,7 +260,7 @@ async def run():
         rtsettings.apply_overrides()
         check("рестарт: скаляр восстановлен", config.LLM_TOTAL_TIMEOUT, 77.0)
         check("рестарт: провайдер восстановлен",
-              config.LLM_ENDPOINTS["scout"]["model"], "scout-x")
+              config.LLM_ENDPOINTS["tesla4070"]["model"], "4070-x")
         check("рестарт: цепочка на месте", config.LLM_CHAIN, def_chain)
 
         # --- статус провайдеров (мок: без сети → просто 200 и структура) ---

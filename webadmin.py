@@ -6,7 +6,7 @@ WEBADMIN_HOST:WEBADMIN_PORT (по умолчанию 0.0.0.0:8099). Возмож
   • аналитика: пользователи, события по дням/типам, площадки, воронка,
     города, подписки, тарифы, платежи, семантический слой, кеши, доход;
   • очередь моделей LLM: порядок провайдеров, таймауты, review;
-  • провайдеры LLM: fevm/scout/tesla и добавленные вручную (модель, адрес,
+  • провайдеры LLM: tesla/tesla4070/fevm и добавленные вручную (модель, адрес,
     ключ, effort, приоритет/занятость, поля статуса) + живая проверка;
   • настройки семантики и поведения бота (сохраняются в БД, применяются
     без перезапуска — rtsettings.py);
@@ -477,9 +477,21 @@ async function loadGrowth(){
         <button class="btn sm" onclick="taskAct(${t.id},'done')">Готово</button>
         <button class="btn sm red" onclick="taskAct(${t.id},'rejected')">Отклонить</button></td></tr>`).join('')||'<tr><td colspan="4" class="mut">Задач нет</td></tr>';
     const cst=G.content||{};
-    document.getElementById('gcontent').textContent='Черновики: '+(cst.draft||0)+' · опубликовано: '+(cst.published||0)+' · ошибки: '+(cst.error||0)+' · канал: '+(G.settings['content.channel_id']||'не задан');
-    document.getElementById('gposts').innerHTML='<tr><th>#</th><th>Заголовок</th><th>Статус</th><th>Дата</th><th>Действие</th></tr>'+
-      (G.posts||[]).map(p=>`<tr><td>${p.id}</td><td title="${esc((p.text||'').slice(0,400))}">${esc(p.title)}</td><td><span class="badge">${esc(p.status)}</span>${p.error?' <span class="mut">'+esc(p.error.slice(0,50))+'</span>':''}</td><td>${fmtTs(p.ts)}</td><td>${p.status!=='published'?`<button class="btn sm ok" onclick="pubPost(${p.id})">Опубликовать</button>`:''}</td></tr>`).join('')||'<tr><td colspan="5" class="mut">Постов нет — нажмите «Сгенерировать пост»</td></tr>';
+    const chName=G.settings['content.channel_id']||'';
+    const hrs=(G.settings['content.hours']||[]).map(h=>String(h).padStart(2,'0')+':00').join(', ')||'—';
+    document.getElementById('gcontent').innerHTML=
+      'Telegram-канал: <b>'+esc(chName||'не задан')+'</b> · автопостинг: '+(G.settings['content.enabled']?'вкл':'выкл')+
+      ' · слоты: '+esc(hrs)+' · <span class="mut">RSS, сайт /post и sitemap получают только опубликованные посты; другие соцсети не подключены</span><br>'+
+      'Черновики: '+(cst.draft||0)+' · опубликовано: '+(cst.published||0)+' · ошибки: '+(cst.error||0);
+    const gdest=p=>{
+      const st=p.status||'draft';
+      const target=p.channel||chName||'канал не задан';
+      if(st==='published') return '<span class="badge ok">Telegram: '+esc(target)+'</span> <span class="badge ok">RSS/сайт</span>';
+      if(st==='error') return '<span class="badge bad">Telegram: '+esc(target)+' — ошибка</span> <span class="badge warn">не отправлен</span><div class="mut">'+esc((p.error||'').slice(0,140))+'</div>';
+      return '<span class="badge warn">не отправлен</span> <span class="mut">черновик: ни в Telegram, ни в RSS/сайт</span>';
+    };
+    document.getElementById('gposts').innerHTML='<tr><th>#</th><th>Заголовок</th><th>Куда отправлен</th><th>Статус</th><th>Создан</th><th>Опубликован</th><th>Действие</th></tr>'+
+      (G.posts||[]).map(p=>`<tr><td>${p.id}</td><td title="${esc((p.text||'').slice(0,400))}">${esc(p.title)}</td><td>${gdest(p)}</td><td><span class="badge">${esc(p.status)}</span></td><td>${fmtTs(p.ts)}</td><td>${p.published_ts?fmtTs(p.published_ts):'—'}</td><td>${p.status!=='published'?`<button class="btn sm ok" onclick="pubPost(${p.id})">Опубликовать</button>`:`<a class="btn sm gray" href="/post/${p.id}" target="_blank">Открыть</a>`}</td></tr>`).join('')||'<tr><td colspan="7" class="mut">Постов нет — нажмите «Сгенерировать пост»</td></tr>';
     document.getElementById('gexp').innerHTML='<tr><th>Код</th><th>Название</th><th>Метрика</th><th>Статус</th><th>Победитель</th></tr>'+
       (G.experiments||[]).map(e=>`<tr><td class="mono">${esc(e.code)}</td><td>${esc(e.name)}</td><td>${esc(e.metric)}</td><td>${esc(e.status)}</td><td>${esc(e.winner)}</td></tr>`).join('')||'<tr><td colspan="5" class="mut">Экспериментов пока нет</td></tr>';
     const s=G.settings;
@@ -703,7 +715,7 @@ _PROV_BODY = r"""
     <h2>Свободный статус провайдеров</h2>
     <button class="btn sm" onclick="loadStatus()">Проверить сейчас</button>
   </div>
-  <div id="status" class="mut">нажмите «Проверить сейчас» (опрос fevm /slots роутера)</div>
+  <div id="status" class="mut">нажмите «Проверить сейчас» (опрос status_url и /slots провайдеров)</div>
 </div>
 <div class="grid g2">
   <div class="card"><h2>Очередь моделей (порядок опроса)</h2>

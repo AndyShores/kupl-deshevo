@@ -220,18 +220,19 @@ SEARCH_BUDGET_TOP_RATIO = float(os.getenv("SEARCH_BUDGET_TOP_RATIO", "1.0333"))
 SEARCH_BUDGET_FLOOR_MIN_CAP = int(os.getenv("SEARCH_BUDGET_FLOOR_MIN_CAP", "1000"))
 
 # --- LLM (OpenAI-совместимая, прямой HTTP без прокси) ---
-# 17.12.2026 (владелец): цепочка моделей бота — сначала fevm2 (Qwen3.8-Flash-Next),
-# если занята — scout (Qwen4-35B-A3B на RTX 4070), если занята — tesla (V100×2,
-# qwen4-bel-iq3), и так по кругу до общего дедлайна. Ответы qwen4 по возможности
-# проверяет и правит fevm. Всё переопределяется через .env.
+# 24.12.2026 (владелец): локальные провайдеры бота = текущая конфигурация:
+#   tesla     — .74, пара V100 (слоты 8095/8096), роутер 8081, qwen4-bel-iq3;
+#   tesla4070 — .77, 2× RTX 4070 (слоты 8097/8098), роутер 8081, qwen4-bel-iq3
+#               (бывшее имя scout; старый алиас qwen4-bel-scout удалён — 404);
+#   fevm      — .150:8080, Qwen4-35B-A3B UD-Q4_K_XL (резидентная с 21.12.2026),
+#               1 слот; берётся, когда заняты все 4 GPU-слота.
+# Порядок по умолчанию: tesla → tesla4070 → fevm. Всё переопределяется .env.
 LLM_BASE_URL = os.getenv("LLM_BASE_URL", "http://192.168.1.74:8081/v1")
-# 23.12.2026 (вечер, владелец): алиас на .77 тоже qwen4-bel-iq3 (старый
-# qwen4-bel-scout удалён — 404). На .74 и .77 одна модель, разные base_url.
 LLM_MODEL = os.getenv("LLM_MODEL", "qwen4-bel-iq3")
-# 23.12.2026 (владелец): скауты переехали на .77 (2× RTX 4070, роутер 8081,
-# bel-slot-gate 18001, слоты 8097/8098), на .74 остались только V100 (tesla:
-# qwen4-bel-iq3). Отдельный base_url для scout, иначе .74-роутер не тот пул.
-SCOUT_BASE_URL = os.getenv("SCOUT_BASE_URL", "http://192.168.1.77:8081/v1")
+# .77 (2× RTX 4070): имя провайдера tesla4070; старые env SCOUT_* — fallback.
+TESLA4070_BASE_URL = os.getenv(
+    "TESLA4070_BASE_URL",
+    os.getenv("SCOUT_BASE_URL", "http://192.168.1.77:8081/v1"))
 GPT_API_KEY = os.getenv("GPT_API_KEY", "")
 LLM_TIMEOUT = float(os.getenv("LLM_TIMEOUT", "120"))
 # Общий дедлайн цепочки (секунды): после него — шаблонный фолбэк.
@@ -246,25 +247,32 @@ LLM_FEVM_COOLDOWN = float(os.getenv("LLM_FEVM_COOLDOWN", "25"))
 # без reasoning-токенов), "low"/"high" и т.п. Пустая строка — не передавать.
 LLM_REASONING_EFFORT = os.getenv("LLM_REASONING_EFFORT", "off")
 
-# fevm2 (Qwen3.8-Flash-Next, 192.168.1.150:8080): ключ отдельный от роутера 8081.
+# fevm (192.168.1.150:8080): ключ отдельный от роутера 8081; дефолтная
+# резидентная модель с 21.12.2026 — Qwen4-35B-A3B UD-Q4_K_XL (+MTP).
 FEVM_BASE_URL = os.getenv("FEVM_BASE_URL", "http://192.168.1.150:8080/v1")
-FEVM_MODEL = os.getenv("FEVM_MODEL", "qwen3.8-flash-next-ud-q4-k-xl-mtp")
+FEVM_MODEL = os.getenv("FEVM_MODEL", "qwen4-35b-a3b-uncensored-ud-q4-k-xl")
 FEVM_API_KEY = os.getenv("FEVM_API_KEY", "")
 FEVM_REASONING_EFFORT = os.getenv("FEVM_REASONING_EFFORT", "off")
 FEVM_MODELS_URL = os.getenv("FEVM_MODELS_URL",
                             FEVM_BASE_URL.rstrip("/") + "/models")
 
 # tesla (.74, роутер 8081): пара V100 (8095/8096).
-# scout (.77, роутер 8081): 2× RTX 4070 (8097/8098), занятость — по обоим слотам.
+# tesla4070 (.77, роутер 8081): 2× RTX 4070 (8097/8098), занятость — по обоим слотам.
 TESLA_MODEL = os.getenv("TESLA_MODEL", "qwen4-bel-iq3")
 TESLA_REASONING_EFFORT = os.getenv("TESLA_REASONING_EFFORT", "off")
-SCOUT_SLOTS_URLS = [u.strip() for u in os.getenv(
-    "SCOUT_SLOTS_URLS",
-    "http://192.168.1.77:8097/slots,http://192.168.1.77:8098/slots"
+TESLA4070_MODEL = os.getenv("TESLA4070_MODEL", LLM_MODEL)
+TESLA4070_REASONING_EFFORT = os.getenv(
+    "TESLA4070_REASONING_EFFORT",
+    os.getenv("LLM_REASONING_EFFORT", "off"))
+TESLA4070_SLOTS_URLS = [u.strip() for u in os.getenv(
+    "TESLA4070_SLOTS_URLS",
+    os.getenv("SCOUT_SLOTS_URLS",
+              "http://192.168.1.77:8097/slots,http://192.168.1.77:8098/slots")
 ).split(",") if u.strip()]
 # Устаревшая одиночная переменная (совместимость со старыми .env); если задана
-# и список SCOUT_SLOTS_URLS не переопределён явно — используется как один слот.
-SCOUT_SLOTS_URL = os.getenv("SCOUT_SLOTS_URL", "")
+# и список TESLA4070_SLOTS_URLS не переопределён явно — используется как один слот.
+TESLA4070_SLOTS_URL = os.getenv("TESLA4070_SLOTS_URL",
+                                os.getenv("SCOUT_SLOTS_URL", ""))
 TESLA_SLOTS_URLS = [u.strip() for u in os.getenv(
     "TESLA_SLOTS_URLS",
     "http://192.168.1.74:8095/slots,http://192.168.1.74:8096/slots"
@@ -279,30 +287,6 @@ LLM_REVIEW_QUEUE_WAIT = float(os.getenv("LLM_REVIEW_QUEUE_WAIT", "5"))
 LLM_REVIEW_MAX_TOKENS = int(os.getenv("LLM_REVIEW_MAX_TOKENS", "900"))
 
 LLM_ENDPOINTS = {
-    "fevm": {
-        "name": "fevm",
-        "base_url": FEVM_BASE_URL,
-        "model": FEVM_MODEL,
-        "api_key": FEVM_API_KEY,
-        "effort": FEVM_REASONING_EFFORT,
-        "status_url": FEVM_MODELS_URL,
-        "slots_urls": [],
-        "busy_when": "any",
-        "queue_wait": LLM_QUEUE_WAIT,
-    },
-    "scout": {
-        "name": "scout",
-        "base_url": SCOUT_BASE_URL,
-        "model": LLM_MODEL,
-        "api_key": GPT_API_KEY,
-        "effort": LLM_REASONING_EFFORT,
-        "status_url": "",
-        "slots_urls": (SCOUT_SLOTS_URLS if os.getenv("SCOUT_SLOTS_URLS")
-                       else ([SCOUT_SLOTS_URL] if SCOUT_SLOTS_URL
-                             else SCOUT_SLOTS_URLS)),
-        "busy_when": "all",
-        "queue_wait": 0.0,
-    },
     "tesla": {
         "name": "tesla",
         "base_url": LLM_BASE_URL,
@@ -314,9 +298,40 @@ LLM_ENDPOINTS = {
         "busy_when": "all",
         "queue_wait": 0.0,
     },
+    "tesla4070": {
+        "name": "tesla4070",
+        "base_url": TESLA4070_BASE_URL,
+        "model": TESLA4070_MODEL,
+        "api_key": GPT_API_KEY,
+        "effort": TESLA4070_REASONING_EFFORT,
+        "status_url": "",
+        "slots_urls": (TESLA4070_SLOTS_URLS
+                       if (os.getenv("TESLA4070_SLOTS_URLS")
+                           or os.getenv("SCOUT_SLOTS_URLS"))
+                       else ([TESLA4070_SLOTS_URL] if TESLA4070_SLOTS_URL
+                             else TESLA4070_SLOTS_URLS)),
+        "busy_when": "all",
+        "queue_wait": 0.0,
+    },
+    "fevm": {
+        "name": "fevm",
+        "base_url": FEVM_BASE_URL,
+        "model": FEVM_MODEL,
+        "api_key": FEVM_API_KEY,
+        "effort": FEVM_REASONING_EFFORT,
+        "status_url": FEVM_MODELS_URL,
+        "slots_urls": [],
+        "busy_when": "any",
+        "queue_wait": LLM_QUEUE_WAIT,
+    },
 }
-LLM_CHAIN = [x.strip() for x in os.getenv("LLM_CHAIN", "fevm,scout,tesla").split(",")
-             if x.strip() in LLM_ENDPOINTS] or ["scout"]
+# Старое имя провайдера .77 (scout) в env/сохранённых настройках → tesla4070.
+LLM_PROVIDER_ALIASES = {"scout": "tesla4070"}
+LLM_CHAIN = [
+    LLM_PROVIDER_ALIASES.get(x.strip(), x.strip())
+    for x in os.getenv("LLM_CHAIN", "tesla,tesla4070,fevm").split(",")
+    if LLM_PROVIDER_ALIASES.get(x.strip(), x.strip()) in LLM_ENDPOINTS
+] or ["tesla"]
 
 
 def llm_enabled() -> bool:

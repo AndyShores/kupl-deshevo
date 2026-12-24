@@ -155,11 +155,11 @@ try:
     check("F3 несуществующий PID: без падения, файл удалён",
           not pidf.exists(), calls)
 
-    # ---------------- F4: модель scout по умолчанию ----------------
+    # ---------------- F4: модель tesla4070 по умолчанию ----------------
     check("F4 дефолтная модель LLM — qwen4-bel-iq3 (не удалённый scout)",
           "qwen4-bel-scout" not in str(config.LLM_MODEL)
-          and config.LLM_ENDPOINTS["scout"]["model"] == config.LLM_MODEL,
-          (config.LLM_MODEL, config.LLM_ENDPOINTS["scout"]["model"]))
+          and config.LLM_ENDPOINTS["tesla4070"]["model"] == config.LLM_MODEL,
+          (config.LLM_MODEL, config.LLM_ENDPOINTS["tesla4070"]["model"]))
 
 finally:
     (bot.wb_api.search, ozon_api.search, yandex_api.search,

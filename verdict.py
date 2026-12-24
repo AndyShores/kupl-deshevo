@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Вердикты: локальная LLM (Qwen4-35B-A3B, роутер qwen4-bel-scout) + шаблонный фолбэк."""
+"""Вердикты: локальная LLM (Qwen4-35B-A3B: tesla .74, tesla4070 .77, fevm) + шаблонный фолбэк."""
 from __future__ import annotations
 
 import asyncio
@@ -184,7 +184,7 @@ async def _ep_ready(ep: dict) -> bool:
 
 
 async def _ep_busy(ep: dict) -> bool:
-    """Занятость слота(ов) по /slots bel-server: any (scout) или all (пара V100)."""
+    """Занятость слота(ов) по /slots bel-server: any (fevm) или all (пара слотов)."""
     urls = [u for u in (ep.get("slots_urls") or []) if u]
     if not urls:
         return False
@@ -438,11 +438,11 @@ async def llm_chat(prompt: str, temperature: float = 0.4,
                    max_tokens: int = 500, review: bool = True,
                    total_timeout: float | None = None,
                    allowed_extra: str = "") -> str | None:
-    """Чат по цепочке моделей: fevm2 → scout (4070) → tesla (V100×2) → по кругу.
+    """Чат по цепочке моделей: tesla (.74) → tesla4070 (.77) → fevm → по кругу.
 
     Занятый/недоступный endpoint пропускается; общий дедлайн — LLM_TOTAL_TIMEOUT
     (или total_timeout, если задан — для коротких служебных вызовов).
-    Ответы qwen4 (scout/tesla) по возможности проверяет и правит fevm.
+    Ответы qwen4 (tesla/tesla4070) по возможности проверяет и правит fevm.
     """
     if not llm_enabled():
         return None
@@ -452,7 +452,7 @@ async def llm_chat(prompt: str, temperature: float = 0.4,
     reported: set[str] = set()
     while True:
         tried = False
-        for name in getattr(config, "LLM_CHAIN", ["scout"]):
+        for name in getattr(config, "LLM_CHAIN", ["tesla"]):
             ep = (getattr(config, "LLM_ENDPOINTS", {}) or {}).get(name)
             if not ep or not ep.get("api_key"):
                 continue

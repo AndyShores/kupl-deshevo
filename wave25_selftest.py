@@ -487,13 +487,18 @@ try:
             check("W1 рост: таблица показывает, куда пошёл контент",
                   "Куда отправлен" in gtxt and "Telegram: " in gtxt
                   and "RSS/сайт" in gtxt and "не отправлен" in gtxt, True)
+            check("W1 рост: настройки VK и блок промо-ссылок в разметке",
+                  "s_vk_group" in gtxt and "s_vk_token" in gtxt
+                  and "Промо-ссылки" in gtxt and "gpromo" in gtxt, True)
             r = await client.get("/rss.xml")
             rtxt2 = await r.text()
             r = await client.get("/post/%d" % npid)
             phtml = await r.text()
-            check("W1 пост с картинкой: enclosure в RSS, og:image и <img> на странице",
+            check("W1 пост с картинкой: enclosure/content:encoded/media в RSS, og:image и <img>",
                   ("/post/%d/image.jpg" % npid) in rtxt2
                   and 'type="image/jpeg"' in rtxt2
+                  and "<content:encoded>" in rtxt2
+                  and "<media:content" in rtxt2
                   and 'property="og:image"' in phtml
                   and ("/post/%d/image.jpg" % npid) in phtml, True)
 
@@ -591,6 +596,111 @@ try:
                   and gj.get("content", {}).get("published", 0) >= 2,
                   (p_ig.get("deliveries"), gj.get("content")))
             content_gen._ig_form_post = orig_ig_post
+
+            # ---------------- VK: кросс-постинг во ВКонтакте ----------------
+            r = await client.post("/api/growth/settings", json={
+                "content.vk_enabled": True,
+                "content.vk_group_id": "240658828",
+                "content.vk_token": "VK-SECRET-TOKEN"})
+            j = await r.json()
+            promo = {x["code"]: x["url"]
+                     for x in j["settings"].get("promo_links", [])}
+            check("VK настройки: сохранены, токен не раскрывается, промо-ссылки",
+                  r.status == 200 and j.get("ok") is True
+                  and j["settings"].get("content.vk_configured") is True
+                  and j["settings"].get("content.vk_has_token") is True
+                  and "VK-SECRET-TOKEN" not in str(j)
+                  and promo.get("dir_botopedia", "").endswith(
+                      "?start=dir_botopedia")
+                  and promo.get("rss", "").endswith("/rss.xml"),
+                  (j.get("settings"), promo))
+            store.search_log_add("Чайник", [
+                {"id": 770003, "name": "Чайник электрический Kitfort КТ-6167",
+                 "brand": "Kitfort", "salePriceU": 219000, "priceU": 329000,
+                 "rating": 4.8, "feedbacks": 210}], 0, 900000)
+            r = await client.post("/api/growth/content/generate", json={})
+            j = await r.json()
+            vk_pid = j["post"]["id"]
+            orig_vk_call = content_gen._vk_api_call
+            orig_vk_up = content_gen._vk_photo_upload
+            vk_calls = []
+
+            async def _vk_call(session, method, params, token, version):
+                vk_calls.append((method, dict(params), token, version))
+                if method == "photos.getWallUploadServer":
+                    return {"upload_url": "https://upload.vk.test/photo"}
+                if method == "photos.saveWallPhoto":
+                    return [{"id": 99, "owner_id": -240658828}]
+                if method == "wall.post":
+                    return {"post_id": 501}
+                return {}
+
+            async def _vk_up(session, upload_url, jpeg):
+                vk_calls.append(("upload", {"url": upload_url,
+                                            "size": len(jpeg)}, "", ""))
+                return {"server": 777, "photo": '[{"id":1}]', "hash": "h1"}
+
+            content_gen._vk_api_call = _vk_call
+            content_gen._vk_photo_upload = _vk_up
+            r = await client.post("/api/growth/content/publish",
+                                  json={"id": vk_pid})
+            j = await r.json()
+            dlv = {d["network"]: d
+                   for d in store.content_delivery_list(vk_pid)}
+            wall = [c for c in vk_calls if c[0] == "wall.post"]
+            up_srv = [c for c in vk_calls
+                      if c[0] == "photos.getWallUploadServer"]
+            saved = [c for c in vk_calls if c[0] == "photos.saveWallPhoto"]
+            check("VK публикация: Telegram + VK, post_id записан",
+                  r.status == 200 and j.get("ok") is True
+                  and j["results"]["vk"].get("ok") is True
+                  and dlv.get("telegram", {}).get("status") == "published"
+                  and dlv.get("vk", {}).get("status") == "published"
+                  and dlv["vk"].get("external_id") == "501"
+                  and dlv["vk"].get("target") == "vk.com/club240658828",
+                  (j.get("results"), dlv))
+            check("VK: фото загружено, wall.post с группой, подписью и меткой vk_",
+                  len(vk_calls) == 4
+                  and up_srv and up_srv[0][1].get("group_id") == 240658828
+                  and saved and saved[0][1].get("hash") == "h1"
+                  and wall and wall[0][1].get("owner_id") == -240658828
+                  and wall[0][1].get("from_group") == 1
+                  and wall[0][1].get("attachments") == "photo-240658828_99"
+                  and ("start=vk_%d" % vk_pid) in (wall[0][1].get("message") or "")
+                  and "t.me/kupl_deshevo_bot" in (wall[0][1].get("message") or "")
+                  and wall[0][2] == "VK-SECRET-TOKEN", vk_calls)
+            store.search_log_add("Утюг", [
+                {"id": 770004, "name": "Утюг Kitfort КТ-2209",
+                 "brand": "Kitfort", "salePriceU": 189000, "priceU": 279000,
+                 "rating": 4.7, "feedbacks": 95}], 0, 500000)
+            r = await client.post("/api/growth/content/generate", json={})
+            j = await r.json()
+            vk_pid2 = j["post"]["id"]
+
+            async def _vk_fail(session, method, params, token, version):
+                if method == "photos.getWallUploadServer":
+                    raise RuntimeError(
+                        "VK API getWallUploadServer HTTP 200: нет доступа (код 15)")
+                if method == "wall.post":
+                    raise RuntimeError(
+                        "VK API wall.post HTTP 200: Access denied (код 15)")
+                return {}
+
+            content_gen._vk_api_call = _vk_fail
+            r = await client.post("/api/growth/content/publish",
+                                  json={"id": vk_pid2})
+            j = await r.json()
+            dlv2 = {d["network"]: d
+                    for d in store.content_delivery_list(vk_pid2)}
+            check("VK ошибка: Telegram ушёл, у VK статус error и текст ошибки",
+                  r.status == 200 and j.get("ok") is True
+                  and dlv2.get("telegram", {}).get("status") == "published"
+                  and dlv2.get("vk", {}).get("status") == "error"
+                  and "код 15" in (dlv2.get("vk", {}).get("error") or "")
+                  and "VK" in (store.content_post_get(vk_pid2).get("error") or ""),
+                  (j.get("results"), dlv2))
+            content_gen._vk_api_call = orig_vk_call
+            content_gen._vk_photo_upload = orig_vk_up
             config.PUBLIC_BASE_URL = orig_public
             r = await client.post("/api/growth/report/send", json={})
             j = await r.json()

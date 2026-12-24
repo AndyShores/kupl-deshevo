@@ -500,6 +500,14 @@ TG_CHANNEL_ID = os.getenv("TG_CHANNEL_ID", "").strip()
 # --- 24.12.2026: Instagram (Meta Graph API, Business/Creator аккаунт) ---
 # Публикация подборок: картинка /post/<id>/image.jpg + подпись (текст поста).
 # Токен/ID можно задать здесь или в панели (/growth → настройки автоматизации).
+CONTENT_VK_ENABLED = os.getenv("CONTENT_VK_ENABLED", "1").strip().lower() not in (
+    "0", "false", "no", "off", "")
+VK_GROUP_ID = os.getenv("VK_GROUP_ID", "").strip()
+VK_TOKEN = os.getenv("VK_TOKEN", "").strip()
+VK_API_BASE = os.getenv("VK_API_BASE", "https://api.vk.com/method")
+VK_API_VERSION = os.getenv("VK_API_VERSION", "5.199")
+VK_TIMEOUT = float(os.getenv("VK_TIMEOUT", "60"))
+
 CONTENT_INSTAGRAM_ENABLED = os.getenv("CONTENT_INSTAGRAM_ENABLED", "1").strip().lower() not in (
     "0", "false", "no", "off")
 INSTAGRAM_GRAPH_BASE = os.getenv("INSTAGRAM_GRAPH_BASE",

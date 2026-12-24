@@ -18,8 +18,17 @@ import store
 
 log = logging.getLogger("growth")
 
-SOURCE_KINDS = ("ad", "ch", "seo", "dir", "partner", "share", "ref")
+SOURCE_KINDS = ("ad", "ch", "seo", "dir", "partner", "share", "ref", "vk")
 CAMPAIGN_KINDS = ("ad", "ch", "seo", "dir", "partner")
+
+# Каталоги ботов для бесплатного размещения (id → площадка).
+# Ссылка на бота для каждого: ?start=dir_<id> (атрибуция в /growth).
+PROMO_CATALOGS = (
+    ("dir_botopedia", "Botopedia", "https://botopedia.io/dobavit.html"),
+    ("dir_tgbotlist", "TgBotList", "https://telegram-bot-list.com/ru"),
+    ("dir_tgstat", "TGStat", "https://tgstat.ru/"),
+    ("dir_telemetr", "Telemetr", "https://telemetr.io/"),
+)
 
 
 # ---------------- настройки времени выполнения ----------------
@@ -154,6 +163,56 @@ def instagram_configured() -> bool:
     return bool(instagram_user_id() and instagram_token())
 
 
+# ---------------- VK (24.12.2026) ----------------
+
+def vk_enabled() -> bool:
+    return _get_bool("content.vk_enabled",
+                     getattr(config, "CONTENT_VK_ENABLED", True))
+
+
+def vk_group_id() -> str:
+    raw = store.setting_get("content.vk_group_id", "") or ""
+    return str(raw or getattr(config, "VK_GROUP_ID", "") or "").strip()
+
+
+def vk_token() -> str:
+    raw = store.setting_get("content.vk_token", "") or ""
+    return str(raw or getattr(config, "VK_TOKEN", "") or "").strip()
+
+
+def vk_configured() -> bool:
+    return bool(vk_group_id() and vk_token())
+
+
+def promo_links() -> list[dict]:
+    """Готовые ссылки с метками для каталогов, партнёров, канала и сайта."""
+    base = str(getattr(config, "PUBLIC_BASE_URL", "") or "").rstrip("/")
+    u = str(getattr(config, "BOT_USERNAME", "") or "").strip().lstrip("@")
+    out: list[dict] = []
+    if u:
+        for code, label, where in PROMO_CATALOGS:
+            out.append({"code": code, "label": "Каталог: " + label,
+                        "url": f"https://t.me/{u}?start={code}",
+                        "where": where})
+        out.append({"code": "partner_<id>",
+                    "label": "Партнёр (канал/чат)",
+                    "url": f"https://t.me/{u}?start=partner_<id>",
+                    "where": "замените <id> на ник/номер партнёра"})
+    ch = str(getattr(config, "TG_CHANNEL_ID", "") or "").strip()
+    if ch.startswith("@"):
+        out.append({"code": "channel", "label": "Telegram-канал",
+                    "url": "https://t.me/" + ch[1:], "where": ""})
+    elif ch.startswith("http"):
+        out.append({"code": "channel", "label": "Telegram-канал",
+                    "url": ch, "where": ""})
+    if base:
+        out.append({"code": "rss", "label": "RSS для Дзена и импорта",
+                    "url": base + "/rss.xml", "where": "Дзен → добавить RSS-фид"})
+        out.append({"code": "site", "label": "Сайт-лендинг",
+                    "url": base + "/about", "where": ""})
+    return out
+
+
 def monthly_cap_u() -> int:
     return max(0, _get_int("growth.monthly_cap_u",
                            getattr(config, "ADS_MONTHLY_CAP_U", 0)))
@@ -220,6 +279,11 @@ def settings_snapshot() -> dict:
         "content.instagram_handle": instagram_handle(),
         "content.instagram_has_token": bool(instagram_token()),
         "content.instagram_configured": instagram_configured(),
+        "content.vk_enabled": vk_enabled(),
+        "content.vk_group_id": vk_group_id(),
+        "content.vk_has_token": bool(vk_token()),
+        "content.vk_configured": vk_configured(),
+        "promo_links": promo_links(),
         "public_base_url": getattr(config, "PUBLIC_BASE_URL", ""),
         "bot_username": getattr(config, "BOT_USERNAME", ""),
         "budget": budget_status(),

@@ -424,15 +424,23 @@ _GROWTH_BODY = r"""
       <div><label>Instagram @ник (для отображения)</label><input id="s_ig_handle" type="text" placeholder="@kupl_deshevo"></div>
       <div><label>Токен доступа Instagram (пусто — не менять)</label><input id="s_ig_token" type="password" autocomplete="new-password"></div>
       <div><label><input id="s_ig_clear" type="checkbox" style="width:auto"> Очистить токен Instagram</label></div>
+      <div><label><input id="s_vk_enabled" type="checkbox" style="width:auto"> Публиковать во ВКонтакте</label></div>
+      <div><label>VK ID сообщества (напр. 240658828)</label><input id="s_vk_group" type="text" placeholder="240658828"></div>
+      <div><label>Токен сообщества VK (права wall, photos; пусто — не менять)</label><input id="s_vk_token" type="password" autocomplete="new-password"></div>
+      <div><label><input id="s_vk_clear" type="checkbox" style="width:auto"> Очистить токен VK</label></div>
       <div><label>Лимит рекламы, ₽/мес</label><input id="s_cap" type="number" min="0" step="1"></div>
       <div><label>Макс. CAC, ₽ за активацию</label><input id="s_cac" type="number" min="0" step="1"></div>
       <div><label><input id="s_ads" type="checkbox" style="width:auto"> Платные кампании разрешены</label></div>
     </div>
     <div id="s_ig_state" class="mut" style="margin-top:8px"></div>
+    <div id="s_vk_state" class="mut" style="margin-top:4px"></div>
     <div style="margin-top:10px"><button class="btn ok" onclick="saveGrowthSettings()">Сохранить настройки</button></div>
     <div id="s_pub" class="mut" style="margin-top:8px"></div>
   </div>
 </div>
+<div class="card" style="margin-top:14px"><h2>Промо-ссылки и метки</h2>
+  <div class="mut" style="margin-bottom:8px">Ссылки на бота с метками start=… для каталогов, партнёров, VK и Дзена; переходы и старты — в «Источниках стартов».</div>
+  <div style="overflow-x:auto"><table id="gpromo"></table></div></div>
 <div class="card" style="margin-top:14px"><h2>A/B эксперименты</h2>
   <div style="overflow-x:auto"><table id="gexp"></table></div></div>
 """
@@ -489,8 +497,12 @@ async function loadGrowth(){
     const igOn=!!G.settings['content.instagram_configured']&&G.settings['content.instagram_enabled']!==false;
     const igRaw=G.settings['content.instagram_handle']||G.settings['content.instagram_user_id']||'';
     const igName=igRaw?(igRaw.startsWith('@')?igRaw:'@'+igRaw):'';
+    const vkOn=!!G.settings['content.vk_configured']&&G.settings['content.vk_enabled']!==false;
+    const vkGid=G.settings['content.vk_group_id']||'';
+    const vkName=vkGid?('vk.com/club'+String(vkGid).replace(/\D/g,'')):'';
     document.getElementById('gcontent').innerHTML=
-      'Telegram-канал: <b>'+esc(chName||'не задан')+'</b> · Instagram: <b>'+
+      'Telegram-канал: <b>'+esc(chName||'не задан')+'</b> · VK: <b>'+
+      (vkOn?esc(vkName||'настроен'):(G.settings['content.vk_configured']?'выключен':'не настроен'))+'</b> · Instagram: <b>'+
       (igOn?esc(igName||'настроен'):(G.settings['content.instagram_configured']?'выключен':'не настроен'))+'</b>'+
       ' · автопостинг: '+(G.settings['content.enabled']?'вкл':'выкл')+' · слоты: '+esc(hrs)+
       ' · <span class="mut">RSS, сайт /post и sitemap получают только опубликованные посты</span><br>'+
@@ -513,6 +525,13 @@ async function loadGrowth(){
       } else if(!igOn) h+=' '+gchip(null,'Instagram: не настроен');
       else if(st==='published') h+=' '+gchip(null,'Instagram: не отправлялся');
       else h+=' '+gchip(null,'Instagram: не отправлен');
+      const vk=byNet.vk;
+      if(vk){
+        if(vk.status==='published') h+=' '+gchip(true,'VK: '+(vk.target||vkName||'')+(vk.external_id?' ✓':''));
+        else {h+=' '+gchip(false,'VK: '+(vk.target||vkName||'')+' — ошибка',vk.error||'');err=err||vk.error||'';}
+      } else if(!vkOn) h+=' '+gchip(null,'VK: не настроен');
+      else if(st==='published') h+=' '+gchip(null,'VK: не отправлялся');
+      else h+=' '+gchip(null,'VK: не отправлен');
       if(st==='published') h+=' '+gchip(true,'RSS/сайт');
       if(err) h+='<div class="mut">'+esc(err.slice(0,160))+'</div>';
       else if(st==='error'&&p.error) h+='<div class="mut">'+esc(p.error.slice(0,160))+'</div>';
@@ -542,6 +561,15 @@ async function loadGrowth(){
       ' · токен: '+(s['content.instagram_has_token']?'задан':'не задан')+
       ' · user ID: '+(s['content.instagram_user_id']||'не задан')+
       ' · нужен Business/Creator аккаунт, привязанный к странице Facebook, и токен с правом instagram_content_publish';
+    document.getElementById('s_vk_enabled').checked=s['content.vk_enabled']!==false;
+    document.getElementById('s_vk_group').value=s['content.vk_group_id']||'';
+    document.getElementById('s_vk_token').value='';
+    document.getElementById('s_vk_clear').checked=false;
+    document.getElementById('s_vk_state').textContent='VK: '+(s['content.vk_configured']?'настроен':'не настроен')+
+      ' · токен: '+(s['content.vk_has_token']?'задан':'не задан')+
+      ' · нужен токен сообщества с правами wall и photos (управление сообществом → Настройки → Работа с API)';
+    document.getElementById('gpromo').innerHTML='<tr><th>Назначение</th><th>Ссылка</th><th>Где использовать</th></tr>'+
+      ((s.promo_links||[]).map(x=>`<tr><td>${esc(x.label)}</td><td class="mono"><a href="${esc(x.url)}" target="_blank">${esc(x.url)}</a></td><td class="mut">${esc(x.where||'')}</td></tr>`).join('')||'<tr><td colspan="3" class="mut">Нет данных</td></tr>');
     document.getElementById('s_cap').value=Math.round((s['growth.monthly_cap_u']||0)/100);
     document.getElementById('s_cac').value=s['growth.cac_max_rub']||0;
     document.getElementById('s_ads').checked=!!s['ads.enabled'];
@@ -590,6 +618,10 @@ async function saveGrowthSettings(){
       'content.instagram_handle':document.getElementById('s_ig_handle').value.trim(),
       'content.instagram_token':document.getElementById('s_ig_token').value.trim(),
       'content.instagram_clear_token':document.getElementById('s_ig_clear').checked,
+      'content.vk_enabled':document.getElementById('s_vk_enabled').checked,
+      'content.vk_group_id':document.getElementById('s_vk_group').value.trim(),
+      'content.vk_token':document.getElementById('s_vk_token').value.trim(),
+      'content.vk_clear_token':document.getElementById('s_vk_clear').checked,
       'growth.monthly_cap_u':Math.round(parseFloat(document.getElementById('s_cap').value||'0')*100),
       'growth.cac_max_rub':parseFloat(document.getElementById('s_cac').value||'0'),
       'ads.enabled':document.getElementById('s_ads').checked});
@@ -2026,7 +2058,8 @@ async def api_growth_settings(request: web.Request) -> web.Response:
     body = body or {}
     bools = ("growth.report_enabled", "feedback.triage_enabled",
              "feedback.triage_llm", "feedback.survey_enabled",
-             "content.enabled", "content.instagram_enabled", "ads.enabled")
+             "content.enabled", "content.instagram_enabled",
+             "content.vk_enabled", "ads.enabled")
     hours = ("growth.report_hour", "admin.digest_hour")
     ints = ("growth.monthly_cap_u",)
     for k in bools:
@@ -2067,6 +2100,15 @@ async def api_growth_settings(request: web.Request) -> web.Response:
             store.setting_set("content.instagram_token", tok[:500])
     if body.get("content.instagram_clear_token"):
         store.setting_set("content.instagram_token", "")
+    if "content.vk_group_id" in body:
+        v = str(body.get("content.vk_group_id") or "").strip()[:40]
+        store.setting_set("content.vk_group_id", v)
+    if "content.vk_token" in body:
+        tok = str(body.get("content.vk_token") or "").strip()
+        if tok:
+            store.setting_set("content.vk_token", tok[:500])
+    if body.get("content.vk_clear_token"):
+        store.setting_set("content.vk_token", "")
     if "content.hours" in body:
         raw = body.get("content.hours")
         if isinstance(raw, str):

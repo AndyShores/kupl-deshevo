@@ -414,8 +414,138 @@ async def publish_instagram(rec: dict) -> dict:
         return {"ok": False, "target": target, "error": err}
 
 
+def _channel_url() -> str:
+    """Публичная ссылка на Telegram-канал (если он задан ником/URL)."""
+    ch = str(growth.content_channel() or "").strip()
+    if ch.startswith("@"):
+        return "https://t.me/" + ch[1:]
+    if ch.startswith("http://") or ch.startswith("https://"):
+        return ch
+    return ""
+
+
+async def _vk_api_call(session, method: str, params: dict, token: str,
+                       version: str):
+    """Вызов метода VK API; ошибку API превращает в RuntimeError."""
+    base = str(getattr(config, "VK_API_BASE",
+                       "https://api.vk.com/method") or "").rstrip("/")
+    data = dict(params)
+    data["access_token"] = token
+    data["v"] = version
+    async with session.post(f"{base}/{method}", data=data) as r:
+        raw = await r.text()
+        status = r.status
+    try:
+        j = json.loads(raw)
+    except (TypeError, ValueError):
+        j = {}
+    err = j.get("error") if isinstance(j, dict) else None
+    if status >= 400 or err:
+        msg = ""
+        if isinstance(err, dict):
+            msg = str(err.get("error_msg") or "")
+            if err.get("error_code") is not None:
+                msg = ("%s (код %s)" % (msg, err.get("error_code"))).strip()
+        if not msg:
+            msg = str(raw or "")[:300]
+        raise RuntimeError("VK API %s HTTP %s: %s" % (method, status,
+                                                      msg[:300]))
+    if not isinstance(j, dict):
+        raise RuntimeError("VK API %s: неожиданный ответ" % method)
+    return j.get("response")
+
+
+async def _vk_photo_upload(session, upload_url: str, jpeg: bytes) -> dict:
+    """Загрузить JPEG на upload_url из photos.getWallUploadServer."""
+    import aiohttp  # noqa: PLC0415
+    form = aiohttp.FormData()
+    form.add_field("photo", jpeg, filename="post.jpg",
+                   content_type="image/jpeg")
+    async with session.post(upload_url, data=form) as r:
+        return await r.json(content_type=None)
+
+
+async def publish_vk(rec: dict) -> dict:
+    """Опубликовать пост на стене сообщества VK: фото + текст + ссылка на бота.
+
+    Нужны сообщество VK и токен с правом wall/photos (content.vk_* или env
+    VK_GROUP_ID/VK_TOKEN). Возвращает dict (ok/target/error).
+    """
+    if not growth.vk_configured():
+        return {"ok": False, "skipped": True, "error": "VK не настроен"}
+    gid_raw = growth.vk_group_id()
+    gid_digits = re.sub(r"\D", "", gid_raw)
+    try:
+        gid = int(gid_digits)
+    except (TypeError, ValueError):
+        gid = 0
+    target = f"vk.com/club{gid_digits}" if gid_digits else "VK"
+    if gid <= 0:
+        return {"ok": False, "target": target, "error": "VK: неверный group_id"}
+    token = growth.vk_token()
+    version = str(getattr(config, "VK_API_VERSION", "5.199") or "5.199")
+    timeout = float(getattr(config, "VK_TIMEOUT", 60) or 60)
+    pid = rec.get("id") or 0
+    text = _strip_html(rec.get("text") or "")
+    if not text:
+        text = str(rec.get("title") or "Подборка из бота «Купи дешевле»")
+    # Ссылка из поста ведёт в бота с меткой vk_<post_id> — видно в /growth.
+    text = re.sub(r"start=ch_[A-Za-z0-9_]+", f"start=vk_{pid}", text)
+    bot_url = _bot_link(f"vk_{pid}")
+    foot: list[str] = []
+    if bot_url and bot_url not in text:
+        foot.append("Сравнить цены в боте: " + bot_url)
+    ch_url = _channel_url()
+    if ch_url:
+        foot.append("Больше находок — в Telegram-канале: " + ch_url)
+    if foot:
+        text = (text + "\n\n" + "\n".join(foot)).strip()
+    text = text[:15000]
+    try:
+        import aiohttp  # noqa: PLC0415
+        async with aiohttp.ClientSession(
+                timeout=aiohttp.ClientTimeout(total=timeout)) as s:
+            attachment = ""
+            try:
+                jpeg = render_post_image(rec, "JPEG")
+                up_srv = await _vk_api_call(
+                    s, "photos.getWallUploadServer",
+                    {"group_id": gid}, token, version)
+                upload_url = str((up_srv or {}).get("upload_url") or "")
+                if upload_url:
+                    up = await _vk_photo_upload(s, upload_url, jpeg)
+                    saved = await _vk_api_call(
+                        s, "photos.saveWallPhoto",
+                        {"group_id": gid,
+                         "photo": str((up or {}).get("photo") or ""),
+                         "server": str((up or {}).get("server") or ""),
+                         "hash": str((up or {}).get("hash") or "")},
+                        token, version)
+                    ph = saved[0] if isinstance(saved, list) and saved else None
+                    if isinstance(ph, dict) and ph.get("id"):
+                        attachment = "photo%s_%s" % (ph.get("owner_id"),
+                                                    ph.get("id"))
+            except Exception as e_photo:  # noqa: BLE001
+                log.warning("publish_vk %s photo: %s", pid,
+                            type(e_photo).__name__)
+            params = {"owner_id": -gid, "from_group": 1, "message": text,
+                      "guid": f"kupl_post_{pid}"}
+            if attachment:
+                params["attachments"] = attachment
+            posted = await _vk_api_call(s, "wall.post", params, token, version)
+        post_id = str((posted or {}).get("post_id") or "")
+        if not post_id:
+            raise RuntimeError("VK API: не вернул post_id")
+        return {"ok": True, "external_id": post_id, "target": target,
+                "photo": bool(attachment), "error": ""}
+    except Exception as e:  # noqa: BLE001
+        err = "%s: %s" % (type(e).__name__, str(e)[:300])
+        log.warning("publish_vk %s: %s", pid, err)
+        return {"ok": False, "target": target, "error": err}
+
+
 async def publish_post(bot, post_id: int | None = None) -> dict:
-    """Опубликовать пост в Telegram-канал и Instagram (если настроены).
+    """Опубликовать пост в Telegram-канал, VK и Instagram (если настроены).
 
     Каждая площадка фиксируется в content_deliveries (published/error);
     статус поста published, если опубликован хотя бы на одной площадке.
@@ -483,6 +613,25 @@ async def publish_post(bot, post_id: int | None = None) -> dict:
             errors.append("Telegram: " + err)
             log.warning("publish_post %s telegram: %s", rec["id"], err)
 
+    # VK (если включён и настроен)
+    if growth.vk_enabled() and growth.vk_configured():
+        res = await publish_vk(rec)
+        if res.get("ok"):
+            store.content_delivery_upsert(
+                rec["id"], "vk", res.get("target") or "", "published",
+                external_id=res.get("external_id") or "")
+        else:
+            store.content_delivery_upsert(
+                rec["id"], "vk", res.get("target") or "", "error",
+                error=res.get("error") or "ошибка")
+            errors.append("VK: " + (res.get("error") or "ошибка"))
+        results["vk"] = res
+    else:
+        results["vk"] = {
+            "ok": False, "skipped": True,
+            "error": ("VK выключен" if growth.vk_configured()
+                      else "VK не настроен")}
+
     # Instagram (если включён и настроен)
     if growth.instagram_enabled() and growth.instagram_configured():
         res = await publish_instagram(rec)
@@ -506,11 +655,12 @@ async def publish_post(bot, post_id: int | None = None) -> dict:
     now = time.time()
     err_text = "; ".join(errors)
     if not any_ok and not err_text:
-        err_text = "площадки не настроены (Telegram-канал / Instagram)"
+        err_text = "площадки не настроены (Telegram-канал / VK / Instagram)"
     if any_ok:
         tg_ok = bool(results.get("telegram", {}).get("ok"))
         channel = tg_channel if tg_ok else (
-            rec.get("channel") or results.get("instagram", {}).get("target") or "")
+            rec.get("channel") or results.get("vk", {}).get("target")
+            or results.get("instagram", {}).get("target") or "")
         store.content_post_update(
             rec["id"], status="published", channel=channel,
             published_ts=rec.get("published_ts") or now,
@@ -668,7 +818,9 @@ async def content_loop(bot) -> None:
                         channel = growth.content_channel()
                         ig_on = (growth.instagram_enabled()
                                  and growth.instagram_configured())
-                        if channel or ig_on:
+                        vk_on = (growth.vk_enabled()
+                                 and growth.vk_configured())
+                        if channel or ig_on or vk_on:
                             post = generate_post()
                             if not post:
                                 post = await _seed_search_and_generate()
@@ -775,6 +927,7 @@ def _strip_html(s: str) -> str:
 
 
 def build_rss(base_url: str | None = None, limit: int = 20) -> str:
+    """RSS 2.0 с полным текстом и обложкой (для Дзена, VK и импорта)."""
     base = str(base_url or getattr(config, "PUBLIC_BASE_URL", "")
                or "").rstrip("/")
     posts = [p for p in store.content_post_list(int(limit or 20))
@@ -782,21 +935,37 @@ def build_rss(base_url: str | None = None, limit: int = 20) -> str:
     items = []
     for p in posts:
         link = f"{base}/post/{p['id']}"
-        desc = _strip_html(p.get("text") or "")[:500]
+        desc = _strip_html(p.get("text") or "")
         img = public_post_image_url(p["id"]) or (link + "/image.jpg")
+        body = str(p.get("text") or "")
+        body = re.sub(r"(?i)</?(?:html|body|head|script|style)[^>]*>", "",
+                      body).replace("]]>", "]]&gt;")
+        html_body = (f'<img src="{_xml_escape(img)}" alt="" /><br />'
+                     + body.replace("\n", "<br />"))
         items.append(
-            "<item><title>%s</title><link>%s</link><guid>%s</guid>"
-            "<pubDate>%s</pubDate><description>%s</description>"
-            "<enclosure url=\"%s\" type=\"image/jpeg\" length=\"0\"/></item>"
+            '<item><title>%s</title><link>%s</link><guid>%s</guid>'
+            '<pubDate>%s</pubDate>'
+            '<description><![CDATA[%s]]></description>'
+            '<content:encoded><![CDATA[%s]]></content:encoded>'
+            '<enclosure url="%s" type="image/jpeg" length="0"/>'
+            '<media:content url="%s" medium="image" type="image/jpeg"/>'
+            '</item>'
             % (_xml_escape(p.get("title") or "Пост"), _xml_escape(link),
-               _xml_escape(link), _rfc822(p.get("ts")), _xml_escape(desc),
-               _xml_escape(img)))
+               _xml_escape(link), _rfc822(p.get("ts")),
+               html_body, html_body, _xml_escape(img), _xml_escape(img)))
     return (
         '<?xml version="1.0" encoding="UTF-8"?>\n'
-        '<rss version="2.0"><channel><title>Купи дешевле — находки и цены'
-        '</title><link>%s</link><description>Реальные цены и находки из '
-        'Wildberries, Ozon, Яндекса и Авито</description>%s</channel></rss>'
-        % (_xml_escape(base + "/about"), "".join(items)))
+        '<rss version="2.0" '
+        'xmlns:content="http://purl.org/rss/1.0/modules/content/" '
+        'xmlns:media="http://search.yahoo.com/mrss/"><channel>'
+        '<title>Купи дешевле — находки и цены</title><link>%s</link>'
+        '<description>Реальные цены и находки из Wildberries, Ozon, Яндекса '
+        'и Авито</description><language>ru</language>'
+        '<image><url>%s</url><title>Купи дешевле</title><link>%s</link>'
+        '</image>%s</channel></rss>'
+        % (_xml_escape(base + "/about"),
+           _xml_escape(base + "/about"),
+           _xml_escape(base + "/about"), "".join(items)))
 
 
 def build_sitemap(base_url: str | None = None) -> str:

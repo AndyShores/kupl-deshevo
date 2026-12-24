@@ -2752,7 +2752,7 @@ def analytics_overview(days: int = 30) -> dict:
 
 # ---------------- 23.12.2026: growth / кампании / фидбек-автоматика ----------------
 
-_SOURCE_PREFIXES = ("ref", "share", "ad", "ch", "seo", "dir", "partner")
+_SOURCE_PREFIXES = ("ref", "share", "ad", "ch", "seo", "dir", "partner", "vk")
 
 
 def source_bucket(payload: str | None) -> str:

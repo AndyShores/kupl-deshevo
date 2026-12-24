@@ -446,7 +446,7 @@ def _digest_kb() -> object | None:
             continue
         tid = int(t["id"])
         rows.append([
-            InlineKeyboardButton(text=f"▶️ #{tid} в работу",
+            InlineKeyboardButton(text=f"▶️ #{tid} В работу",
                                  callback_data=f"afb:{tid}:work"),
             InlineKeyboardButton(text="🚫 Отклонить",
                                  callback_data=f"afb:{tid}:reject"),

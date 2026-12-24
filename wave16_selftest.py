@@ -301,8 +301,9 @@ try:
     m2 = _Msg(301)
     run(bot.cmd_start(m2, SimpleNamespace(args=f"share_{sid}")))
     joined = "\n".join(x[0] for x in m2.sent)
+    # Волна C1 (P2-2): «{pct} %» → «{pct}%» без пробела.
     check("cmd_start share_: показана выгода и кнопка shc",
-          "10 %" in joined and "16 041" in joined and
+          "10%" in joined and "16 041" in joined and
           any(f"shc:{sid}" in flat_cb(kw.get("reply_markup"))
               for _, kw in m2.sent),
           joined[:200])
@@ -312,7 +313,7 @@ try:
     run(bot.on_share_cb(q))
     txt = q.message.sent[-1][0] if q.message.sent else ""
     check("on_share_cb: текст с % и ссылкой share_",
-          "10 %" in txt and f"start=share_{sid}" in txt, txt)
+          "10%" in txt and f"start=share_{sid}" in txt, txt)
     check("on_share_cb: кнопка-ссылка t.me",
           any("start=share_" in (getattr(b, "url", "") or "")
               for b in (q.message.sent[-1][1].get("reply_markup").inline_keyboard[0]

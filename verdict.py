@@ -41,7 +41,8 @@ def money(price_u) -> str:
     try:
         return f"{round(int(price_u) / 100):,}".replace(",", " ") + " ₽"
     except (TypeError, ValueError):
-        return "?"
+        # Волна C1 (P2-11): «?» не показываем пользователю — как price_label.
+        return "цена не указана"
 
 
 def price_label(price_u) -> str:

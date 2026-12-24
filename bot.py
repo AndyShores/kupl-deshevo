@@ -330,7 +330,10 @@ def buy_kb(nm) -> InlineKeyboardMarkup:
 
 def buy_watch_kb(nm, subscribed: bool = False) -> InlineKeyboardMarkup:
     """Кнопки карточки: следить за ценой (callback) + купить (ссылка)."""
-    watch_btn = (InlineKeyboardButton(text="✅ В подписке", callback_data="w_done")
+    # Волна C1 (P2-9): «✅ В подписке» — переключатель отписки через
+    # существующий обработчик s:unsub (раньше был no-op w_done).
+    watch_btn = (InlineKeyboardButton(text="✅ В подписке",
+                                      callback_data=f"s:unsub:wb:{nm}")
                  if subscribed else
                  InlineKeyboardButton(text="🔔 Следить за ценой",
                                       callback_data=f"w:{nm}"))
@@ -345,7 +348,8 @@ def ozon_url(sku) -> str:
 
 def ozon_kb(sku, subscribed: bool = False) -> InlineKeyboardMarkup:
     """Кнопки карточки Ozon."""
-    watch_btn = (InlineKeyboardButton(text="✅ В подписке", callback_data="w_done")
+    watch_btn = (InlineKeyboardButton(text="✅ В подписке",
+                                      callback_data=f"s:unsub:oz:{sku}")
                  if subscribed else
                  InlineKeyboardButton(text="🔔 Следить за ценой",
                                       callback_data=f"oz:{sku}"))
@@ -359,7 +363,8 @@ def avito_kb(url: str, item_id: int | None = None,
     """Кнопки карточки Авито: следить за ценой (если знаем id) + открыть."""
     rows = []
     if item_id:
-        watch_btn = (InlineKeyboardButton(text="✅ В подписке", callback_data="w_done")
+        watch_btn = (InlineKeyboardButton(text="✅ В подписке",
+                                          callback_data=f"s:unsub:av:{item_id}")
                      if subscribed else
                      InlineKeyboardButton(text="🔔 Следить за ценой",
                                           callback_data=f"av:{item_id}"))
@@ -373,12 +378,13 @@ def yandex_kb(url: str, item_id: str | None = None,
     """Кнопки карточки Яндекс Маркета."""
     rows = []
     if item_id:
-        watch_btn = (InlineKeyboardButton(text="✅ В подписке", callback_data="w_done")
+        watch_btn = (InlineKeyboardButton(text="✅ В подписке",
+                                          callback_data=f"s:unsub:ym:{item_id}")
                      if subscribed else
                      InlineKeyboardButton(text="🔔 Следить за ценой",
                                           callback_data=f"ym:{item_id}"))
         rows.append([watch_btn])
-    rows.append([InlineKeyboardButton(text="🛒 Открыть на Яндекс Маркете", url=url)])
+    rows.append([InlineKeyboardButton(text="🛒 Открыть", url=url)])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
@@ -1536,7 +1542,7 @@ START_TEXT = (
 
 START_HOW_TEXT = (
     "🔎 <b>Как это работает</b>\n\n"
-    "1️⃣ Пришли <b>ссылку на товар</b> — Wildberries, Ozon, Авито или "
+    "1️⃣ Пришли <b>ссылку на товар</b> — WB, Ozon, Авито или "
     "Яндекс Маркет — либо <b>артикул WB</b>.\n"
     "2️⃣ Разберу карточку и <b>сам найду тот же товар</b> на всех четырёх "
     "площадках: покажу, где дешевле.\n"
@@ -1554,7 +1560,7 @@ START_HOW_TEXT = (
 START_EXAMPLES_TEXT = (
     "💡 <b>Примеры запросов</b>\n\n"
     "🔗 <b>Ссылка на товар</b>\n"
-    "Wildberries, Ozon, Авито или Яндекс Маркет — разберу карточку и сравню "
+    "WB, Ozon, Авито или Яндекс Маркет — разберу карточку и сравню "
     "цены на всех площадках.\n\n"
     "🔢 <b>Артикул WB</b>\n"
     "<code>734458915</code> — то же самое, что ссылка, только короче.\n\n"
@@ -1620,7 +1626,7 @@ async def cmd_start(message: Message,
             InlineKeyboardButton(text="🔎 Сравнить этот товар",
                                  callback_data=f"shc:{share['id']}")]])
         await message.answer(
-            f"👋 Друг нашёл дешевле на <b>{int(share.get('pct') or 0)} %</b>: "
+            f"👋 Друг нашёл дешевле на <b>{int(share.get('pct') or 0)}%</b>: "
             f"<b>{money(share.get('best_price_u'))}</b> вместо "
             f"{money(share.get('source_price_u'))} — "
             f"«{esc((share.get('name') or '')[:70])}».\n"
@@ -1639,8 +1645,8 @@ async def cmd_start(message: Message,
         await message.answer(
             "📍 И вопрос при знакомстве: в каком городе сравнивать доставку "
             "и сроки? Ответь просто названием города одним сообщением. "
-            f"Пока не знаю — буду считать «{config.DEFAULT_CITY}»; поменять "
-            "можно кнопкой «📍 Город» в меню.")
+            f"Пока город неизвестен, буду считать «{config.DEFAULT_CITY}»;"
+            " поменять можно кнопкой «📍 Город» в меню.")
 
 
 async def cmd_city(message: Message, command: CommandObject) -> None:
@@ -1784,7 +1790,7 @@ def _nav_row(back_cb: str) -> list[InlineKeyboardButton]:
     """Ряд навигации: на верхнем уровне одна кнопка в главное меню, на
     вложенных — «Назад» к предыдущему экрану и «Главное меню»."""
     if back_cb == "s:home":
-        return [InlineKeyboardButton(text="⬅️ Назад в главное меню",
+        return [InlineKeyboardButton(text="⬅️ В меню",
                                     callback_data="s:home")]
     return [InlineKeyboardButton(text="⬅️ Назад", callback_data=back_cb),
             InlineKeyboardButton(text="🏠 Главное меню",
@@ -1926,7 +1932,7 @@ def _screen_pctg(uid: int) -> tuple[str, InlineKeyboardMarkup]:
         text="✏️ Своё значение", callback_data="s:pctown:g")])
     if abs(cur - default) > 1e-9:
         rows.append([InlineKeyboardButton(
-            text=f"♻️ Сбросить к стандарту ({_fmt_pct(default)}%)",
+            text="♻️ Сбросить к стандарту",
             callback_data="s:pctrst:g")])
     return text, _kb_with(rows, "s:subs")
 
@@ -1960,7 +1966,7 @@ def _screen_sub(uid: int, platform: str,
         text="✏️ Своё значение", callback_data=f"s:pctown:{key}")])
     if own:
         rows.append([InlineKeyboardButton(
-            text=f"♻️ Снять свой порог (общий {_fmt_pct(user_pct)}%)",
+            text="♻️ Снять свой порог",
             callback_data=f"s:pctrst:{key}")])
     rows.append([InlineKeyboardButton(
         text="🎯 Целевая цена", callback_data=f"s:target:{key}")])
@@ -2318,7 +2324,7 @@ async def on_share_cb(query: CallbackQuery) -> None:
     lines = [
         "📤 <b>Поделиться выгодой</b>",
         "",
-        f"Нашёл дешевле на <b>{pct} %</b>: "
+        f"Нашёл дешевле на <b>{pct}%</b>: "
         f"<b>{money(sh.get('best_price_u'))}</b> вместо "
         f"{money(sh.get('source_price_u'))} — «{esc(src_name)}».",
     ]
@@ -2394,10 +2400,13 @@ async def cmd_feedback(message: Message,
     uid = message.from_user.id
     _pending_inputs_clear(uid)
     store.pending_input_set(uid, "feedback", "", "")
+    # Волна C1 (P2-10): кнопка выхода, иначе единственный escape — /start.
     await message.answer(
         "💬 Напиши одним сообщением, что улучшить или что не так — "
         "передам в разбор. Например: «цены Ozon не совпали» или "
-        "«хочу сравнивать по размеру».")
+        "«хочу сравнивать по размеру».",
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(text="⬅️ В меню", callback_data="s:home")]]))
 
 
 async def _after_compare_survey(message: Message, uid: int | None) -> None:
@@ -2449,7 +2458,7 @@ async def on_survey_cb(query: CallbackQuery) -> None:
                     "Что пошло не так? Нажми кнопку и напиши одним "
                     "сообщением — поправим.",
                     reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
-                        InlineKeyboardButton(text="✍️ Рассказать, что не так",
+                        InlineKeyboardButton(text="✍️ Что не так",
                                              callback_data="sv:fb:help")]]))
             await _clear_survey_markup(msg)
             return
@@ -3186,7 +3195,7 @@ async def _send_compare(message, name: str,
         _timing_save(uid)
         store.event_log(uid, "compare", platform=src_key)
         await message.answer(
-            f"🚫 «{esc(name[:70])}» — реплика или «по мотивам»: это не оригинал. "
+            f"😕 «{esc(name[:70])}» — реплика или «по мотивам»: это не оригинал. "
             "Сравниваю только оригинальные товары — у копий другая цена, "
             "комплектация и качество, подбирать к ним аналоги оригинала "
             "некорректно.")
@@ -3258,7 +3267,7 @@ async def _send_compare(message, name: str,
         _trace_stage("total", time.monotonic() - t_all)
         _timing_save(uid)
         store.event_log(uid, "compare", platform=src_key)
-        await message.answer(f"🤷 «{esc(name[:70])}» — {offers_res}")
+        await message.answer(f"😕 «{esc(name[:70])}» — {offers_res}")
         return
     if isinstance(offers_res, BaseException):
         raise offers_res
@@ -3309,7 +3318,7 @@ async def _send_compare(message, name: str,
         _timing_save(uid)
         store.event_log(uid, "compare", platform=src_key)
         await message.answer(
-            f"🚫 «{esc(name[:70])}» — реплика или «по мотивам»: это не оригинал. "
+            f"😕 «{esc(name[:70])}» — реплика или «по мотивам»: это не оригинал. "
             "Сравниваю только оригинальные товары — у копий другая цена, "
             "комплектация и качество, подбирать к ним аналоги оригинала "
             "некорректно.")
@@ -3830,7 +3839,7 @@ async def _tariff_screen_kb(bot: Bot) -> InlineKeyboardMarkup:
     kb = tariff_kb(urls)
     rows = list(kb.inline_keyboard)
     invite = [InlineKeyboardButton(
-        text="👥 Пригласить друга — ещё слот", callback_data="s:invite")]
+        text="👥 Пригласить друга", callback_data="s:invite")]
     # Навигация «Главное меню» остаётся последней строкой (тест меню).
     if rows and rows[-1] and rows[-1][-1].callback_data == "s:home":
         rows.insert(len(rows) - 1, invite)
@@ -3880,7 +3889,7 @@ async def _send_rub_invoices(message: Message) -> None:
 def _with_invite_kb(kb: InlineKeyboardMarkup | None) -> InlineKeyboardMarkup:
     """Добавить к клавиатуре кнопку «Пригласить друга» (бонусный слот)."""
     rows = list(kb.inline_keyboard) if kb is not None else []
-    rows.append([InlineKeyboardButton(text="👥 Пригласить друга — ещё слот",
+    rows.append([InlineKeyboardButton(text="👥 Пригласить друга",
                                       callback_data="s:invite")])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
@@ -4488,7 +4497,7 @@ async def on_text(message: Message) -> None:
         return
     if URL_RE.search(text):
         await message.answer(
-            "Ссылки я понимаю с Wildberries, Ozon, Авито и Яндекс Маркета — "
+            "Ссылки я понимаю с WB, Ozon, Авито и Яндекс Маркета — "
             "пришли ссылку на товар или объявление (или артикул WB).")
         return
     if not _search_query_ok(text):
@@ -4915,7 +4924,7 @@ async def watch_loop(bot: Bot) -> None:
             _ym_mark = f"\n<i>{esc(ym_ad)}</i>" if ym_ad else ""
             _ym_kb = InlineKeyboardMarkup(inline_keyboard=[[
                 InlineKeyboardButton(
-                    text="🛒 Открыть на Яндекс Маркете",
+                    text="🛒 Открыть",
                     url=ym_href or w["url"])]])
             if _watch_should_notify(price_u, base, pct):
                 diff = round((1 - price_u / base) * 100)
@@ -5113,7 +5122,9 @@ async def main() -> None:
     dp.message.register(lambda m: m.answer("Пришли текст или ссылку 🙂"), ~F.text)
     dp.callback_query.register(on_watch_cb, F.data.startswith("w:"))
     dp.callback_query.register(
-        lambda q: q.answer(), F.data == "w_done")  # кнопка «✅ В подписке»
+        # Волна C1 (P2-9): новые кнопки «✅ В подписке» шлют s:unsub;
+        # w_done остаётся для старых сообщений (безопасный ack).
+        lambda q: q.answer(), F.data == "w_done")
     dp.callback_query.register(on_ozon_watch_cb, F.data.startswith("oz:"))
     dp.callback_query.register(on_avito_watch_cb, F.data.startswith("av:"))
     dp.callback_query.register(on_yandex_watch_cb, F.data.startswith("ym:"))

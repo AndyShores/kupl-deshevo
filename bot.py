@@ -3160,7 +3160,11 @@ async def _send_compare(message, name: str,
     # — спорный случай идёт в сравнение/LLM-проверку кандидатов.
     rule_acc = cross.is_source_accessory(name)
     rule_rep = cross.is_replica(name)
-    conflict_min = float(getattr(config, "SEMANTIC_CONFLICT_MIN", 0.85))
+    # Волна D win2: порог из feedback-калибровки (semantic.get_threshold),
+    # getattr-default как fallback — раньше get_threshold не имел ни одного
+    # вызова: цикл calibrate_thresholds писал, но никто не читал.
+    conflict_min = semantic.get_threshold(
+        "conflict_min", float(getattr(config, "SEMANTIC_CONFLICT_MIN", 0.85)))
     peek = None
     if getattr(config, "SEMANTIC_ENABLED", True):
         try:
@@ -3175,7 +3179,9 @@ async def _send_compare(message, name: str,
             "accessory", source="rule", rule_acc=True, sem_acc=False,
             sem_kind=(peek or {}).get("kind"),
             sem_conf=float((peek or {}).get("conf") or 0.0),
-            sem_min=float(getattr(config, "SEMANTIC_ACC_ADD_MIN", 0.85)))
+            sem_min=float(semantic.get_threshold(
+                "acc_add_min", float(getattr(config, "SEMANTIC_ACC_ADD_MIN", 0.85))))
+        )
         _trace_stage("rule", time.monotonic() - t_all)
         _trace_stage("total", time.monotonic() - t_all)
         _timing_save(uid)
@@ -3287,8 +3293,9 @@ async def _send_compare(message, name: str,
     sem = sem_res or (peek if conflict else None)
     sem_k = (sem or {}).get("kind")
     sem_c = float((sem or {}).get("conf") or 0.0)
-    sem_acc = (sem_k == "accessory" and sem_c >= float(
-        getattr(config, "SEMANTIC_ACC_ADD_MIN", 0.85)))
+    # Волна D win2: ACC_ADD_MIN через калибровку (get_threshold), fallback — getattr.
+    sem_acc = (sem_k == "accessory" and sem_c >= semantic.get_threshold(
+        "acc_add_min", float(getattr(config, "SEMANTIC_ACC_ADD_MIN", 0.85))))
     is_acc = eff_rule_acc or sem_acc
     sem_rep = (sem_k == "replica" and sem_c >= 0.7)
     is_rep = rule_rep or sem_rep
@@ -3299,7 +3306,9 @@ async def _send_compare(message, name: str,
                     else ("rule" if eff_rule_acc else "semantic")),
             rule_acc=bool(eff_rule_acc), sem_acc=bool(sem_acc),
             sem_kind=sem_k, sem_conf=sem_c,
-            sem_min=float(getattr(config, "SEMANTIC_ACC_ADD_MIN", 0.85)))
+            sem_min=float(semantic.get_threshold(
+                "acc_add_min", float(getattr(config, "SEMANTIC_ACC_ADD_MIN", 0.85))))
+        )
         _trace_stage("total", time.monotonic() - t_all)
         _timing_save(uid)
         store.event_log(uid, "compare", platform=src_key)

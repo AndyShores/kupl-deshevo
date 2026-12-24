@@ -62,6 +62,10 @@ honest_refusal:
 brand_aliases:
   лакоста: lacoste
   lacoste: лакоста
+  # Волна D win1: транслиты → латинский канон (агрегатор глобален).
+  лакост: lacoste
+  адидас: adidas
+  найк: nike
 
 # Именованные модели: «Air Force 1» = «AF1» = «Air Force 1 Low» = «Air Force 1 '07»
 model_words:

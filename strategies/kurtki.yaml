@@ -74,6 +74,16 @@ brand_aliases:
   arc'teryx: арктик
   патaгониа: patagonia
   patagonia: патaгониа
+  # Волна D win1: чистая кириллица Patagonia (смешанная запись выше не
+  # тронута — агрегатор setdefault берёт первую).
+  патагония: patagonia
+  # Волна D win1: YSL — парфюмерный/фэшн бренд; parfumeria.yaml в зеркале
+  # отсутствует, brand_aliases агрегируются глобально по всем категориям.
+  yves: ysl
+  saint: ysl
+  laurent: ysl
+  йсл: ysl
+  ysl: yves
 
 # Именованные модели курток (без цифр, но уникальные)
 model_words:

@@ -237,7 +237,14 @@ def brand_tokens(text: str) -> set[str]:
             if phr and phr in low:
                 raw -= set(phr.split())
     aliases = strategies.brand_aliases()
-    return {aliases.get(w, w) for w in raw}
+    out = {aliases.get(w, w) for w in raw}
+    # Волна D win1: кириллические транслиты брендов («Хонор», «Лакоста»,
+    # «Кяхер», «Адидас») — через ту же YAML-таблицу алиасов (ключ→канон).
+    for w in re.findall(r"[а-яё]{3,}", low):
+        canon = aliases.get(w)
+        if canon:
+            out.add(canon)
+    return out
 
 
 # Модельные токены: латиница+цифры — A11, S24, X130, RTX4070. Только они
@@ -1627,6 +1634,23 @@ def _strict_title_match(title: str, cand: str) -> bool:
     if not strategies.get(_cat).get("color_affects_identity") \
             and not _garment_types(title):
         sig = {w for w in sig if w not in _COLOR_CANON}
+    # Волна D win4: кандидат — общий target без модификаторов (цвет/пол/возраст):
+    # требовать от него слов-модификаторов источника нельзя — достаточно
+    # бренд+тип (review §4: две цветовые версии могут совпасть с общим target —
+    # принято). Гейт 4c (цвет с обеих сторон) НЕ трогаем. Если после снятия
+    # модификаторов остаётся <2 слов — откат к исходному sig (не рискуем).
+    if not _color_cores(cand) and _gender_class(cand) is None:
+        _brand_t = brand_tokens(bare_t)
+        _type_ids = set(_GARMENT_CANON.values()) | set(_COSMETIC_FORM.values())
+        _aliases = strategies.brand_aliases()
+
+        def _is_identity(w: str) -> bool:
+            return (w in _brand_t or _aliases.get(w, w) in _brand_t
+                    or w in _type_ids)
+
+        _kept = {w for w in sig if _is_identity(w)}
+        if len(_kept) >= 2:
+            sig = _kept
     if len(sig) < 2:
         return True
     cl = _syn_normalize(_strip_parens(cand)).lower()
@@ -1634,7 +1658,26 @@ def _strict_title_match(title: str, cand: str) -> bool:
     if head in sig and head in brand_tokens(bare_t) and head not in cl \
             and len(sig) > 2:
         sig.discard(head)
-    return all(_stem(w) in cl for w in sig)
+    # Волна D win1: бренд-алиасы YAML работают и в строгом гейте — каждое
+    # значимое слово сверяется по всем формам одного канонического бренда
+    # («Lacoste»≡«Лакоста», «Yves Saint Laurent»≡«YSL»). Таблица из YAML,
+    # не хардкод; учтены оба направления записей (setdefault-агрегатор).
+    aliases = strategies.brand_aliases()
+
+    def _word_in_cl(w: str) -> bool:
+        if _stem(w) in cl:
+            return True
+        if not aliases:
+            return False
+        canon = aliases.get(w)
+        if canon is None:
+            # w — канон: подходят и его транслит-ключи (обратное направление)
+            return any(_stem(k) in cl for k, v in aliases.items() if v == w)
+        if _stem(canon) in cl:
+            return True
+        return any(_stem(k) in cl for k, v in aliases.items() if v == canon)
+
+    return all(_word_in_cl(w) for w in sig)
 
 
 # Вариант-модификаторы модели: асимметрия «S40» vs «S40 Pro» — ДРУГАЯ модель.
@@ -1719,7 +1762,10 @@ def _modifier_conflict(title: str, cand: str) -> bool:
 # ложный different на верной паре.
 _STATE_USED_RE = re.compile(
     r"восстановленн|востановленн|refurbish|refurb|подержан|"
-    r"б\s*/\s*у\b|активированн", re.I)
+    r"б\s*/\s*у\b|активированн|"
+    # Волна D win5: «уцен/уцененный/уценка» — состояние б/у (раньше в
+    # _GLOBAL_TRAPS был только «уценка», FP-текст — «уцен», подстрока не ловилась).
+    r"уцен\w*", re.I)
 _STATE_NEW_RE = re.compile(
     r"(?<![а-яё])(?:нов(?:ый|ая|ое|ые|ого|ому)|запечатан\w*|sealed)", re.I)
 _PANEL_RULES = (
@@ -2104,13 +2150,22 @@ def _similar(title: str, cand: str, cand_brand: str = "",
     # его содержать (в названии или в поле brand). Кириллические бренды и
     # нерознанные линейки (vivobook→asus) — через алиасы YAML / LLM.
     bt = brand_tokens(full)
-    if bt and not (bool(bt & brand_tokens(cand))
-                   or bool(bt & brand_tokens(cand_brand))):
-        return False
-    # 4. модель и диагональ (модель — из названия; диагональ ТВ — отдельно)
     mt = model_tokens(title)
     cmt = model_tokens(cand)
     tv = _tv_like(title)
+    if bt and not (bool(bt & brand_tokens(cand))
+                   or bool(bt & brand_tokens(cand_brand))):
+        # Волна D win3: бренд не совпал, но точный модельный код идентичен —
+        # гейт пропускаем (warning), шаг 5 вернёт same. Иначе честная пара
+        # «43NU800B6LC у источника без бренда» ↔ «LG 43NU800B6LC» отсекалась
+        # брендом. Зеркало исключения — kupl-research/golden/harness.py.
+        _code_same = bool(mt & cmt) or (
+            tv and mt and bool(_model_cores(mt) & _model_cores(cmt)))
+        if _code_same:
+            _register_warning("бренд не совпал, но модельный код идентичен")
+        else:
+            return False
+    # 4. модель и диагональ (модель — из названия; диагональ ТВ — отдельно)
     model_match = bool(mt & cmt)
     if not model_match and tv and mt:
         model_match = bool(_model_cores(mt) & _model_cores(cmt))

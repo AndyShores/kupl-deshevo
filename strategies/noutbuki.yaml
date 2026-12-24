@@ -81,3 +81,7 @@ brand_aliases:
   victus: hp
   magbook: honor
   matebook: huawei
+  # Волна D win1: транслит бренда и линейка Honor (агрегатор глобален —
+  # работает во всех категориях; направление транслит→латинский канон).
+  хонор: honor
+  magicbook: honor

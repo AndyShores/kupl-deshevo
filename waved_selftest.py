@@ -1,0 +1,84 @@
+# -*- coding: utf-8 -*-
+"""waved_selftest — Волна D (R3 quickwins, 25.12.2026).
+
+Новые кейсы приёмки по quickwins_impl_spec.md (24.12.2026):
+  win1 brand_aliases: brand_tokens("Хонор 600 Lite") & brand_tokens("Honor 600 Lite")
+  win2 get_threshold: калибровка acc_add_min читается из semantic.calibration
+  win3 model-code gate: _similar("43\" DLED 43NU800B6LC", "LG 43NU800B6LC")
+  win4 generic target: _similar("Жилет Patagonia утеплённый,черный", "Жилет Patagonia")
+  win5 accessory+state: is_source_accessory("Электроголова …"), _state_level("уцен")
+"""
+import sys
+
+import cross
+import strategies
+
+
+def check(name, cond, detail=""):
+    print(("PASS" if cond else "FAIL") + f"  {name}" + (f"  [{detail}]" if detail else ""))
+    return bool(cond)
+
+
+def main() -> int:
+    ok = True
+
+    # --- win1: brand_aliases (Хонор↔Honor через YAML-таблицу) ---
+    t1 = cross.brand_tokens("Хонор 600 Lite")
+    t2 = cross.brand_tokens("Honor 600 Lite")
+    ok &= check("win1: brand_tokens Хонор/Honor пересекаются",
+                bool(t1 & t2), f"{sorted(t1)} vs {sorted(t2)}")
+
+    # --- win2: get_threshold читает feedback-калибровку ---
+    import config
+    import semantic
+    import store
+    saved_cal = None
+    saved_calib = getattr(config, "SEMANTIC_CALIBRATE", None)
+    try:
+        try:
+            saved_cal = store.setting_get("semantic.calibration")
+        except Exception:  # noqa: BLE001
+            saved_cal = None
+        config.SEMANTIC_CALIBRATE = True
+        store.setting_set("semantic.calibration",
+                          {"acc_add_min": 0.9, "conflict_min": 0.9, "ts": 0.0})
+        acc = semantic.get_threshold("acc_add_min", 0.85)
+        conf = semantic.get_threshold("conflict_min", 0.85)
+        ok &= check("win2: get_threshold acc_add_min=0.9 из калибровки",
+                    abs(acc - 0.9) < 1e-9, f"acc={acc}")
+        ok &= check("win2: get_threshold conflict_min=0.9 из калибровки",
+                    abs(conf - 0.9) < 1e-9, f"conf={conf}")
+        # кандидат kind=accessory conf=0.87 при пороге 0.9 → отклонён
+        ok &= check("win2: accessory conf=0.87 < 0.9 отклонён", 0.87 < acc)
+    finally:
+        try:
+            store.setting_set("semantic.calibration", saved_cal or {})
+        except Exception:  # noqa: BLE001
+            pass
+        if saved_calib is not None:
+            config.SEMANTIC_CALIBRATE = saved_calib
+
+    # --- win3: точный модельный код при отсутствующем бренде одной стороны ---
+    ok &= check("win3: _similar 43NU800B6LC (DLED без бренда vs LG)",
+                cross._similar('43" Телевизор DLED 43NU800B6LC, 4K UHD Smart TV',
+                               'LG Телевизор 43NU800B6LC 43″ 4K UHD') is True)
+
+    # --- win4: общий target без модификаторов ---
+    ok &= check("win4: _similar Жилет Patagonia (модификаторы источника сняты)",
+                cross._similar("Жилет Patagonia утеплённый,черный",
+                               "Жилет Patagonia") is True)
+
+    # --- win5: аксессуар электроголова + состояние «уцен» ---
+    ok &= check("win5: is_source_accessory Электроголова",
+                strategies.is_source_accessory("Электроголова Dyson V8 V11") is True)
+    ok &= check("win5: _state_level «Товар уцен» == 0",
+                cross._state_level("Товар уцен") == 0)
+    ok &= check("win5: _state_level «Товар уцененный» == 0",
+                cross._state_level("Товар уцененный") == 0)
+
+    print("RESULT:", "ALL PASS" if ok else "FAILURES PRESENT")
+    return 0 if ok else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

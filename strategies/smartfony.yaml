@@ -82,3 +82,19 @@ brand_validation:
 honest_refusal:
   min_params_matched: 3          # бренд + модель + объём памяти
   min_search_results: 4          # n ≤ 3 = провал выдачи → ретрай/отказ (находка 0, 07)
+
+# Волна D win1: бренд-алиасы (агрегатор глобален): транслиты и линейки →
+# латинский канон.
+brand_aliases:
+  хонор: honor
+  # Волна D win1 — УДАЛЕНЫ galaxy/галакси→samsung: алиас линейки добавляет
+  # samsung в бренд-сет чужого тайтла («Xiaomi Galaxy S24») → bs&bc≠∅ и
+  # bs_card in bc срабатывают ложно, бренд-вето W6 (semantic.score_pair)
+  # обходится. Суббренд-алиасы redmi/poco/iphone оставлены (Redmi⊂Xiaomi —
+  # истинная семья, конфликт не считается, см. комментарий 23.12 в semantic).
+  redmi: xiaomi
+  редми: xiaomi
+  poco: xiaomi
+  поко: xiaomi
+  iphone: apple
+  айфон: apple

@@ -100,11 +100,49 @@ def _recent_queries(days: int = 21, limit: int = 80) -> list[dict]:
     return list(latest.values())
 
 
-def collect_deals(limit: int = 6) -> tuple[list[dict], str]:
-    """Товары из последних реальных поисков. (items, query_подписи)."""
-    for r in _recent_queries(days=21, limit=80):
+def _payload_key(items: list[dict]) -> tuple[str, ...]:
+    return tuple(sorted(str(it.get("nm")) for it in items))
+
+
+def _used_payloads() -> set[tuple[str, ...]]:
+    """Наборы товаров уже существующих постов (черновики и опубликованные)."""
+    used: set[tuple[str, ...]] = set()
+    for p in store.content_post_list(500):
+        try:
+            ids = json.loads(p.get("payload_json") or "[]")
+        except (TypeError, ValueError):
+            continue
+        if isinstance(ids, list) and ids:
+            used.add(tuple(sorted(str(x) for x in ids)))
+    return used
+
+
+def _rotated_queries(days: int = 21, limit: int = 80) -> list[dict]:
+    """Свежие запросы с ротацией: следующий после content.last_query."""
+    rows = _recent_queries(days, limit)
+    last = " ".join(str(store.setting_get("content.last_query") or "")
+                    .lower().split())
+    if last and rows:
+        keys = [" ".join(str(r.get("query") or "").lower().split())
+                for r in rows]
+        if last in keys:
+            i = keys.index(last)
+            rows = rows[i + 1:] + rows[:i + 1]
+    return rows
+
+
+def collect_deals(limit: int = 6,
+                  used_payloads: set[tuple[str, ...]] | None = None
+                  ) -> tuple[list[dict], str]:
+    """Товары из последних реальных поисков. (items, query_подписи).
+
+    Ротация запросов и пропуск наборов, уже встречавшихся в постах
+    (дедуп по payload). Нет нового набора — пустой результат.
+    """
+    used = used_payloads if used_payloads is not None else set()
+    for r in _rotated_queries(days=21, limit=80):
         items = _good_products(r.get("products") or [], r.get("query") or "")
-        if items:
+        if items and _payload_key(items[:limit]) not in used:
             return items[:limit], str(r.get("query") or "")
     # фолбэк: search_cache (payload содержит только товары, без текста запроса)
     try:
@@ -124,13 +162,14 @@ def collect_deals(limit: int = 6) -> tuple[list[dict], str]:
         except (TypeError, ValueError):
             continue
         items = _good_products(prods, "")
-        if items:
+        if items and _payload_key(items[:limit]) not in used:
             return items[:limit], ""
     return [], ""
 
 
-def build_deals_post() -> dict | None:
-    items, query = collect_deals(6)
+def build_deals_post(used_payloads: set[tuple[str, ...]] | None = None
+                     ) -> dict | None:
+    items, query = collect_deals(6, used_payloads=used_payloads)
     if not items:
         return None
     stamp = time.strftime("%Y%m%d")
@@ -162,12 +201,15 @@ def build_deals_post() -> dict | None:
 
 
 def generate_post(kind: str = "deals") -> dict | None:
-    """Сгенерировать пост и сохранить черновик. None — нет данных."""
-    post = build_deals_post()
+    """Сгенерировать пост и сохранить черновик. None — нет новых данных."""
+    post = build_deals_post(used_payloads=_used_payloads())
     if not post:
         return None
     pid = store.content_post_add(post["kind"], post["title"], post["text"],
                                  payload_json=post["payload"], status="draft")
+    qkey = " ".join(str(post.get("query") or "").lower().split())
+    if qkey:
+        store.setting_set("content.last_query", qkey)
     rec = store.content_post_get(pid)
     if rec:
         return rec
@@ -224,6 +266,9 @@ async def content_loop(bot) -> None:
                             post = generate_post()
                             if post:
                                 await publish_post(bot, post.get("id"))
+                            else:
+                                log.info("content_loop %s: нет новых данных, слот пропущен",
+                                         slot)
                             store.setting_set("content.last_slot", slot)
                         else:
                             # канала ещё нет — копим черновики (1 в день)
@@ -323,7 +368,7 @@ def build_rss(base_url: str | None = None, limit: int = 20) -> str:
     base = str(base_url or getattr(config, "PUBLIC_BASE_URL", "")
                or "").rstrip("/")
     posts = [p for p in store.content_post_list(int(limit or 20))
-             if p.get("status") in ("published", "draft")]
+             if p.get("status") == "published"]
     items = []
     for p in posts:
         link = f"{base}/post/{p['id']}"
@@ -348,7 +393,7 @@ def build_sitemap(base_url: str | None = None) -> str:
     for c in top_categories(60, 200):
         urls.append(base + "/top?q=" + quote(c["key"]))
     for p in store.content_post_list(200):
-        if p.get("status") in ("published", "draft"):
+        if p.get("status") == "published":
             urls.append(f"{base}/post/{p['id']}")
     try:
         con = store.db()

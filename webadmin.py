@@ -1720,7 +1720,8 @@ async def page_post(request: web.Request) -> web.Response:
     except (TypeError, ValueError):
         pid = 0
     rec = store.content_post_get(pid) if pid else None
-    if not rec:
+    if not rec or rec.get("status") != "published":
+        # черновики/ошибки/удалённые не публикуем (утечка в SEO/OG)
         return web.Response(text=_public_page(
             "Пост не найден", "Пост не найден",
             "<h1>Пост не найден</h1><p><a href=\"/top\">К подборкам</a></p>"),
@@ -1967,7 +1968,7 @@ async def api_growth_content_generate(request: web.Request) -> web.Response:
     post = content_gen.generate_post()
     if not post:
         return _json({"ok": False,
-                      "error": "нет данных поиска для поста"}, 400)
+                      "error": "нет новых данных для поста"}, 400)
     return _json({"ok": True, "post": post})
 
 

@@ -268,6 +268,15 @@ try:
           post and "Ноутбук Taganay" in post["text"]
           and "45 240 ₽" in post["text"]
           and "Мусорный товар" not in post["text"], post and post["text"][:300])
+    draft_url = "https://example.test/post/%d" % post["id"]
+    draft_rss = content_gen.build_rss("https://example.test")
+    draft_sm = content_gen.build_sitemap("https://example.test")
+    check("C1 черновик скрыт из RSS и sitemap",
+          draft_url not in draft_rss and draft_url not in draft_sm,
+          (draft_url, draft_rss[:160]))
+    again = content_gen.generate_post()
+    check("C1 дубль payload не генерируется (слот пропущен)", again is None,
+          again and again.get("title"))
     fb = FakeBot()
     pub_no = run(content_gen.publish_post(fb, post["id"]))
     check("C1 без канала публикация не падает",
@@ -290,6 +299,17 @@ try:
     tp = content_gen.top_products("ноутбук до 50000")
     check("C1 /top?q= отдаёт товары запроса",
           tp and tp["items"] and tp["items"][0]["nm"] == 367356138, tp)
+    store.search_log_add("Наушники", [
+        {"id": 551349560, "name": "Наушники Galaxy Buds3 Pro Silver",
+         "brand": "Samsung", "salePriceU": 1420500, "priceU": 1952300,
+         "rating": 5, "feedbacks": 1137}], 0, 2000000)
+    post2 = content_gen.generate_post()
+    check("C1 ротация запросов: следующий пост по новому запросу",
+          post2 and "Galaxy Buds3 Pro" in post2["text"]
+          and "Наушники" in post2["title"] and post2["id"] != post["id"],
+          post2 and post2["title"])
+    check("C1 после обхода запросов новый дубль не создаётся",
+          content_gen.generate_post() is None)
 
     # ---------------- W1: веб-панель ----------------
     config.WEBADMIN_PASSWORD = "testpass123"
@@ -353,12 +373,26 @@ try:
             check("W1 POST статуса задачи",
                   r.status == 200 and j["task"]["status"] == "backlog", j)
             webadmin._BOT = FakeBot()
+            store.search_log_add("Пылесос", [
+                {"id": 990001, "name": "Пылесос беспроводной Verto X12",
+                 "brand": "Verto", "salePriceU": 899000,
+                 "priceU": 1299000, "rating": 4.9, "feedbacks": 420}],
+                0, 1500000)
             r = await client.post("/api/growth/content/generate", json={})
             j = await r.json()
             check("W1 POST генерации поста",
                   r.status == 200 and j.get("ok") is True
                   and j["post"].get("id"), j)
             npid = j["post"]["id"]
+            r = await client.get("/post/%d" % npid)
+            check("W1 черновик /post → 404", r.status, 404)
+            r = await client.get("/rss.xml")
+            rtxt = await r.text()
+            r = await client.get("/sitemap.xml")
+            stxt = await r.text()
+            check("W1 черновик не попадает в RSS и sitemap",
+                  ("/post/%d" % npid) not in rtxt
+                  and ("/post/%d" % npid) not in stxt)
             r = await client.post("/api/growth/content/publish",
                                   json={"id": npid})
             j = await r.json()

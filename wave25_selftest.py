@@ -332,6 +332,20 @@ try:
           len(uniq) == 2 and uniq[0]["nm"] in (9001, 9002)
           and any(u["nm"] == 9003 for u in uniq),
           [u["name"] for u in uniq])
+    root_prods = [
+        {"id": 9101, "root": 555, "name": "Наушники Major 5, черные",
+         "salePriceU": 922500, "rating": 5, "feedbacks": 3751},
+        {"id": 9102, "root": 555, "name": "Наушники Major 5, синий",
+         "salePriceU": 922500, "rating": 5, "feedbacks": 3751},
+        {"id": 9103, "root": 555, "name": "Major V большие",
+         "salePriceU": 922500, "rating": 5, "feedbacks": 3751},
+        {"id": 9104, "root": 777, "name": "Наушники другие",
+         "salePriceU": 500000, "rating": 4.9, "feedbacks": 900},
+    ]
+    r_uniq = content_gen._good_products(root_prods, "наушники")
+    check("C1 дедуп по root WB: варианты цвета/названия одного товара — один",
+          len(r_uniq) == 2 and {u["nm"] for u in r_uniq} == {9101, 9104},
+          [u["nm"] for u in r_uniq])
     cov = content_gen._cover_text(
         {"title": "🔎 Находки с высоким рейтингом",
          "text": "🔎 Находки\n• Товар А — 100 ₽\n• Товар Б — 200 ₽\nСсылка"})

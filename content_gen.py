@@ -67,6 +67,7 @@ def _product_item(p: dict, query: str = "") -> dict | None:
     except (TypeError, ValueError):
         feedbacks = 0
     return {"nm": nm, "name": name[:200], "brand": str(p.get("brand") or "")[:80],
+            "root": str(p.get("root") or ""),
             "price_u": price, "old_u": old if discount else None,
             "discount_pct": discount, "rating": rating,
             "feedbacks": feedbacks, "query": query[:120],
@@ -93,15 +94,20 @@ def _good_products(products: list[dict], query: str = "") -> list[dict]:
         out.append(it)
     out.sort(key=lambda x: (-(x["rating"] * min(x["feedbacks"], 5000)),
                             x["price_u"]))
-    # разные карточки WB с одинаковым названием (другие продавцы) — один товар
+    # один товар = одна карточка: WB отдаёт один и тот же товар (root) разными
+    # карточками цветов/продавцов с тем же названием, ценой, рейтингом и отзывами
     uniq: list[dict] = []
     seen_names: set[str] = set()
+    seen_roots: set[str] = set()
     for it in out:
         nk = _name_key(it["name"])
-        if nk and nk in seen_names:
+        rt = str(it.get("root") or "")
+        if (nk and nk in seen_names) or (rt and rt in seen_roots):
             continue
         if nk:
             seen_names.add(nk)
+        if rt:
+            seen_roots.add(rt)
         uniq.append(it)
     return uniq
 
@@ -267,6 +273,13 @@ def collect_deals(limit: int = 6,
 def build_deals_post(used_payloads: set[tuple[str, ...]] | None = None
                      ) -> dict | None:
     items, query = collect_deals(6, used_payloads=used_payloads)
+    if not items:
+        return None
+    return format_deals_post(items, query)
+
+
+def format_deals_post(items: list[dict], query: str = "") -> dict | None:
+    """Текст поста-подборки из готовых уникальных товаров."""
     if not items:
         return None
     stamp = time.strftime("%Y%m%d")

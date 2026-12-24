@@ -496,7 +496,7 @@ def _wrap_text(draw, text: str, font, max_width: float) -> list[str]:
 def _img_clean(s: str) -> str:
     """Убрать эмодзи/символы вне глифов DejaVu, чтобы в картинке не было квадратов."""
     import re  # noqa: PLC0415
-    return re.sub(r"[^\w\s.,:;!?%«»—–\-+₽/@#№()…\"']", "", str(s or ""))
+    return re.sub(r"[^\w\s.,:;!?%«»—–\-+₽/@#№()…\"'=&]", "", str(s or ""))
 
 
 def render_post_image(rec: dict, fmt: str = "PNG") -> bytes:

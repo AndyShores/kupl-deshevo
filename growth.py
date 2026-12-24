@@ -98,6 +98,32 @@ def content_hours() -> list[int]:
     return sorted(out) or [10, 18]
 
 
+# ---------------- Instagram (24.12.2026) ----------------
+
+def instagram_enabled() -> bool:
+    return _get_bool("content.instagram_enabled",
+                     getattr(config, "CONTENT_INSTAGRAM_ENABLED", True))
+
+
+def instagram_user_id() -> str:
+    raw = store.setting_get("content.instagram_user_id", "") or ""
+    return str(raw or getattr(config, "INSTAGRAM_USER_ID", "") or "").strip()
+
+
+def instagram_handle() -> str:
+    raw = store.setting_get("content.instagram_handle", "") or ""
+    return str(raw or getattr(config, "INSTAGRAM_HANDLE", "") or "").strip()
+
+
+def instagram_token() -> str:
+    raw = store.setting_get("content.instagram_token", "") or ""
+    return str(raw or getattr(config, "INSTAGRAM_ACCESS_TOKEN", "") or "").strip()
+
+
+def instagram_configured() -> bool:
+    return bool(instagram_user_id() and instagram_token())
+
+
 def monthly_cap_u() -> int:
     return max(0, _get_int("growth.monthly_cap_u",
                            getattr(config, "ADS_MONTHLY_CAP_U", 0)))
@@ -158,6 +184,11 @@ def settings_snapshot() -> dict:
         "content.enabled": content_enabled(),
         "content.channel_id": content_channel(),
         "content.hours": content_hours(),
+        "content.instagram_enabled": instagram_enabled(),
+        "content.instagram_user_id": instagram_user_id(),
+        "content.instagram_handle": instagram_handle(),
+        "content.instagram_has_token": bool(instagram_token()),
+        "content.instagram_configured": instagram_configured(),
         "public_base_url": getattr(config, "PUBLIC_BASE_URL", ""),
         "bot_username": getattr(config, "BOT_USERNAME", ""),
         "budget": budget_status(),

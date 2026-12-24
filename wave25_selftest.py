@@ -419,6 +419,102 @@ try:
             check("W1 рост: таблица показывает, куда пошёл контент",
                   "Куда отправлен" in gtxt and "Telegram: " in gtxt
                   and "RSS/сайт" in gtxt and "не отправлен" in gtxt, True)
+
+            # ---------------- IG: Instagram-публикация ----------------
+            orig_ig_post = content_gen._ig_form_post
+            orig_public = config.PUBLIC_BASE_URL
+            config.PUBLIC_BASE_URL = "https://example.test"
+            r = await client.post("/api/growth/settings", json={
+                "content.instagram_enabled": True,
+                "content.instagram_user_id": "17841400000000000",
+                "content.instagram_handle": "@kupl_deshevo",
+                "content.instagram_token": "IG-SECRET-TOKEN"})
+            j = await r.json()
+            check("IG настройки: сохранены, токен не раскрывается",
+                  r.status == 200 and j.get("ok") is True
+                  and j["settings"].get("content.instagram_configured") is True
+                  and j["settings"].get("content.instagram_has_token") is True
+                  and "IG-SECRET-TOKEN" not in str(j)
+                  and store.setting_get("content.instagram_token") == "IG-SECRET-TOKEN",
+                  j.get("settings"))
+            store.search_log_add("Кофеварка", [
+                {"id": 770001, "name": "Кофеварка рожковая Kitfort KT-7110",
+                 "brand": "Kitfort", "salePriceU": 699000, "priceU": 999000,
+                 "rating": 4.8, "feedbacks": 310}], 0, 1200000)
+            r = await client.post("/api/growth/content/generate", json={})
+            j = await r.json()
+            ig_pid = j["post"]["id"]
+            tok_img = content_gen.post_image_token(ig_pid)
+            r = await client.get("/post/%d/image.jpg" % ig_pid)
+            check("IG картинка черновика без подписи → 404", r.status, 404)
+            r = await client.get("/post/%d/image.jpg?t=%s" % (ig_pid, tok_img))
+            ibody = await r.read()
+            check("IG картинка черновика по подписи → JPEG",
+                  r.status == 200 and r.headers.get("Content-Type") == "image/jpeg"
+                  and ibody[:2] == b"\xff\xd8" and len(ibody) > 5000,
+                  (r.status, len(ibody)))
+            r = await client.get("/post/%d/image.png" % npid)
+            check("опубликованный пост: PNG-картинка без подписи",
+                  r.status == 200 and r.headers.get("Content-Type") == "image/png",
+                  r.status)
+            ig_calls = []
+
+            async def _ig_ok(url, data):
+                ig_calls.append((url, dict(data)))
+                return {"id": "cont-1" if url.endswith("/media") else "media-42"}
+
+            content_gen._ig_form_post = _ig_ok
+            r = await client.post("/api/growth/content/publish", json={"id": ig_pid})
+            j = await r.json()
+            dl = {d["network"]: d for d in store.content_delivery_list(ig_pid)}
+            check("IG публикация: Telegram + Instagram, media id записан",
+                  r.status == 200 and j.get("ok") is True
+                  and j["results"]["instagram"].get("ok") is True
+                  and dl.get("telegram", {}).get("status") == "published"
+                  and dl.get("instagram", {}).get("status") == "published"
+                  and dl["instagram"].get("external_id") == "media-42"
+                  and dl["instagram"].get("target") == "@kupl_deshevo",
+                  (j.get("results"), dl))
+            check("IG: media-контейнер получил image_url .jpg и caption",
+                  len(ig_calls) == 2
+                  and ig_calls[0][0] == "https://graph.facebook.com/v23.0/17841400000000000/media"
+                  and ig_calls[0][1].get("image_url", "").startswith(
+                      "https://example.test/post/%d/image.jpg?t=" % ig_pid)
+                  and ig_calls[0][1].get("caption")
+                  and ig_calls[0][1].get("access_token") == "IG-SECRET-TOKEN"
+                  and ig_calls[1][0] == "https://graph.facebook.com/v23.0/17841400000000000/media_publish"
+                  and ig_calls[1][1].get("creation_id") == "cont-1", ig_calls)
+            store.search_log_add("Тостер", [
+                {"id": 770002, "name": "Тостер Kitfort КТ-2025",
+                 "brand": "Kitfort", "salePriceU": 249000, "priceU": 399000,
+                 "rating": 4.7, "feedbacks": 150}], 0, 600000)
+            r = await client.post("/api/growth/content/generate", json={})
+            j = await r.json()
+            ig_pid2 = j["post"]["id"]
+
+            async def _ig_fail(url, data):
+                raise RuntimeError("Instagram API HTTP 400: неверный токен (код 190)")
+
+            content_gen._ig_form_post = _ig_fail
+            r = await client.post("/api/growth/content/publish", json={"id": ig_pid2})
+            j = await r.json()
+            dl2 = {d["network"]: d for d in store.content_delivery_list(ig_pid2)}
+            check("IG ошибка: Telegram ушёл, у Instagram статус error и текст ошибки",
+                  r.status == 200 and j.get("ok") is True
+                  and dl2.get("telegram", {}).get("status") == "published"
+                  and dl2.get("instagram", {}).get("status") == "error"
+                  and "код 190" in (dl2.get("instagram", {}).get("error") or "")
+                  and "Instagram" in (store.content_post_get(ig_pid2).get("error") or ""),
+                  (j.get("results"), dl2))
+            r = await client.get("/api/growth?days=30")
+            gj = await r.json()
+            p_ig = [p for p in gj.get("posts", []) if p.get("id") == ig_pid][0]
+            check("IG: /api/growth отдаёт доставки и счётчики контента",
+                  len(p_ig.get("deliveries", [])) == 2
+                  and gj.get("content", {}).get("published", 0) >= 2,
+                  (p_ig.get("deliveries"), gj.get("content")))
+            content_gen._ig_form_post = orig_ig_post
+            config.PUBLIC_BASE_URL = orig_public
             r = await client.post("/api/growth/report/send", json={})
             j = await r.json()
             check("W1 POST отчёта админу",

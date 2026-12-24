@@ -418,10 +418,16 @@ _GROWTH_BODY = r"""
       <div><label><input id="s_content" type="checkbox" style="width:auto"> Автоконтент</label></div>
       <div><label>ID канала (напр. -1001234567890)</label><input id="s_channel" type="text"></div>
       <div><label>Часы публикаций (через запятую)</label><input id="s_hours" type="text" placeholder="10,18"></div>
+      <div><label><input id="s_ig_enabled" type="checkbox" style="width:auto"> Публиковать в Instagram</label></div>
+      <div><label>Instagram user ID (Business/Creator)</label><input id="s_ig_user" type="text" placeholder="17841400000000000"></div>
+      <div><label>Instagram @ник (для отображения)</label><input id="s_ig_handle" type="text" placeholder="@kupl_deshevo"></div>
+      <div><label>Токен доступа Instagram (пусто — не менять)</label><input id="s_ig_token" type="password" autocomplete="new-password"></div>
+      <div><label><input id="s_ig_clear" type="checkbox" style="width:auto"> Очистить токен Instagram</label></div>
       <div><label>Лимит рекламы, ₽/мес</label><input id="s_cap" type="number" min="0" step="1"></div>
       <div><label>Макс. CAC, ₽ за активацию</label><input id="s_cac" type="number" min="0" step="1"></div>
       <div><label><input id="s_ads" type="checkbox" style="width:auto"> Платные кампании разрешены</label></div>
     </div>
+    <div id="s_ig_state" class="mut" style="margin-top:8px"></div>
     <div style="margin-top:10px"><button class="btn ok" onclick="saveGrowthSettings()">Сохранить настройки</button></div>
     <div id="s_pub" class="mut" style="margin-top:8px"></div>
   </div>
@@ -479,16 +485,37 @@ async function loadGrowth(){
     const cst=G.content||{};
     const chName=G.settings['content.channel_id']||'';
     const hrs=(G.settings['content.hours']||[]).map(h=>String(h).padStart(2,'0')+':00').join(', ')||'—';
+    const igOn=!!G.settings['content.instagram_configured']&&G.settings['content.instagram_enabled']!==false;
+    const igRaw=G.settings['content.instagram_handle']||G.settings['content.instagram_user_id']||'';
+    const igName=igRaw?(igRaw.startsWith('@')?igRaw:'@'+igRaw):'';
     document.getElementById('gcontent').innerHTML=
-      'Telegram-канал: <b>'+esc(chName||'не задан')+'</b> · автопостинг: '+(G.settings['content.enabled']?'вкл':'выкл')+
-      ' · слоты: '+esc(hrs)+' · <span class="mut">RSS, сайт /post и sitemap получают только опубликованные посты; другие соцсети не подключены</span><br>'+
+      'Telegram-канал: <b>'+esc(chName||'не задан')+'</b> · Instagram: <b>'+
+      (igOn?esc(igName||'настроен'):(G.settings['content.instagram_configured']?'выключен':'не настроен'))+'</b>'+
+      ' · автопостинг: '+(G.settings['content.enabled']?'вкл':'выкл')+' · слоты: '+esc(hrs)+
+      ' · <span class="mut">RSS, сайт /post и sitemap получают только опубликованные посты</span><br>'+
       'Черновики: '+(cst.draft||0)+' · опубликовано: '+(cst.published||0)+' · ошибки: '+(cst.error||0);
+    const gchip=(ok,label,title)=>'<span class="badge '+(ok===true?'ok':ok===false?'bad':'warn')+'"'+(title?' title="'+esc(title)+'"':'')+'>'+esc(label)+'</span>';
     const gdest=p=>{
       const st=p.status||'draft';
-      const target=p.channel||chName||'канал не задан';
-      if(st==='published') return '<span class="badge ok">Telegram: '+esc(target)+'</span> <span class="badge ok">RSS/сайт</span>';
-      if(st==='error') return '<span class="badge bad">Telegram: '+esc(target)+' — ошибка</span> <span class="badge warn">не отправлен</span><div class="mut">'+esc((p.error||'').slice(0,140))+'</div>';
-      return '<span class="badge warn">не отправлен</span> <span class="mut">черновик: ни в Telegram, ни в RSS/сайт</span>';
+      const byNet={};(p.deliveries||[]).forEach(d=>byNet[d.network]=d);
+      let h='';let err='';
+      const tg=byNet.telegram;
+      if(tg){
+        if(tg.status==='published') h+=gchip(true,'Telegram: '+(tg.target||chName||''));
+        else {h+=gchip(false,'Telegram: '+(tg.target||chName||'')+' — ошибка',tg.error||'');err=tg.error||'';}
+      } else if(st==='published') h+=gchip(true,'Telegram: '+(p.channel||chName||''));
+      else h+=gchip(null,'Telegram: не отправлен');
+      const ig=byNet.instagram;
+      if(ig){
+        if(ig.status==='published') h+=' '+gchip(true,'Instagram: '+(ig.target||igName||'')+' ✓','media id '+(ig.external_id||''));
+        else {h+=' '+gchip(false,'Instagram: '+(ig.target||igName||'')+' — ошибка',ig.error||'');err=err||ig.error||'';}
+      } else if(!igOn) h+=' '+gchip(null,'Instagram: не настроен');
+      else if(st==='published') h+=' '+gchip(null,'Instagram: не отправлялся');
+      else h+=' '+gchip(null,'Instagram: не отправлен');
+      if(st==='published') h+=' '+gchip(true,'RSS/сайт');
+      if(err) h+='<div class="mut">'+esc(err.slice(0,160))+'</div>';
+      else if(st==='error'&&p.error) h+='<div class="mut">'+esc(p.error.slice(0,160))+'</div>';
+      return h;
     };
     document.getElementById('gposts').innerHTML='<tr><th>#</th><th>Заголовок</th><th>Куда отправлен</th><th>Статус</th><th>Создан</th><th>Опубликован</th><th>Действие</th></tr>'+
       (G.posts||[]).map(p=>`<tr><td>${p.id}</td><td title="${esc((p.text||'').slice(0,400))}">${esc(p.title)}</td><td>${gdest(p)}</td><td><span class="badge">${esc(p.status)}</span></td><td>${fmtTs(p.ts)}</td><td>${p.published_ts?fmtTs(p.published_ts):'—'}</td><td>${p.status!=='published'?`<button class="btn sm ok" onclick="pubPost(${p.id})">Опубликовать</button>`:`<a class="btn sm gray" href="/post/${p.id}" target="_blank">Открыть</a>`}</td></tr>`).join('')||'<tr><td colspan="7" class="mut">Постов нет — нажмите «Сгенерировать пост»</td></tr>';
@@ -504,6 +531,15 @@ async function loadGrowth(){
     document.getElementById('s_content').checked=!!s['content.enabled'];
     document.getElementById('s_channel').value=s['content.channel_id']||'';
     document.getElementById('s_hours').value=(s['content.hours']||[]).join(',');
+    document.getElementById('s_ig_enabled').checked=s['content.instagram_enabled']!==false;
+    document.getElementById('s_ig_user').value=s['content.instagram_user_id']||'';
+    document.getElementById('s_ig_handle').value=s['content.instagram_handle']||'';
+    document.getElementById('s_ig_token').value='';
+    document.getElementById('s_ig_clear').checked=false;
+    document.getElementById('s_ig_state').textContent='Instagram: '+(s['content.instagram_configured']?'настроен':'не настроен')+
+      ' · токен: '+(s['content.instagram_has_token']?'задан':'не задан')+
+      ' · user ID: '+(s['content.instagram_user_id']||'не задан')+
+      ' · нужен Business/Creator аккаунт, привязанный к странице Facebook, и токен с правом instagram_content_publish';
     document.getElementById('s_cap').value=Math.round((s['growth.monthly_cap_u']||0)/100);
     document.getElementById('s_cac').value=s['growth.cac_max_rub']||0;
     document.getElementById('s_ads').checked=!!s['ads.enabled'];
@@ -530,7 +566,9 @@ async function saveCamp(){
 async function fbAct(id,status){try{await api('/api/growth/feedback/'+id,'POST',{status:status});gmsg('Отзыв #'+id+' → '+status,'okc');loadGrowth();}catch(e){gmsg('Ошибка: '+e.message,'err');}}
 async function taskAct(id,status){try{await api('/api/growth/tasks/'+id,'POST',{status:status});gmsg('Задача #'+id+' → '+status,'okc');loadGrowth();}catch(e){gmsg('Ошибка: '+e.message,'err');}}
 async function genPost(){try{const r=await api('/api/growth/content/generate','POST',{});gmsg(r.post?('Черновик #'+r.post.id+' создан'):'Нет данных для поста','okc');loadGrowth();}catch(e){gmsg('Ошибка: '+e.message,'err');}}
-async function pubPost(id){try{const r=await api('/api/growth/content/publish','POST',{id:id});gmsg(r.ok?'Опубликовано':'Не опубликовано: '+(r.error||''),r.ok?'okc':'err');loadGrowth();}catch(e){gmsg('Ошибка: '+e.message,'err');}}
+async function pubPost(id){try{const r=await api('/api/growth/content/publish','POST',{id:id});
+  const parts=Object.entries(r.results||{}).map(([k,v])=>k+': '+(v.ok?'ок':(v.skipped?'пропуск':('ошибка — '+(v.error||'')))));
+  gmsg((r.ok?'Опубликовано':'Не опубликовано')+(parts.length?' · '+parts.join(' · '):'')+(r.ok&&r.error?' · замечания: '+r.error:''),r.ok?'okc':'err');loadGrowth();}catch(e){gmsg('Ошибка: '+e.message,'err');}}
 async function saveGrowthSettings(){
   try{
     const hours=document.getElementById('s_hours').value.split(',').map(x=>parseInt(x.trim(),10)).filter(x=>!isNaN(x));
@@ -544,6 +582,11 @@ async function saveGrowthSettings(){
       'content.enabled':document.getElementById('s_content').checked,
       'content.channel_id':document.getElementById('s_channel').value.trim(),
       'content.hours':hours,
+      'content.instagram_enabled':document.getElementById('s_ig_enabled').checked,
+      'content.instagram_user_id':document.getElementById('s_ig_user').value.trim(),
+      'content.instagram_handle':document.getElementById('s_ig_handle').value.trim(),
+      'content.instagram_token':document.getElementById('s_ig_token').value.trim(),
+      'content.instagram_clear_token':document.getElementById('s_ig_clear').checked,
       'growth.monthly_cap_u':Math.round(parseFloat(document.getElementById('s_cap').value||'0')*100),
       'growth.cac_max_rub':parseFloat(document.getElementById('s_cac').value||'0'),
       'ads.enabled':document.getElementById('s_ads').checked});
@@ -1752,6 +1795,36 @@ async def page_post(request: web.Request) -> web.Response:
         headers={"Cache-Control": "public, max-age=600"})
 
 
+async def page_post_image(request: web.Request) -> web.Response:
+    """Карточка поста: JPEG для Instagram media_url, PNG для OG/превью.
+
+    Опубликованные посты доступны всем; черновик — только по подписи ?t=
+    (её подставляет publish_instagram, пока статус ещё draft).
+    """
+    import hmac as _hmac
+    try:
+        pid = int(request.match_info.get("pid", "0"))
+    except (TypeError, ValueError):
+        pid = 0
+    rec = store.content_post_get(pid) if pid else None
+    if not rec:
+        return web.Response(status=404, text="not found")
+    if rec.get("status") != "published":
+        tok = str(request.query.get("t", "") or "")
+        want = content_gen.post_image_token(pid)
+        if not tok or not _hmac.compare_digest(tok, want):
+            return web.Response(status=404, text="not found")
+    is_jpg = request.path.lower().endswith((".jpg", ".jpeg"))
+    try:
+        body = content_gen.render_post_image(rec, "JPEG" if is_jpg else "PNG")
+    except Exception as e:  # noqa: BLE001
+        log.warning("post image %s: %s", pid, e)
+        return web.Response(status=503, text="image unavailable")
+    return web.Response(body=body,
+                        content_type="image/jpeg" if is_jpg else "image/png",
+                        headers={"Cache-Control": "public, max-age=600"})
+
+
 async def page_rss(request: web.Request) -> web.Response:
     try:
         xml = content_gen.build_rss()
@@ -1794,15 +1867,27 @@ async def api_growth(request: web.Request) -> web.Response:
     try:
         days = max(1, min(365, days))
         ov = store.growth_overview(days)
+        posts = store.content_post_list(30)
+        try:
+            dmap = store.content_delivery_map([p["id"] for p in posts])
+        except Exception:  # noqa: BLE001
+            dmap = {}
+        for p in posts:
+            p["deliveries"] = dmap.get(int(p["id"]), [])
+        counts = {"draft": 0, "published": 0, "error": 0}
+        for p in store.content_post_list(500):
+            st = str(p.get("status") or "draft")
+            counts[st] = counts.get(st, 0) + 1
         return _json({
             "ok": True,
             "days": days,
             "overview": ov,
             "settings": growth.settings_snapshot(),
+            "content": counts,
             "feedback": store.feedback_list_ext(days, limit=100),
             "clusters": store.feedback_cluster_list(100),
             "tasks": store.feedback_task_list(100),
-            "posts": store.content_post_list(30),
+            "posts": posts,
             "experiments": store.experiments_list(),
         })
     except Exception as e:  # noqa: BLE001
@@ -1926,7 +2011,7 @@ async def api_growth_settings(request: web.Request) -> web.Response:
     body = body or {}
     bools = ("growth.report_enabled", "feedback.triage_enabled",
              "feedback.triage_llm", "feedback.survey_enabled",
-             "content.enabled", "ads.enabled")
+             "content.enabled", "content.instagram_enabled", "ads.enabled")
     hours = ("growth.report_hour", "admin.digest_hour")
     ints = ("growth.monthly_cap_u",)
     for k in bools:
@@ -1955,6 +2040,18 @@ async def api_growth_settings(request: web.Request) -> web.Response:
     if "content.channel_id" in body:
         ch = str(body.get("content.channel_id") or "").strip()[:80]
         store.setting_set("content.channel_id", ch)
+    if "content.instagram_user_id" in body:
+        v = str(body.get("content.instagram_user_id") or "").strip()[:80]
+        store.setting_set("content.instagram_user_id", v)
+    if "content.instagram_handle" in body:
+        v = str(body.get("content.instagram_handle") or "").strip()[:80]
+        store.setting_set("content.instagram_handle", v)
+    if "content.instagram_token" in body:
+        tok = str(body.get("content.instagram_token") or "").strip()
+        if tok:
+            store.setting_set("content.instagram_token", tok[:500])
+    if body.get("content.instagram_clear_token"):
+        store.setting_set("content.instagram_token", "")
     if "content.hours" in body:
         raw = body.get("content.hours")
         if isinstance(raw, str):
@@ -2036,6 +2133,8 @@ def make_app() -> web.Application:
     app.router.add_get("/privacy", page_privacy)
     app.router.add_get("/top", page_top)
     app.router.add_get("/post/{pid}", page_post)
+    app.router.add_get("/post/{pid}/image.jpg", page_post_image)
+    app.router.add_get("/post/{pid}/image.png", page_post_image)
     app.router.add_get("/rss.xml", page_rss)
     app.router.add_get("/sitemap.xml", page_sitemap)
     app.router.add_get("/robots.txt", page_robots)

@@ -429,6 +429,18 @@ CREATE TABLE IF NOT EXISTS content_posts(
     published_ts REAL,
     error TEXT NOT NULL DEFAULT ''
 );
+CREATE TABLE IF NOT EXISTS content_deliveries(
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    post_id INTEGER NOT NULL,
+    network TEXT NOT NULL,
+    target TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'pending',
+    external_id TEXT NOT NULL DEFAULT '',
+    ts REAL,
+    error TEXT NOT NULL DEFAULT ''
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_cdel_post_net
+    ON content_deliveries(post_id, network);
 CREATE TABLE IF NOT EXISTS search_log(
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     ts REAL NOT NULL,
@@ -3290,6 +3302,72 @@ def content_post_update(pid: int, **fields) -> bool:
         return cur.rowcount > 0
     finally:
         con.close()
+
+
+def content_delivery_upsert(post_id: int, network: str, target: str = "",
+                            status: str = "published",
+                            external_id: str = "", error: str = "") -> None:
+    """Записать/обновить результат доставки поста на площадку (TG/Instagram)."""
+    con = db()
+    try:
+        con.execute(
+            "INSERT INTO content_deliveries(post_id, network, target, status, "
+            "external_id, ts, error) VALUES(?,?,?,?,?,?,?) "
+            "ON CONFLICT(post_id, network) DO UPDATE SET "
+            "target=excluded.target, status=excluded.status, "
+            "external_id=excluded.external_id, ts=excluded.ts, "
+            "error=excluded.error",
+            (int(post_id), str(network or "")[:24], str(target or "")[:120],
+             str(status or "pending")[:24], str(external_id or "")[:120],
+             time.time(), str(error or "")[:2000]))
+        con.commit()
+    finally:
+        con.close()
+
+
+def _delivery_row(r) -> dict:
+    return {"post_id": int(r[0]), "network": r[1] or "", "target": r[2] or "",
+            "status": r[3] or "pending", "external_id": r[4] or "",
+            "ts": r[5], "error": r[6] or ""}
+
+
+def content_delivery_list(post_id: int | None = None,
+                          limit: int = 200) -> list[dict]:
+    con = db()
+    try:
+        if post_id is not None:
+            rows = con.execute(
+                "SELECT post_id, network, target, status, external_id, ts, error "
+                "FROM content_deliveries WHERE post_id=? ORDER BY id",
+                (int(post_id),)).fetchall()
+        else:
+            rows = con.execute(
+                "SELECT post_id, network, target, status, external_id, ts, error "
+                "FROM content_deliveries ORDER BY id DESC LIMIT ?",
+                (max(1, min(1000, int(limit or 200))),)).fetchall()
+    finally:
+        con.close()
+    return [_delivery_row(r) for r in rows]
+
+
+def content_delivery_map(post_ids: list[int]) -> dict[int, list[dict]]:
+    ids = [int(x) for x in (post_ids or [])]
+    if not ids:
+        return {}
+    marks = ",".join("?" for _ in ids)
+    con = db()
+    try:
+        rows = con.execute(
+            "SELECT post_id, network, target, status, external_id, ts, error "
+            "FROM content_deliveries WHERE post_id IN (%s) ORDER BY id" % marks,
+            tuple(ids)).fetchall()
+    finally:
+        con.close()
+    out: dict[int, list[dict]] = {}
+    for r in rows:
+        d = _delivery_row(r)
+        out.setdefault(int(d["post_id"]), []).append(d)
+    return out
 
 
 def search_log_add(query: str, products: list[dict], min_u: int | None = None,

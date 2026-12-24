@@ -497,6 +497,21 @@ CONTENT_ENABLED = os.getenv("CONTENT_ENABLED", "1").strip().lower() not in (
     "0", "false", "no", "off")
 CONTENT_HOURS = os.getenv("CONTENT_HOURS", "10,18")
 TG_CHANNEL_ID = os.getenv("TG_CHANNEL_ID", "").strip()
+# --- 24.12.2026: Instagram (Meta Graph API, Business/Creator аккаунт) ---
+# Публикация подборок: картинка /post/<id>/image.jpg + подпись (текст поста).
+# Токен/ID можно задать здесь или в панели (/growth → настройки автоматизации).
+CONTENT_INSTAGRAM_ENABLED = os.getenv("CONTENT_INSTAGRAM_ENABLED", "1").strip().lower() not in (
+    "0", "false", "no", "off")
+INSTAGRAM_GRAPH_BASE = os.getenv("INSTAGRAM_GRAPH_BASE",
+                                 "https://graph.facebook.com").rstrip("/")
+INSTAGRAM_GRAPH_VERSION = os.getenv("INSTAGRAM_GRAPH_VERSION", "v23.0")
+INSTAGRAM_USER_ID = os.getenv("INSTAGRAM_USER_ID", "").strip()
+INSTAGRAM_ACCESS_TOKEN = os.getenv("INSTAGRAM_ACCESS_TOKEN", "").strip()
+INSTAGRAM_HANDLE = os.getenv("INSTAGRAM_HANDLE", "").strip()
+INSTAGRAM_TIMEOUT = float(os.getenv("INSTAGRAM_TIMEOUT", "60"))
+# Шрифты для PNG-карточки поста (пусто — системные DejaVu/Liberation/Arial).
+INSTAGRAM_IMAGE_FONT = os.getenv("INSTAGRAM_IMAGE_FONT", "")
+INSTAGRAM_IMAGE_FONT_BOLD = os.getenv("INSTAGRAM_IMAGE_FONT_BOLD", "")
 ADS_ENABLED = os.getenv("ADS_ENABLED", "0").strip().lower() in (
     "1", "true", "yes", "on")
 ADS_MONTHLY_CAP_U = int(os.getenv("ADS_MONTHLY_CAP_U", "0"))

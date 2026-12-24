@@ -216,8 +216,115 @@ def generate_post(kind: str = "deals") -> dict | None:
     return {"id": pid, **post, "status": "draft"}
 
 
+# ---------------- Instagram (24.12.2026, Meta Graph API) ----------------
+
+def instagram_graph_url(path: str) -> str:
+    base = str(getattr(config, "INSTAGRAM_GRAPH_BASE", "") or "").rstrip("/")
+    ver = str(getattr(config, "INSTAGRAM_GRAPH_VERSION", "") or "").strip("/")
+    uid = growth.instagram_user_id()
+    return f"{base}/{ver}/{uid}/{str(path or '').lstrip('/')}"
+
+
+def post_image_token(post_id: int) -> str:
+    """Подпись URL картинки поста (HMAC), чтобы Meta могла забрать картинку черновика."""
+    import hashlib  # noqa: PLC0415
+    import hmac  # noqa: PLC0415
+    key = str(store.setting_get("webadmin_password", "") or "")
+    if not key:
+        key = str(getattr(config, "BOT_TOKEN", "") or "kupl-deshevo")
+    return hmac.new(key.encode("utf-8"),
+                    ("post-image:%d" % int(post_id)).encode("utf-8"),
+                    hashlib.sha256).hexdigest()[:32]
+
+
+def post_image_url(post_id: int, fmt: str = "jpg") -> str:
+    base = str(getattr(config, "PUBLIC_BASE_URL", "") or "").rstrip("/")
+    if not base:
+        return ""
+    ext = "jpg" if str(fmt or "").lower() in ("jpg", "jpeg") else "png"
+    return "%s/post/%d/image.%s?t=%s" % (base, int(post_id), ext,
+                                          post_image_token(post_id))
+
+
+def instagram_image_url(post_id: int) -> str:
+    # Instagram Graph API принимает JPEG; URL подписан, чтобы черновик не светился.
+    return post_image_url(post_id, "jpg")
+
+
+async def _ig_form_post(url: str, data: dict) -> dict:
+    """POST form-urlencoded в Graph API; ошибку API превращает в RuntimeError."""
+    import aiohttp  # noqa: PLC0415
+    timeout = float(getattr(config, "INSTAGRAM_TIMEOUT", 60) or 60)
+    async with aiohttp.ClientSession(
+            timeout=aiohttp.ClientTimeout(total=timeout)) as s:
+        async with s.post(url, data=data) as r:
+            raw = await r.text()
+            status = r.status
+    try:
+        j = json.loads(raw)
+    except (TypeError, ValueError):
+        j = {}
+    err = j.get("error") if isinstance(j, dict) else None
+    if status >= 400 or err:
+        msg = ""
+        if isinstance(err, dict):
+            msg = str(err.get("message") or "")
+            if err.get("code") is not None:
+                msg = ("%s (код %s)" % (msg, err.get("code"))).strip()
+        if not msg:
+            msg = str(raw or "")[:300]
+        raise RuntimeError("Instagram API HTTP %s: %s" % (status, msg[:300]))
+    if not isinstance(j, dict):
+        raise RuntimeError("Instagram API: неожиданный ответ")
+    return j
+
+
+async def publish_instagram(rec: dict) -> dict:
+    """Опубликовать пост в Instagram: media-контейнер с image_url → media_publish.
+
+    Нужен Business/Creator аккаунт, привязанный к странице Facebook, и токен
+    с правом instagram_content_publish. Возвращает dict (ok/target/error).
+    """
+    if not growth.instagram_configured():
+        return {"ok": False, "skipped": True, "error": "Instagram не настроен"}
+    uid = growth.instagram_user_id()
+    token = growth.instagram_token()
+    handle = growth.instagram_handle().lstrip("@")
+    target = ("@" + handle) if handle else uid
+    image_url = instagram_image_url(rec.get("id") or 0)
+    if not image_url.startswith("https://"):
+        return {"ok": False, "target": target,
+                "error": "нужен публичный HTTPS-адрес сайта (PUBLIC_BASE_URL)"}
+    caption = _strip_html(rec.get("text") or "")[:2200]
+    if not caption:
+        caption = str(rec.get("title") or "Подборка из бота «Купи дешевле»")[:2200]
+    try:
+        cont = await _ig_form_post(
+            instagram_graph_url("media"),
+            {"image_url": image_url, "caption": caption,
+             "access_token": token})
+        creation_id = str(cont.get("id") or "")
+        if not creation_id:
+            raise RuntimeError("Instagram API: не вернул id контейнера")
+        pub = await _ig_form_post(
+            instagram_graph_url("media_publish"),
+            {"creation_id": creation_id, "access_token": token})
+        media_id = str(pub.get("id") or "")
+        if not media_id:
+            raise RuntimeError("Instagram API: не вернул id публикации")
+        return {"ok": True, "external_id": media_id, "target": target, "error": ""}
+    except Exception as e:  # noqa: BLE001
+        err = "%s: %s" % (type(e).__name__, str(e)[:300])
+        log.warning("publish_instagram %s: %s", rec.get("id"), err)
+        return {"ok": False, "target": target, "error": err}
+
+
 async def publish_post(bot, post_id: int | None = None) -> dict:
-    """Опубликовать пост в Telegram-канал. Без канала/бота — ошибка без падения."""
+    """Опубликовать пост в Telegram-канал и Instagram (если настроены).
+
+    Каждая площадка фиксируется в content_deliveries (published/error);
+    статус поста published, если опубликован хотя бы на одной площадке.
+    """
     rec = None
     if post_id:
         rec = store.content_post_get(int(post_id))
@@ -226,26 +333,203 @@ async def publish_post(bot, post_id: int | None = None) -> dict:
         rec = drafts[0] if drafts else None
     if not rec:
         return {"ok": False, "error": "нет черновика поста"}
-    channel = growth.content_channel()
-    if not channel:
-        return {"ok": False, "error": "канал не настроен (content.channel_id / TG_CHANNEL_ID)"}
-    if bot is None:
-        return {"ok": False, "error": "бот недоступен"}
-    try:
-        await bot.send_message(chat_id=channel, text=rec["text"],
-                               parse_mode="HTML",
-                               disable_web_page_preview=True)
-    except Exception as e:  # noqa: BLE001
-        err = "%s: %s" % (type(e).__name__, str(e)[:200])
-        store.content_post_update(rec["id"], status="error", error=err,
-                                  channel=channel)
-        log.warning("publish_post %s: %s", rec["id"], err)
-        return {"ok": False, "error": err}
+    results: dict[str, dict] = {}
+    errors: list[str] = []
+    tg_channel = growth.content_channel()
+
+    # Telegram
+    if not tg_channel:
+        results["telegram"] = {
+            "ok": False, "skipped": True,
+            "error": "канал не настроен (content.channel_id / TG_CHANNEL_ID)"}
+    elif bot is None:
+        results["telegram"] = {"ok": False, "skipped": True,
+                               "error": "бот недоступен"}
+        errors.append("Telegram: бот недоступен")
+    else:
+        try:
+            await bot.send_message(chat_id=tg_channel, text=rec["text"],
+                                   parse_mode="HTML",
+                                   disable_web_page_preview=True)
+            store.content_delivery_upsert(rec["id"], "telegram", tg_channel,
+                                          "published")
+            results["telegram"] = {"ok": True, "target": tg_channel}
+        except Exception as e:  # noqa: BLE001
+            err = "%s: %s" % (type(e).__name__, str(e)[:200])
+            store.content_delivery_upsert(rec["id"], "telegram", tg_channel,
+                                          "error", error=err)
+            results["telegram"] = {"ok": False, "target": tg_channel,
+                                   "error": err}
+            errors.append("Telegram: " + err)
+            log.warning("publish_post %s telegram: %s", rec["id"], err)
+
+    # Instagram (если включён и настроен)
+    if growth.instagram_enabled() and growth.instagram_configured():
+        res = await publish_instagram(rec)
+        if res.get("ok"):
+            store.content_delivery_upsert(
+                rec["id"], "instagram", res.get("target") or "", "published",
+                external_id=res.get("external_id") or "")
+        else:
+            store.content_delivery_upsert(
+                rec["id"], "instagram", res.get("target") or "", "error",
+                error=res.get("error") or "ошибка")
+            errors.append("Instagram: " + (res.get("error") or "ошибка"))
+        results["instagram"] = res
+    else:
+        results["instagram"] = {
+            "ok": False, "skipped": True,
+            "error": ("Instagram выключен" if growth.instagram_configured()
+                      else "Instagram не настроен")}
+
+    any_ok = any(bool(r.get("ok")) for r in results.values())
     now = time.time()
-    store.content_post_update(rec["id"], status="published", channel=channel,
-                              published_ts=now, error="")
+    err_text = "; ".join(errors)
+    if not any_ok and not err_text:
+        err_text = "площадки не настроены (Telegram-канал / Instagram)"
+    if any_ok:
+        tg_ok = bool(results.get("telegram", {}).get("ok"))
+        channel = tg_channel if tg_ok else (
+            rec.get("channel") or results.get("instagram", {}).get("target") or "")
+        store.content_post_update(
+            rec["id"], status="published", channel=channel,
+            published_ts=rec.get("published_ts") or now,
+            error="; ".join(errors))
+    else:
+        store.content_post_update(rec["id"], status="error",
+                                  error=err_text[:2000])
     rec = store.content_post_get(rec["id"]) or rec
-    return {"ok": True, "post": rec}
+    return {"ok": any_ok, "results": results, "post": rec,
+            "error": err_text}
+
+
+# ---------------- PNG-карточка поста (Instagram / OG) ----------------
+
+def _image_font_paths() -> tuple[str, str]:
+    import os  # noqa: PLC0415
+    bold = str(getattr(config, "INSTAGRAM_IMAGE_FONT_BOLD", "") or "")
+    reg = str(getattr(config, "INSTAGRAM_IMAGE_FONT", "") or "")
+    bold_list = ([bold] if bold else []) + [
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+        "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
+        r"C:\Windows\Fonts\arialbd.ttf",
+    ]
+    reg_list = ([reg] if reg else []) + [
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+        "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
+        r"C:\Windows\Fonts\arial.ttf",
+    ]
+
+    def pick(items):
+        for p in items:
+            if p and os.path.exists(p):
+                return p
+        return ""
+
+    return (pick(bold_list) or pick(reg_list)), (pick(reg_list) or pick(bold_list))
+
+
+def _wrap_text(draw, text: str, font, max_width: float) -> list[str]:
+    out: list[str] = []
+    cur = ""
+    for word in str(text or "").split():
+        while draw.textlength(word, font=font) > max_width and len(word) > 1:
+            n = len(word)
+            while n > 1 and draw.textlength(word[:n], font=font) > max_width:
+                n -= 1
+            if cur:
+                out.append(cur)
+                cur = ""
+            out.append(word[:n])
+            word = word[n:]
+        test = (cur + " " + word).strip()
+        if cur and draw.textlength(test, font=font) > max_width:
+            out.append(cur)
+            cur = word
+        else:
+            cur = test
+    if cur:
+        out.append(cur)
+    return out or [""]
+
+
+def _img_clean(s: str) -> str:
+    """Убрать эмодзи/символы вне глифов DejaVu, чтобы в картинке не было квадратов."""
+    import re  # noqa: PLC0415
+    return re.sub(r"[^\w\s.,:;!?%«»—–\-+₽/@#№()…\"']", "", str(s or ""))
+
+
+def render_post_image(rec: dict, fmt: str = "PNG") -> bytes:
+    """Карточка 1080×1080 с заголовком, находками и ссылкой (JPEG для Instagram)."""
+    import io as _io  # noqa: PLC0415
+    from PIL import Image, ImageDraw, ImageFont  # noqa: PLC0415
+    width = height = 1080
+    img = Image.new("RGB", (width, height), "#0b1220")
+    draw = ImageDraw.Draw(img)
+    draw.rectangle([0, 0, width, 14], fill="#38bdf8")
+    draw.rectangle([0, height - 14, width, height], fill="#34d399")
+    bold_path, reg_path = _image_font_paths()
+    if not reg_path:
+        raise RuntimeError("нет TTF-шрифта для картинки поста (INSTAGRAM_IMAGE_FONT)")
+
+    def font(path: str, size: int):
+        try:
+            return ImageFont.truetype(path, size)
+        except Exception:  # noqa: BLE001
+            return ImageFont.load_default()
+
+    title = _img_clean(rec.get("title") or "Купи дешевле").strip() or "Купи дешевле"
+    body = _img_clean(_strip_html(rec.get("text") or ""))
+    lines = [ln.strip() for ln in body.splitlines() if ln.strip()]
+    if lines and title and lines[0][:40] == title[:40]:
+        lines = lines[1:]
+    pad = 64
+    max_width = width - 2 * pad
+    y = 64
+    f_title = font(bold_path, 54)
+    for ln in _wrap_text(draw, title, f_title, max_width)[:3]:
+        draw.text((pad, y), ln, font=f_title, fill="#f8fafc")
+        y += 66
+    y += 14
+    draw.line([(pad, y), (width - pad, y)], fill="#334155", width=2)
+    y += 28
+    avail = height - y - 110
+    body_size = 20
+    wrapped: list[str] = []
+    for size in (36, 34, 32, 30, 28, 26, 24, 22, 20):
+        f_body = font(reg_path, size)
+        cand: list[str] = []
+        for ln in lines:
+            cand.extend(_wrap_text(draw, ln, f_body, max_width))
+        if len(cand) * int(size * 1.34) <= avail:
+            body_size, wrapped = size, cand
+            break
+    f_body = font(reg_path, body_size)
+    line_h = int(body_size * 1.34)
+    max_lines = max(1, avail // line_h)
+    if not wrapped:
+        cand = []
+        for ln in lines:
+            cand.extend(_wrap_text(draw, ln, f_body, max_width))
+        wrapped = cand[:max_lines]
+        if len(cand) > max_lines and wrapped:
+            wrapped[-1] = wrapped[-1][:-1] + "…" if len(wrapped[-1]) > 1 \
+                else wrapped[-1] + "…"
+    for ln in wrapped:
+        draw.text((pad, y), ln, font=f_body, fill="#e2e8f0")
+        y += line_h
+    footer_font = font(reg_path, 26)
+    footer = "kupdeshevo.ru"
+    uname = _img_clean(str(getattr(config, "BOT_USERNAME", "") or "")).strip()
+    if uname:
+        footer += " · @" + uname
+    draw.text((pad, height - 74), footer, font=footer_font, fill="#94a3b8")
+    buf = _io.BytesIO()
+    if str(fmt or "").upper() in ("JPG", "JPEG"):
+        img.save(buf, format="JPEG", quality=90, optimize=True)
+    else:
+        img.save(buf, format="PNG", optimize=True)
+    return buf.getvalue()
 
 
 async def content_loop(bot) -> None:
@@ -262,7 +546,9 @@ async def content_loop(bot) -> None:
                     slot = f"{day} {max(due)}"
                     if store.setting_get("content.last_slot") != slot:
                         channel = growth.content_channel()
-                        if channel:
+                        ig_on = (growth.instagram_enabled()
+                                 and growth.instagram_configured())
+                        if channel or ig_on:
                             post = generate_post()
                             if post:
                                 await publish_post(bot, post.get("id"))

@@ -750,6 +750,9 @@ _GATE_SKIP = {
     "мужской", "мужские", "мужская", "мужчине", "мужчинам", "мужчин",
     "мужчины", "женский", "женские", "женская", "женщине", "женщинам",
     "женщин", "женщины", "унисекс", "unisex",
+    # волна D win4-fix (25.12): описание привода/типа работы — спека, а не
+    # идентичность («Кофемашина автоматическая» ↔ «Эспрессо кофемашина»).
+    "автоматическая", "автоматический", "автоматическое",
 }
 
 
@@ -876,6 +879,9 @@ _TERM_CANON = {
     "down": "down", "пух": "down", "пуховый": "down",
     "пуховая": "down", "пуховое": "down", "пухом": "down",
     "ultra": "ultra", "ультра": "ultra",
+    # волна D win4-fix (25.12): «электрический чайник» ≡ «Electric Kettle»
+    "electric": "electric", "электрический": "electric",
+    "электрическая": "electric", "электрическое": "electric",
 }
 
 
@@ -1670,7 +1676,28 @@ def _strict_title_match(title: str, cand: str) -> bool:
                     or w in _type_ids)
 
         _kept = {w for w in sig if _is_identity(w)}
-        if len(_kept) >= 2:
+        # Волна D win4-fix (25.12): кандидат — именно ОБЩИЙ target, без своих
+        # новых значимых слов (линейки/модели/объёма). Если кандидат вводит
+        # слово или цифро-буквенный код, которых нет у источника («Olay ночной
+        # крем regenerist retinol24», «SAMBA OG B75807», «Товар уцен»),
+        # relaxation не даём. Бренд кандидата, отсутствующий в заголовке
+        # источника (Nivea/Xiaomi/DeLonghi), — не признак другого товара.
+        _cand_sig = (_sig_words(_syn_normalize(_strip_parens(cand)))
+                     - _GATE_SKIP)
+        if _perfum_like(cand):
+            _cand_sig -= _PERFUM_CAT_WORDS
+        _src_norm = _syn_normalize(bare_t).lower()
+        _cand_brand = brand_tokens(cand)
+        _cand_extra = {w for w in _cand_sig
+                       if _stem(w) not in _src_norm
+                       and w not in _cand_brand}
+        _c_low = (cand or "").lower().replace("ё", "е")
+        _s_low = (bare_t or "").lower().replace("ё", "е")
+        _cand_codes = {tok for tok in re.findall(r"[a-zа-яё0-9]+", _c_low)
+                       if len(tok) >= 4 and re.search(r"\d", tok)
+                       and re.search(r"[a-zа-яё]", tok)
+                       and tok not in _s_low}
+        if len(_kept) >= 2 and not _cand_extra and not _cand_codes:
             sig = _kept
     if len(sig) < 2:
         return True

@@ -145,6 +145,33 @@ def main() -> int:
                     "Adults running shoes")))
     ok &= check("agefix: teens не срабатывает на подстроку (canteens)",
                 not cross._age_tokens("Nike canteens"))
+
+    # --- win4-fix (25.12): generic-target relaxation не даёт новым словам/
+    # цифро-кодам кандидата и не теряет честные пары, где бренд только у цели
+    for _t, _c in (
+        ("Куртка The North Face зимняя двухсторонняя",
+         "Пуховик The North Face Мука"),
+        ("Крем для лица Olay сияющая и ухоженная кожа, ниацинамид, вит…",
+         "Olay ночной крем regenerist retinol24"),
+        ("Samba Og Детские Повседневные Кроссовки",
+         "Кроссовки SAMBA OG B75807"),
+    ):
+        ok &= check("win4-fix: FP отклонён: %s" % _t[:32],
+                    cross._similar(_t, _c) is not True,
+                    f"verdict={cross._similar(_t, _c)}")
+    for _t, _c in (
+        ("Soft Крем для лица, рук и тела Интенсивный увлажняющий, 200м…",
+         "Nivea Soft Увлажняющий крем 200 мл"),
+        ("Умный чайник Smart Electric Kettle 2 EU",
+         "Чайник электрический Xiaomi Mi Electric Kettle 2"),
+        ("Эспрессо кофемашина Magnifica S ECAM 22.110.B",
+         "Кофемашина автоматическая DeLonghi ECAM 22.110.B"),
+        ("Кроссовки детские New Balance 530",
+         "Кроссовки New Balance 530"),
+    ):
+        ok &= check("win4-fix: честная пара сохранена: %s" % _t[:32],
+                    cross._similar(_t, _c) is True,
+                    f"verdict={cross._similar(_t, _c)}")
     # kid-vs-adult отвергнут: age-токен кандидата «взрослые» блокирует
     # relaxation, «детские» источника остаётся в sig → strict-гейт не проходит.
     _v = cross._similar("Кроссовки Nike детские", "Кроссовки Nike взрослые")

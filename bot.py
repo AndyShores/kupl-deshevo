@@ -781,9 +781,10 @@ async def scenario_item(message: Message, nm: int) -> None:
             wb_params_parts.append(f"вес {w}")
     wb_params = " ".join(p for p in wb_params_parts if p)
     _trace_card("wb", name, brand, wb_params, price_u or min_price_u)
+    subscribed = bool(store.watch_get(message.from_user.id, nm))
     await message.answer("\n".join(head), parse_mode=ParseMode.HTML,
                          reply_markup=None if config.AUTO_COMPARE
-                         else buy_watch_kb(nm))
+                         else buy_watch_kb(nm, subscribed))
     store.event_log(message.from_user.id, "card", platform="wb")
     text = await verdict.item_verdict(name, brand, rating, feedbacks, price_u,
                                       min_price_u, history, rv_list, flags,
@@ -886,9 +887,10 @@ async def scenario_ozon_item(message: Message, sku: int) -> None:
         if sample:
             head.append(f"💬 Отзыв покупателя: «{esc(sample)}»")
 
+    subscribed = bool(store.ozon_watch_get(message.from_user.id, sku))
     await message.answer("\n".join(head), parse_mode=ParseMode.HTML,
                          reply_markup=None if config.AUTO_COMPARE
-                         else ozon_kb(sku))
+                         else ozon_kb(sku, subscribed))
     store.event_log(message.from_user.id, "card", platform="ozon")
     specs_text = card_data.get("characteristics") or ""
     _trace_card("ozon", name, brand, specs_text, eff_u)

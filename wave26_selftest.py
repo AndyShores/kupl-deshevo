@@ -480,6 +480,41 @@ def _t_wavec2_m3():
 
 _t_wavec2_m3()
 
+
+# --- Бейдж «✅ В подписке»: watch_get / ozon_watch_get ---
+def _t_watch_get():
+    tmpdir = tempfile.mkdtemp(prefix="kupl_watch_get_")
+    orig_db = config.DB_FILE
+    config.DB_FILE = Path(tmpdir) / "watch_get.db"
+    store.init_db()
+    try:
+        store.watch_add(1, 100, 50000)
+        store.ozon_watch_add(1, 200, 70000)
+        w = store.watch_get(1, 100)
+        check("watch_get: находит подписку WB (nm/base_price_u)",
+              w is not None and w["nm"] == 100
+              and w["base_price_u"] == 50000, w)
+        check("watch_get: None для отсутствующей/чужой",
+              store.watch_get(1, 101) is None
+              and store.watch_get(2, 100) is None)
+        o = store.ozon_watch_get(1, 200)
+        check("ozon_watch_get: находит подписку Ozon (sku/base_price_u)",
+              o is not None and o["sku"] == 200
+              and o["base_price_u"] == 70000, o)
+        check("ozon_watch_get: None для отсутствующей/чужой",
+              store.ozon_watch_get(1, 201) is None
+              and store.ozon_watch_get(2, 200) is None)
+        store.watch_remove(1, 100)
+        store.ozon_watch_remove(1, 200)
+        check("watch_get/ozon_watch_get: None после отписки",
+              store.watch_get(1, 100) is None
+              and store.ozon_watch_get(1, 200) is None)
+    finally:
+        config.DB_FILE = orig_db
+
+
+_t_watch_get()
+
 print("\nCHECKS=%d FAILS=%d" % (CHECKS, len(FAILS)))
 if FAILS:
     print("FAILED:", ", ".join(FAILS))

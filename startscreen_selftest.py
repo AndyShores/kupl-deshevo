@@ -110,7 +110,7 @@ check("START_TEXT: размер <= 1024", len(bot.START_TEXT) <= 1024,
       len(bot.START_TEXT))
 ok, why = html_ok(bot.START_TEXT)
 check("START_TEXT: HTML корректен", ok, why)
-for word in ("Wildberries", "Ozon", "Авито", "Яндекс Маркет"):
+for word in ("WB", "Ozon", "Авито", "Яндекс Маркет"):
     check("START_TEXT: упомянут " + word, word in bot.START_TEXT)
 check("START_TEXT: без команд и скрытых блоков",
       no_commands(bot.START_TEXT)
@@ -139,7 +139,7 @@ for name, text in (("how", bot.START_HOW_TEXT),
     check("текст %s: не пустой" % name, 50 <= len(text) <= 1500, len(text))
     check("текст %s: без команд" % name, no_commands(text))
 check("how: упомянуты 4 площадки, слежка и кнопки подписок",
-      all(w in bot.START_HOW_TEXT for w in ("Wildberries", "Ozon", "Авито",
+      all(w in bot.START_HOW_TEXT for w in ("WB", "Ozon", "Авито",
                                             "Яндекс Маркет", "10%",
                                             "Подписки и пороги")))
 check("ex: упомянуты примеры и подписки",
@@ -256,6 +256,32 @@ def main():
         store.avito_watch_add(U, 555, "https://avito.ru/x_555", 300000)
         store.yandex_watch_add(U, "777", "https://market.yandex.ru/card/777",
                                400000)
+        check("store.watch_get: находит подписку и None для чужой",
+              store.watch_get(U, 734458915) is not None
+              and store.watch_get(U, 999) is None
+              and store.watch_get(U + 1, 734458915) is None)
+        check("store.ozon_watch_get: находит подписку и None для чужой",
+              store.ozon_watch_get(U, 12345) is not None
+              and store.ozon_watch_get(U, 999) is None
+              and store.ozon_watch_get(U + 1, 12345) is None)
+        wb_btns = flat_buttons(bot.buy_watch_kb(734458915, True))
+        wb_btns0 = flat_buttons(bot.buy_watch_kb(734458915))
+        check("buy_watch_kb: subscribed=True → «✅ В подписке» (s:unsub)",
+              any(b.text == "✅ В подписке"
+                  and b.callback_data == "s:unsub:wb:734458915"
+                  for b in wb_btns)
+              and any(b.text == "🔔 Следить за ценой"
+                      and b.callback_data == "w:734458915"
+                      for b in wb_btns0))
+        oz_btns = flat_buttons(bot.ozon_kb(12345, True))
+        oz_btns0 = flat_buttons(bot.ozon_kb(12345))
+        check("ozon_kb: subscribed=True → «✅ В подписке» (s:unsub)",
+              any(b.text == "✅ В подписке"
+                  and b.callback_data == "s:unsub:oz:12345"
+                  for b in oz_btns)
+              and any(b.text == "🔔 Следить за ценой"
+                      and b.callback_data == "oz:12345"
+                      for b in oz_btns0))
         q = cb("s:pct")  # устаревший callback старого меню
         txt, kw = q.message.edited[-1]
         btns = flat_buttons(kw["reply_markup"])

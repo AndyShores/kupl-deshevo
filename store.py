@@ -1095,6 +1095,23 @@ def watch_list() -> list[dict]:
     return [_watch_dict(keys, r) for r in rows]
 
 
+def watch_get(user_id: int, nm: int) -> dict | None:
+    """Подписка пользователя на товар WB (или None)."""
+    con = db()
+    try:
+        row = con.execute(
+            "SELECT user_id, nm, base_price_u, last_price_u, drop_pct, "
+            "target_price_u FROM watches WHERE user_id=? AND nm=?",
+            (user_id, nm)).fetchone()
+    finally:
+        con.close()
+    if not row:
+        return None
+    keys = ("user_id", "nm", "base_price_u", "last_price_u", "drop_pct",
+            "target_price_u")
+    return _watch_dict(keys, row)
+
+
 def watch_update(user_id: int, nm: int, last_price_u: int) -> None:
     con = db()
     try:
@@ -1151,6 +1168,23 @@ def ozon_watch_list() -> list[dict]:
     keys = ("user_id", "sku", "base_price_u", "last_price_u", "drop_pct",
             "target_price_u")
     return [_watch_dict(keys, r) for r in rows]
+
+
+def ozon_watch_get(user_id: int, sku: int) -> dict | None:
+    """Подписка пользователя на товар Ozon (или None)."""
+    con = db()
+    try:
+        row = con.execute(
+            "SELECT user_id, sku, base_price_u, last_price_u, drop_pct, "
+            "target_price_u FROM ozon_watches WHERE user_id=? AND sku=?",
+            (user_id, sku)).fetchone()
+    finally:
+        con.close()
+    if not row:
+        return None
+    keys = ("user_id", "sku", "base_price_u", "last_price_u", "drop_pct",
+            "target_price_u")
+    return _watch_dict(keys, row)
 
 
 def ozon_watch_update(user_id: int, sku: int, last_price_u: int) -> None:

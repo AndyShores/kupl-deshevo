@@ -215,8 +215,11 @@ try:
     msg4 = _Msg()
     with m4:
         run(bot.scenario_search(msg4, "куртка зимняя"))
-    check("F4: дрейф выдачи → mismatch=True дошёл до вердикта",
-          m4.verdict_calls and m4.verdict_calls[0][2] is True
+    # 25.12.2026: до вердикта доходят только строки после conflict-фильтра
+    # (_search_relevant + search_spec), поэтому mismatch больше не выставляется
+    # по дрейфу — старый флаг заставлял LLM отказывать на релевантной выдаче.
+    check("F4: релевантная выдача после conflict-фильтра → mismatch=False",
+          m4.verdict_calls and m4.verdict_calls[0][2] is False
           and m4.verdict_calls[0][0] == "куртка зимняя", m4.verdict_calls)
 
     # ---------------- F5: строка лота ----------------

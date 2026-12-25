@@ -515,6 +515,145 @@ def _t_watch_get():
 
 _t_watch_get()
 
+# ================= 25.12.2026: search_spec — явные конфликты атрибутов ======
+# WB отдаёт 100 смешанных товаров; roots-only фильтр пропускал DDR4/16GB
+# мусор в топ-5 по «Оперативная память ddr5 64gb». query_conflict отклоняет
+# только явные несоответствия; неизвестный атрибут не конфликтует.
+
+import search_spec  # noqa: E402
+
+_Q = "Оперативная память ddr5 64gb"
+
+# --- DDR/тех-семейство ---
+check("SS ddr5 vs ddr4 — конфликт",
+      search_spec.query_conflict(_Q, "GUDGA DDR4 2x32GB Оперативная память"),
+      True)
+check("SS ddr5 vs ddr5 — нет конфликта",
+      search_spec.query_conflict(_Q, "Kingston Fury Beast DDR5 64GB") is False)
+check("SS ddr-токена нет в названии — нет конфликта",
+      search_spec.query_conflict(_Q, "Kingston 64GB Kit (2x32)") is False)
+check("SS wifi6 vs wifi5 — конфликт",
+      search_spec.query_conflict("роутер wifi6", "Роутер wifi5") is True)
+check("SS pcie4 vs pcie3 — конфликт",
+      search_spec.query_conflict("ssd pcie4", "SSD pcie3 nvme") is True)
+check("SS nvme-запрос vs sata-only — конфликт",
+      search_spec.query_conflict("ssd nvme", "SSD sata 2.5 1tb") is True)
+check("SS nvme vs nvme — нет конфликта",
+      search_spec.query_conflict("ssd nvme", "SSD nvme m.2 1tb") is False)
+check("SS 4k vs full hd — конфликт",
+      search_spec.query_conflict("телевизор 55 4k",
+                                 "Телевизор 55 Full HD 1080p") is True)
+check("SS 4k vs uhd — нет конфликта",
+      search_spec.query_conflict("телевизор 55 4k",
+                                 'Телевизор 55" 4K UHD') is False)
+check("SS 4k vs разрешение не указано — нет конфликта",
+      search_spec.query_conflict("телевизор 55 4k",
+                                 "Телевизор 55 дюймов Smart TV") is False)
+
+# --- объём (GB) ---
+check("SS 64gb vs 2x32GB kit — нет конфликта",
+      search_spec.query_conflict(_Q, "G.Skill Trident Z5 Neo RGB 64 ГБ (2x32 ГБ)")
+      is False)
+check("SS 64gb vs 2x16GB kit (итог 32) — конфликт",
+      search_spec.query_conflict(_Q, "Viper Xtreme 5 DDR5 2х16 ГБ") is True)
+check("SS 64gb vs 16G (память-контекст) — конфликт",
+      search_spec.query_conflict(_Q, "DDR5 16G 4800MHz Память для ПК") is True)
+check("SS 64gb vs «32*= 64 Gb» — нет конфликта (64 есть)",
+      search_spec.query_conflict(_Q, "Fury Beast DDR5 32*= 64 Gb 5200 MHz")
+      is False)
+check("SS 1tb vs 1000gb — нет конфликта",
+      search_spec.query_conflict("ssd 1tb nvme", "Kingston SSD 1000 Gb NVMe")
+      is False)
+check("SS 1tb vs 500gb — конфликт",
+      search_spec.query_conflict("ssd 1tb nvme", "SSD 500GB M.2 NVMe") is True)
+check("SS 64gb vs мультивариант «16 32 64 ГБ» — нет конфликта",
+      search_spec.query_conflict(_Q, "Acer Starship DDR5 16 32 64 ГБ")
+      is False)
+check("SS кит «8 гб x 4» итог 32: запрос 32гб — нет конфликта",
+      search_spec.query_conflict("оперативная память 32gb",
+                                 "DDR4 8 гб x 4 3200 МГц") is False)
+check("SS объёма нет в запросе — конфликт не по объёму",
+      search_spec.query_conflict(" SSD NVMe ", "SSD 500GB") is False)
+
+# --- мощность / объём-литры / частота / вес ---
+check("SS 2000вт vs 2000 Вт — нет конфликта",
+      search_spec.query_conflict("пылесос 2000 вт",
+                                 "Пылесос VCC4581V3K, 2000 Вт, 1,3 л") is False)
+check("SS 2000вт vs 2200 Вт — конфликт",
+      search_spec.query_conflict("пылесос 2000 вт", "Пылесос 2200 Вт") is True)
+check("SS 300л vs 300 литров — нет конфликта",
+      search_spec.query_conflict("холодильник 300 л",
+                                 "Холодильник 300 литров") is False)
+check("SS 300л vs 250л — конфликт",
+      search_spec.query_conflict("холодильник 300 л", "Холодильник 250 л")
+      is True)
+check("SS 6000мгц vs 6ггц — нет конфликта (нормализация)",
+      search_spec.query_conflict("оперативная память 6000 мгц",
+                                 "ОЗУ DDR5 6 ГГц 64ГБ") is False)
+check("SS 6000мгц vs 6400мгц — конфликт",
+      search_spec.query_conflict("оперативная память 6000 мгц",
+                                 "ОЗУ DDR5 6400 МГц") is True)
+check("SS 1кг vs 1000г — нет конфликта",
+      search_spec.query_conflict("мясо 1 кг", "Фарш 1000 г") is False)
+check("SS 1кг vs 2кг — конфликт",
+      search_spec.query_conflict("мясо 1 кг", "Фарш 2 кг") is True)
+
+# --- диагональ ---
+check("SS ТВ 55 vs 50 дюймов — конфликт",
+      search_spec.query_conflict("телевизор 55 4k",
+                                 "Телевизор 50 дюймов 4K UHD") is True)
+check("SS ТВ 55 vs 55\" — нет конфликта",
+      search_spec.query_conflict("телевизор 55 4k",
+                                 'Haier Телевизор 55" 4K UHD') is False)
+check("SS ТВ 55 vs голое 55 в названии — нет конфликта",
+      search_spec.query_conflict("телевизор 55 4k",
+                                 "Телевизор TV A 55 2026") is False)
+check("SS ТВ 55 vs диагональ не указана — конфликт",
+      search_spec.query_conflict("телевизор 55 4k",
+                                 "Телевизор Smart TV 2025") is True)
+
+# --- пол / возраст ---
+check("SS мужские vs женские — конфликт",
+      search_spec.query_conflict("кроссовки мужские 44",
+                                 "Кроссовки женские летние 530") is True)
+check("SS мужские vs мужские — нет конфликта",
+      search_spec.query_conflict("кроссовки мужские 44",
+                                 "Кроссовки мужские демисезонные") is False)
+check("SS мужские vs унисекс — нет конфликта",
+      search_spec.query_conflict("кроссовки мужские 44",
+                                 "Кроссовки унисекс 44") is False)
+check("SS женские vs мужские — конфликт",
+      search_spec.query_conflict("ботинки женские", "Ботинки мужские") is True)
+check("SS детск vs взросл — конфликт",
+      search_spec.query_conflict("детские кроссовки",
+                                 "Кроссовки взрослые") is True)
+check("SS возраст не указан — нет конфликта",
+      search_spec.query_conflict("детские кроссовки",
+                                 "Кроссовки демисезонные") is False)
+
+# --- робастность: пустота/мусор никогда не конфликтует и не падает ---
+check("SS пустой запрос/название — False",
+      search_spec.query_conflict("", "") is False
+      and search_spec.query_conflict(_Q, "") is False)
+check("SS мусорный ввод — False без исключения",
+      search_spec.query_conflict(None, 123) is False
+      and search_spec.query_conflict("!!!???", "€€##") is False)
+
+# --- интеграция: bot._search_relevant = корни AND NOT конфликт ---
+import bot  # noqa: E402
+
+check("SS интеграция: ddr5 64gb vs DDR4 2x32GB — False",
+      bot._search_relevant(_Q, "GUDGA DDR4 2x32GB Оперативная память") is False)
+check("SS интеграция: ddr5 64gb vs 64GB kit 2x32 — True",
+      bot._search_relevant(_Q, "Kingston Оперативная память Fury Beast DDR5 64GB (2x32)")
+      is True)
+check("SS интеграция: кроссовки мужские vs женские 530 — False",
+      bot._search_relevant("кроссовки мужские 44",
+                           "Кроссовки женские летние 530") is False)
+check("SS интеграция: общий корень без атрибутов — True",
+      bot._search_relevant("наушники беспроводные",
+                           "Наушники беспроводные гарнитура") is True)
+
 print("\nCHECKS=%d FAILS=%d" % (CHECKS, len(FAILS)))
 if FAILS:
     print("FAILED:", ", ".join(FAILS))

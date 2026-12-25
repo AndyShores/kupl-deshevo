@@ -44,6 +44,7 @@ import config
 import growth
 import ozon_api
 import rtsettings
+import search_spec
 import semantic
 import store
 import takprodam
@@ -1183,11 +1184,18 @@ def _search_relevant(query: str, name: str) -> bool:
     это НЕ повод считать любые результаты подходящими: пропускаем только
     осмысленный товарный запрос, остальное — отказ.
     22.12.2026 (wave F2): digit-only пересечение не засчитывается.
+    25.12.2026: корни — необходимое, но не достаточное условие: явный
+    конфликт атрибутов (ddr5 vs ddr4, 64gb vs 2x16, мужские vs женские,
+    55" vs 50") отбрасывает товар даже при общем корне (search_spec).
     """
     q = _search_stems(query)
     if not q:
-        return _search_query_ok(query)
-    return bool(q & _search_stems(name))
+        ok = _search_query_ok(query)
+    else:
+        ok = bool(q & _search_stems(name))
+    if ok and search_spec.query_conflict(query, name):
+        return False
+    return ok
 
 
 _PRICE_CAP_RE = re.compile(
@@ -1429,7 +1437,6 @@ async def scenario_search(message: Message, query: str) -> None:
             rel = _rel(rows)
         except wb_api.WbError:
             pass
-    n_all = len(rows)
     if rows:
         # 22.12.2026 (wave F3): вердикт релевантности ДО рендера топов —
         # мусор не показываем, только отказ с уточнением.
@@ -1520,9 +1527,12 @@ async def scenario_search(message: Message, query: str) -> None:
     # 22.12.2026 (wave F4): при дрейфе выдачи от категории запроса вердикт
     # запрещает рекомендовать «чужие» товары (только уточнение). Если rel
     # пуст — отказ выше, до search_verdict дело не доходит.
-    drift = bool(_search_stems(search_q)) and len(rel) < n_all
+    # 25.12.2026: до вердикта доходят только строки, прошедшие фильтр
+    # явных конфликтов атрибутов (_search_relevant + search_spec), поэтому
+    # mismatch=False: старый drift-флаг заставлял LLM отказывать («ни один
+    # не соответствует») на уже отфильтрованной релевантной выдаче.
     combined = list({r["nm"]: r for r in by_price + by_rating}.values())
-    vtext = await verdict.search_verdict(search_q, combined, mismatch=drift,
+    vtext = await verdict.search_verdict(search_q, combined, mismatch=False,
                                          price_cap=price_cap)
     await _edit(_render(md_safe(vtext)),
                 parse_mode=ParseMode.HTML, disable_web_page_preview=True)

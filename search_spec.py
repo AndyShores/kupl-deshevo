@@ -6,7 +6,12 @@
 пропускал DDR4/16GB/32GB мусор. query_conflict отклоняет только ЯВНЫЕ
 несоответствия (поколение DDR, объём, мощность, объём-литры, частота, вес,
 диагональ, пол/возраст, 4K); отсутствующий/неизвестный атрибут никогда не
-конфликтует. Чистый stdlib, без сети/БД.
+конфликтует. ЕДИНСТВЕННОЕ исключение — строгое правило явной ёмкости для
+запросов памяти/накопителей: если в запросе есть явная ёмкость и контекст
+памяти/накопителя (память, ОЗУ, RAM, DDR, DIMM, SSD, HDD, NVMe, флеш,
+накопитель, microSD, жесткий диск, карта памяти), а в названии ёмкость
+не указана — конфликт.
+Чистый stdlib, без сети/БД.
 """
 from __future__ import annotations
 
@@ -45,29 +50,44 @@ def _family(s: str) -> dict[str, set[int]]:
 
 # --- объём (GB): тб×1000; гб×1; одиночные g/г только с память-контекстом ---
 _MEM_CONTEXT_RE = re.compile(
-    r"памят|ram|ddr|dimm|sodimm|ssd|nvme|флеш|накопит|microsd|"
-    r"карта памяти|видеокарт")
+    r"памят[ьи]|озу|ram|ddr|dimm|sodimm|ssd|hdd|nvme|флеш|накопит|microsd|"
+    r"жестк\w*\s+диск|карта памяти|видеокарт")
 # запуск чисел с общим хвостовым юнитом: «16 32 64 ГБ», «64GB», «1000 Gb».
-# (?<![a-zа-я]) — число не должно быть хвостом буквенного токена («ddr5» →
-# фантомные 5 ГБ, «CL32» → 32): такие числа ловят кит-паттерны и семейство.
+# юнит допускает смешанные написания ([тt][бb]|[гg][бb]|[гg], re.I: «тб»,
+# «tb», «тb», «ТB», «гб», «g»); (?<![a-zа-я]) — число не должно быть хвостом
+# буквенного токена («ddr5» → фантомные 5 ГБ, «CL32» → 32): такие числа ловят
+# кит-паттерны и семейство.
 _CAP_RUN_RE = re.compile(
-    rf"(?<![a-zа-я])({_NUM}(?:[\s,+/]?{_NUM})*)\s*(тб|tb|гб|gb|г|g)", re.I)
+    rf"(?<![a-zа-я])({_NUM}(?:[\s,+/]?{_NUM})*)\s*([тt][бb]|[гg][бb]|[гg])",
+    re.I)
 # кит-множители: «2x32GB», «2×32 ГБ», «2х16», «16gb*2», «8 гб x 4»
-_KIT_A_RE = re.compile(rf"(\d{{1,3}})\s*[xх×✕*]\s*({_NUM})\s*(тб|tb|гб|gb|г|g)?",
-                       re.I)
-_KIT_B_RE = re.compile(rf"({_NUM})\s*(тб|tb|гб|gb|г|g)\s*[*xх×✕]\s*(\d{{1,3}})",
-                       re.I)
+_KIT_A_RE = re.compile(
+    rf"(\d{{1,3}})\s*[xх×✕*]\s*({_NUM})\s*([тt][бb]|[гg][бb]|[гg])?",
+    re.I)
+_KIT_B_RE = re.compile(
+    rf"({_NUM})\s*([тt][бb]|[гg][бb]|[гg])\s*[*xх×✕]\s*(\d{{1,3}})",
+    re.I)
+
+# строгий контекст памяти/накопителя (БЕЗ «видеокарт»: видеокарты не требуют
+# явной ёмкости в названии)
+_STRICT_CAP_RE = re.compile(
+    r"памят[ьи]|озу|(?<![a-z])ram(?![a-z])|ddr|dimm|sodimm|ssd|hdd|nvme|"
+    r"флеш|накопит|microsd|жестк\w*\s+диск|карта памяти", re.I)
+# RAM-контекст для суффикса модели (дефис или подчёркивание):
+# «KF552C40BBAK4-64»/«KF552C40BBAK4_512» -> 64/512 ГБ
+_RAM_CTX_RE = re.compile(
+    r"памят[ьи]|озу|(?<![a-z])ram(?![a-z])|ddr|dimm|sodimm", re.I)
+_RAMSUF_RE = re.compile(r"[-–—_]\s*(\d{1,3})(?![0-9a-zа-я])")
+_RAMSUF_VALS = {4, 8, 12, 16, 24, 32, 48, 64, 96, 128, 256, 512}
 
 
 def _unit_gb(unit: str | None) -> float | None:
     if not unit:
         return None
-    u = unit.lower()
-    if u in ("тб", "tb"):
+    u = unit.lower().replace("т", "t").replace("б", "b").replace("г", "g")
+    if u == "tb":
         return 1000.0
-    if u in ("гб", "gb"):
-        return 1.0
-    if u in ("г", "g"):
+    if u in ("gb", "g"):
         return 1.0
     return None
 
@@ -115,6 +135,12 @@ def _capacities(text: str, ctx_ok: bool) -> set[float]:
         vb = float(v2)
         vals.add(va * vb)
         vals.add(va)
+    # суффикс модели в RAM-контексте: «KF552C40BBAK4-64» -> 64 ГБ
+    if _RAM_CTX_RE.search(text):
+        for m in _RAMSUF_RE.finditer(text):
+            v = int(m.group(1))
+            if v in _RAMSUF_VALS:
+                vals.add(float(v))
     return vals
 
 
@@ -238,7 +264,8 @@ def query_conflict(query: str, title: str) -> bool:
     """True только при явном несоответствии атрибутов запроса и названия.
 
     Непустые множества обоих сторон и ни одной близкой пары -> конфликт;
-    отсутствующая информация никогда не конфликтует; исключения гасятся.
+    отсутствующая информация не конфликтует (исключение — строгая ёмкость
+    памяти/накопителей, см. модуль); исключения гасятся.
     """
     try:
         q = _norm(query)
@@ -263,7 +290,14 @@ def query_conflict(query: str, title: str) -> bool:
 
         # объём в GB (контекст памяти/накопителя — по запросу и названию вместе)
         ctx_ok = bool(_MEM_CONTEXT_RE.search(q + " " + t))
-        if _set_conflict(_capacities(q, ctx_ok), _capacities(t, ctx_ok), 0.04):
+        q_caps = _capacities(q, ctx_ok)
+        t_caps = _capacities(t, ctx_ok)
+        if _set_conflict(q_caps, t_caps, 0.04):
+            return True
+
+        # строгое правило: запрос памяти/накопителя с явной ёмкостью,
+        # а в названии ёмкость отсутствует -> конфликт
+        if _STRICT_CAP_RE.search(q) and q_caps and not t_caps:
             return True
 
         # мощность (±1%)

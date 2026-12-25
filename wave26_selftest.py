@@ -631,6 +631,50 @@ check("SS возраст не указан — нет конфликта",
       search_spec.query_conflict("детские кроссовки",
                                  "Кроссовки демисезонные") is False)
 
+# --- строгое правило явной ёмкости (память/накопители) ---
+check("SS память без ёмкости в названии — конфликт",
+      search_spec.query_conflict(_Q,
+          "Оперативная память Acer Blade 6000c28 6400c32 6800c32 7200c32")
+      is True)
+check("SS ёмкость в коде модели (KF552C40BBAK4-64) — нет конфликта",
+      search_spec.query_conflict(_Q, "Оперативная память KF552C40BBAK4-64")
+      is False)
+check("SS ssd 1tb против названия без ёмкости — конфликт",
+      search_spec.query_conflict("ssd 1tb nvme", "Samsung 990 PRO M.2 NVMe")
+      is True)
+check("SS ssd 1tb против смешанного юнита «1 ТB» — нет конфликта",
+      search_spec.query_conflict("ssd 1tb nvme",
+          "SSD PCI-E 4.0 накопитель M.2 NVMe 1 ТB жесткий диск") is False)
+check("SS ssd nvme без ёмкости с обеих сторон — нет конфликта",
+      search_spec.query_conflict("ssd nvme", "SSD nvme m.2") is False)
+check("SS видеокарта 24gb против без ёмкости — нет конфликта (не strict-контекст)",
+      search_spec.query_conflict("видеокарта 24gb", "Видеокарта RTX 4090")
+      is False)
+
+# --- LOW-fix (25.12.2026): HDD/ОЗУ-контекст, памят[ьи], ram-guard, суффикс _/-512 ---
+check("SS жесткий диск 1tb против без ёмкости — конфликт",
+      search_spec.query_conflict("жесткий диск 1tb",
+          "Жесткий диск Seagate Barracuda") is True)
+check("SS жесткий диск 1tb против 1000 ГБ — нет конфликта",
+      search_spec.query_conflict("жесткий диск 1tb",
+          "Жесткий диск Seagate 1000 ГБ") is False)
+check("SS озу 16 г против DDR4 16 г — нет конфликта",
+      search_spec.query_conflict("озу 16 г", "ОЗУ DDR4 16 г") is False)
+check("SS озу 16 г против DDR4 32 г — конфликт",
+      search_spec.query_conflict("озу 16 г", "ОЗУ DDR4 32 г") is True)
+check("SS озу 16 г против DDR4 без объёма — конфликт",
+      search_spec.query_conflict("озу 16 г", "ОЗУ DDR4") is True)
+check("SS ssd 64gb против «Program - 64» — конфликт (ram-guard, суффикс не берётся)",
+      search_spec.query_conflict("ssd 64gb", "SSD Program - 64") is True)
+check("SS «памятка» не память-контекст — нет конфликта",
+      search_spec.query_conflict("памятка 16 гб", "Памятка без объёма") is False)
+check("SS ёмкость в коде модели через подчёркивание (KF..._64) — нет конфликта",
+      search_spec.query_conflict(_Q, "Оперативная память KF552C40BBAK4_64")
+      is False)
+check("SS суффикс 512 (KF...-512) — нет конфликта",
+      search_spec.query_conflict("оперативная память 512gb",
+          "Оперативная память KF552C40BBAK4-512") is False)
+
 # --- робастность: пустота/мусор никогда не конфликтует и не падает ---
 check("SS пустой запрос/название — False",
       search_spec.query_conflict("", "") is False

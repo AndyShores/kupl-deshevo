@@ -1451,12 +1451,12 @@ def _gender_class(text: str) -> str | None:
 
 # Волна D review (AGE-FIX): возраст-токены для generic-target relaxation win4
 # (_strict_title_match). «детские»/«взрослые»/«подростковые» — класс возраста;
-# kids/adult/child/teen — латинские аналоги. Пустое множество = возраст не
-# указан (кандидат generic). Стиль как у gender-regex (кириллица через
-# lookaround, латиница через word-edge) — не ловим подстроки.
+# kids/children/adults/teens — латинские аналоги (включая мн. ч.). Пустое
+# множество = возраст не указан (кандидат generic). Стиль как у gender-regex
+# (кириллица через lookaround, латиница через word-edge) — не ловим подстроки.
 _AGE_RE = re.compile(
     r"(?<![а-яё])(детск\w*|детей|дети|ребен[кч]\w*|взросл\w*|подростк\w*|малыш\w*)"
-    r"(?![а-яё])|(?<![a-z])(kids?|child|adult|teen|baby)(?![a-z])",
+    r"(?![а-яё])|(?<![a-z])(kids?|children|child|adults?|teens?|baby)(?![a-z])",
     re.I)
 
 

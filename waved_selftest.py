@@ -138,6 +138,13 @@ def main() -> int:
                 bool(cross._age_tokens("Кроссовки Nike взрослые")))
     ok &= check("agefix: _age_tokens generic «Кроссовки Nike» пусто",
                 not cross._age_tokens("Кроссовки Nike"))
+    # латинские teens/children/adults (мн. ч.) — закрытие LOW-гэпа ревью D2
+    ok &= check("agefix: _age_tokens лат. teens/children/adults ≠ пусто",
+                all(cross._age_tokens(t) for t in (
+                    "Nike shoes teens", "Kids children shoes",
+                    "Adults running shoes")))
+    ok &= check("agefix: teens не срабатывает на подстроку (canteens)",
+                not cross._age_tokens("Nike canteens"))
     # kid-vs-adult отвергнут: age-токен кандидата «взрослые» блокирует
     # relaxation, «детские» источника остаётся в sig → strict-гейт не проходит.
     _v = cross._similar("Кроссовки Nike детские", "Кроссовки Nike взрослые")

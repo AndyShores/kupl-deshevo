@@ -76,6 +76,27 @@ def main() -> int:
     ok &= check("win5: _state_level «Товар уцененный» == 0",
                 cross._state_level("Товар уцененный") == 0)
 
+    # --- win5 (golden FP fixes): мини-конфликт косметики + асимметричный «уцен» ---
+    ok &= check("golden: _mini_conflict Сенсибио тревел vs 100 мл",
+                cross._mini_conflict(
+                    "Вода мицеллярная Сенсибио Sensibio H2O- тревел версия",
+                    "Биодерма Вода мицеллярная Сенсибио H2O / Sensibio H2O, 100 мл") is True)
+    ok &= check("golden: _mini_conflict Сенсибио 100 мл vs 100 мл",
+                cross._mini_conflict(
+                    "Вода мицеллярная Сенсибио H2O Sensibio H2O 100 мл",
+                    "Биодерма Вода мицеллярная Сенсибио H2O / Sensibio H2O, 100 мл") is False)
+    ok &= check("golden: _state_conflict Jet 85S unspecified vs уценённый",
+                cross._state_conflict(
+                    "Вертикальный пылесос Jet 85S",
+                    "Пылесос вертикальный Samsung Jet 85S VS70H25WFT/EV изумрудный "
+                    "с подсветкой на щётке. Товар уцененный") is True)
+    ok &= check("golden: _state_conflict активированный vs unspecified",
+                cross._state_conflict("смартфон активированный", "смартфон") is False)
+    ok &= check("golden: _state_conflict восстановленный vs восстановленный",
+                cross._state_conflict(
+                    "iPhone 13 128 ГБ, восстановленный",
+                    "Восстановленный Apple iPhone 13 4/128 ГБ") is False)
+
     # --- L15: экранирование запроса в заголовке deals-поста (HTML parse-mode) ---
     import content_gen
     post = content_gen.format_deals_post(

@@ -1363,8 +1363,8 @@ def _flanker_conflict(title: str, cand: str) -> bool:
     return False
 
 
-_MINI_RE = re.compile(r"миниатюр|пробник|семпл|распив|travel|sample|mini\b", re.I)
-_SMALL_VOL_RE = re.compile(r"(?<!\d)(\d{1,2})\s*(?:мл|ml)\b", re.I)
+_MINI_RE = re.compile(r"миниатюр|пробник|семпл|распив|тревел|travel|sample|mini\b", re.I)
+_SMALL_VOL_RE = re.compile(r"(?<![\d.,])(\d{1,2})\s*(?:мл|ml)\b", re.I)
 
 
 def _cosmetic_subline(text: str) -> set[str]:
@@ -1413,6 +1413,20 @@ def _subline_overlap(title: str, cand: str) -> bool:
     return bool(st & sc)
 
 
+def _beauty_like(text: str) -> bool:
+    """Похоже на парфюмерию или косметику (в т. ч. мицеллярную воду).
+
+    Волна 9, golden FP: «Вода мицеллярная Сенсибио … тревел версия» против
+    «…Сенсибио H2O, 100 мл» — разные SKU, но словари парфюмерии косметическую
+    подлинейку не ловят. Гейт по этой функции шире парфюмерного: словарь форм
+    косметики, слова косметики в заголовке и «мицелл*». _COSMETIC_RE
+    определён ниже по файлу (~строка 1901) — на момент вызова уже существует.
+    """
+    return (_perfum_like(text) or bool(_cosmetic_forms(text))
+            or bool(_COSMETIC_RE.search(text or ""))
+            or bool(re.search(r"мицелл", text or "", re.I)))
+
+
 def _mini_conflict(title: str, cand: str) -> bool:
     """Миниатюра/пробник/распив против полноразмерного флакона — разные SKU.
 
@@ -1420,7 +1434,7 @@ def _mini_conflict(title: str, cand: str) -> bool:
     «Coco Mademoiselle» без объёма (WB объём часто не пишет). Цена миниатюры
     в 10 раз ниже флакона, и в сравнение она попадать не должна.
     """
-    if not (_perfum_like(title) or _perfum_like(cand)):
+    if not (_beauty_like(title) or _beauty_like(cand)):
         return False
 
     def small(text: str) -> bool:
@@ -1843,10 +1857,22 @@ def _state_level(text: str) -> int:
     return -1
 
 
+_UNCEN_RE = re.compile(r"уцен\w*", re.I)
+
+
 def _state_conflict(title: str, cand: str) -> bool:
-    """Новый против восстановленного/б/у — другой товар, не вариация."""
+    """Новый против восстановленного/б/у — другой товар, не вариация.
+
+    Плюс асимметричный маркер «уцен*: товар уценённый дешевле нового —
+    другой SKU даже когда состояние второй стороны не объявлено. Волна 9,
+    golden FP: «Вертикальный пылесос Jet 85S» (уровень -1) против
+    «…Товар уценённый» (уровень 0). Симметричные правила (активированный/
+    восстановленный) не трогаем.
+    """
     a, b = _state_level(title), _state_level(cand)
-    return bool(a >= 0 and b >= 0 and a != b)
+    if a >= 0 and b >= 0 and a != b:
+        return True
+    return bool(_UNCEN_RE.search(title or "")) != bool(_UNCEN_RE.search(cand or ""))
 
 
 def _panel_kind(text: str) -> set[str]:

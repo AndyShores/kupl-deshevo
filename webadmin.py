@@ -1494,10 +1494,6 @@ _PUBLIC_BAND_CARDS = [
      "Генераторы претензий и жалоб в ведомства: от расчёта суммы до готового документа."),
     ("https://complient.ru", "Комплаент",
      "152-ФЗ, техсбор и самозанятые: чек-листы, калькуляторы и автоскан сайта."),
-    ("https://metalcure.ru", "MetalCure",
-     "Металл-портал: инструменты, баунти и монеты Cure Coins для мастеров."),
-    ("https://www.rustore.ru", "AndyShores · RuStore",
-     "Девять полезных Android-приложений: счётчики, растяжка, топливо, метроном."),
 ]
 _PUBLIC_BAND_ARROW = (
     '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">'

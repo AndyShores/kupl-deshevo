@@ -1,0 +1,22 @@
+{
+  "captcha": false,
+  "not_found": false,
+  "age_gate": false,
+  "sold_out": false,
+  "ready": true,
+  "id": "987654321",
+  "title": "Товар без блока доставки",
+  "photo": null,
+  "price": "1 000 ₽",
+  "pay_badge": false,
+  "old_price": null,
+  "rating": null,
+  "rating_count": null,
+  "reviews_text": null,
+  "seller": null,
+  "seller_rating": null,
+  "specs": "",
+  "brand": null,
+  "buy_now": true,
+  "url": "https://market.yandex.ru/card/tovar/987654321"
+}

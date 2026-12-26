@@ -9,6 +9,7 @@ import json
 from contextvars import ContextVar
 import logging
 import re
+import time
 
 import aiohttp
 
@@ -214,6 +215,69 @@ def _strip_foreign(text: str, allowed_text: str = "") -> str:
     t = re.sub(r"[ \t]+([.,;:!?])", r"\1", t)
     t = re.sub(r"([,;:])\s*([.!?])", r"\2", t)
     return t.strip()
+
+
+# ---------------- факт-чек вердикта (волна 31, 26.12.2026) ----------------
+# Расширение детектора артефактов: каждый ценник и фрагмент названия в
+# готовом тексте обязан идти из входных строк поиска. Выдуманная цифра или
+# модель LLM → перегенерация → детерминированный фолбэк.
+
+_PRICE_TOKEN_RE = re.compile(r"(\d[\d\s]{0,11})\s*(?:₽|руб\.?)", re.IGNORECASE)
+_PCT_TOKEN_RE = re.compile(r"(\d{1,3}(?:[.,]\d+)?)\s*%")
+_MODEL_TOKEN_RE = re.compile(r"[A-Za-z][A-Za-z0-9\-]*\d[A-Za-z0-9\-]*")
+
+
+def fact_check_verdict(text: str, rows: list[dict], query: str = "",
+                       extra_numbers=None, extra_pcts=None) -> list[str]:
+    """Нарушения фактов в тексте вердикта (пустой список = чисто).
+
+    Проверяются: цены (с ₽/руб), проценты, латинские слова и модели/артикулы.
+    Разрешены цифры из строк (price_u в копейках и рублях) и переданные
+    extra_numbers/extra_pcts — экономия, бюджет, доставка считаются нами
+    детерминированно, они не могут быть «выдумкой». query разрешён как
+    источник латиницы (запрос покупателя сам может содержать модель).
+    """
+    t = html.unescape(text or "")
+    if not t.strip():
+        return ["пустой текст"]
+    allowed_names = (" ".join(
+        str(r.get("name") or "") + " " + str(r.get("brand") or "") + " "
+        + str(r.get("platform_label") or "") + " " + str(r.get("nm") or "")
+        for r in rows or []) + " " + str(query or "")).lower()
+    allowed_prices: set[int] = set()
+    for x in (extra_numbers or []):
+        xi = int(x)
+        allowed_prices.add(xi)
+        allowed_prices.add(round(xi / 100))
+    allowed_pcts: set[int] = {int(x) for x in (extra_pcts or [])}
+    prices = [int(r["price_u"]) for r in rows or []
+              if r.get("price_u") is not None]
+    for p in prices:
+        allowed_prices.add(p)
+        allowed_prices.add(round(p / 100))
+    maxp = max(prices, default=0)
+    for p in prices:
+        if maxp > 0:
+            allowed_pcts.add(max(0, round((1 - p / maxp) * 100)))
+    violations: list[str] = []
+    for m in _PRICE_TOKEN_RE.finditer(t):
+        n = int(re.sub(r"\D", "", m.group(1)) or 0)
+        if n not in allowed_prices:
+            violations.append("цена " + m.group(0).strip())
+    for m in _PCT_TOKEN_RE.finditer(t):
+        try:
+            pct = int(round(float(m.group(1).replace(",", "."))))
+        except ValueError:
+            continue
+        if pct not in allowed_pcts:
+            violations.append("процент " + m.group(0).strip())
+    for w in _LATIN_WORD_RE.findall(t):
+        if not _latin_allowed(w, allowed_names):
+            violations.append("латиница " + w)
+    for tok in _MODEL_TOKEN_RE.findall(t):
+        if len(tok) >= 4 and tok.lower() not in allowed_names:
+            violations.append("модель " + tok)
+    return violations
 
 
 def _trim_clean(text: str, limit: int = 1800) -> str:
@@ -729,7 +793,8 @@ async def item_verdict(name, brand, rating, feedbacks, price_u, min_price_u,
 
 def build_search_prompt(query: str, rows: list[dict],
                         mismatch: bool = False,
-                        price_cap: int | None = None) -> str:
+                        price_cap: int | None = None,
+                        ask_json: bool = False) -> str:
     lines = [f"Запрос покупателя: «{query}». "
              "Варианты с площадок (WB, Ozon, Авито, Яндекс Маркет):"]
     if price_cap:
@@ -742,6 +807,19 @@ def build_search_prompt(query: str, rows: list[dict],
             f"- {prefix}{r['name'][:60]} ({r['brand'] or 'no-name'}): "
             f"{money(r['price_u'])}, рейтинг {r.get('rating')}, "
             f"отзывов {r.get('feedbacks')}")
+    # Волна 31 (26.12.2026): детерминированная экономия — единый источник
+    # цифр для промпта и фолбэка; LLM не считает проценты сам.
+    priced = [r for r in rows if r.get("price_u") is not None]
+    if len(priced) >= 2:
+        dear = max(priced, key=lambda r: int(r["price_u"]))
+        cheap = min(priced, key=lambda r: int(r["price_u"]))
+        if int(dear["price_u"]) != int(cheap["price_u"]):
+            save, pct = saving_pair(int(dear["price_u"]),
+                                    int(cheap["price_u"]))
+            if save:
+                lines.append(
+                    f"Дешевле на {money(save)} (−{pct} %) vs самый дорогой "
+                    f"вариант ({str(dear.get('platform_label') or 'без метки')}).")
     lines.append("Посоветуй 1-2 лучших варианта под типичную задачу и объясни выбор "
                  "по цифрам. Кратко. Не выдумывай бренд, не объясняй происхождение "
                  "запроса и не делай выводов, которых нет в списке товаров.")
@@ -757,55 +835,389 @@ def build_search_prompt(query: str, rows: list[dict],
         lines.append(f"Часть вариантов может не относиться к категории запроса: "
                      f"НЕ рекомендуй товары вне категории «{query}» — только "
                      f"попроси уточнить запрос или предложи другие слова.")
+    if ask_json:
+        # Волна 31: строгий JSON-вердикт {pick, reason, confidence}; схема
+        # проверяется в search_verdict, один repair-повтор, иначе фолбэк.
+        lines.append(
+            "Ответь СТРОГО одним JSON-объектом без пояснений и без текста вокруг: "
+            "{\"pick\": <номер варианта из списка, 0-based>, "
+            "\"reason\": <одно предложение по цифрам из списка>, "
+            "\"confidence\": \"high\"|\"medium\"|\"low\"}. "
+            "pick — индекс строки товара в списке выше. Не выдумывай цены, "
+            "названия и статистику: только факты из списка.")
     return "\n".join(lines)
 
 
-def fallback_search_verdict(query: str, rows: list[dict],
-                            mismatch: bool = False,
-                            price_cap: int | None = None) -> str:
+# ---------------- ранжирование и детерминированный вердикт (волна 31) ----------------
+
+def _median_price(rows: list[dict]) -> int:
+    ps = sorted(int(r["price_u"]) for r in rows or []
+                if r.get("price_u") is not None)
+    if not ps:
+        return 0
+    n = len(ps)
+    return ps[n // 2] if n % 2 else (ps[n // 2 - 1] + ps[n // 2]) // 2
+
+
+def _is_suspicious(r: dict, median: int) -> bool:
+    """Слишком дёшево относительно медианы — возможная копия/брак."""
+    return median > 0 and int(r.get("price_u") or 0) < median * 0.4
+
+
+def _rating_tier(r: dict) -> int:
+    """2 = рейтинг при >=50 отзывах; 1 = рейтинг есть, отзывов мало; 0 = нет ничего."""
+    fb = int(r.get("feedbacks") or 0)
+    rt = float(r.get("rating") or 0)
+    if fb >= 50 and rt > 0:
+        return 2
+    if rt > 0:
+        return 1
+    return 0
+
+
+def rank_rows(rows: list[dict], query: str = "",
+              price_cap: int | None = None):
+    """Детерминированный порядок вариантов + лучший + коды причин.
+
+    Чистая функция (без I/O), одна и та же выдача при одном входе.
+    Возвращает (ranked_rows, best_idx, reasons):
+      ranked_rows — отсортированные строки: подозрительно дёшево и вне
+        бюджета — в конец; внутри — выше рейтинг (>=50 отзывов), ниже цена;
+      best_idx — индекс лучшего в ranked_rows (None при пустом входе);
+      reasons — коды причин лучшего: "price" (дешевше всех среди
+        недозрительных), "rating>=50" (рейтинг при >=50 отзывах),
+        "budget_fit" (укладывается в бюджет), "discount_sanity" (не
+        подозрительно дёшево), "no_feedback" (рейтинга и отзывов нет).
+    """
+    valid = [r for r in rows or []
+             if isinstance(r, dict) and r.get("price_u") is not None]
+    if not valid:
+        return [], None, []
+    median = _median_price(valid)
+    cap_u = int(price_cap) * 100 if price_cap else None
+
+    def _key(r: dict):
+        over = cap_u is not None and int(r["price_u"]) > cap_u
+        return (1 if _is_suspicious(r, median) else 0,
+                -_rating_tier(r), over, int(r["price_u"]))
+
+    ranked = sorted(valid, key=_key)
+    best = ranked[0]
+    reasons: list[str] = []
+    if not _is_suspicious(best, median):
+        reasons.append("discount_sanity")
+    if cap_u is not None and int(best["price_u"]) <= cap_u:
+        reasons.append("budget_fit")
+    sane = [r for r in ranked if not _is_suspicious(r, median)]
+    if sane and min(sane, key=lambda r: int(r["price_u"])) is best:
+        reasons.append("price")
+    tier = _rating_tier(best)
+    if tier == 2:
+        reasons.append("rating>=50")
+    if tier == 0:
+        reasons.append("no_feedback")
+    return ranked, 0, reasons
+
+
+def _plat_of(r: dict) -> str:
+    return str(r.get("platform_label") or "").strip()
+
+
+def _art_of(r: dict) -> str:
+    # Строки площадок не содержат «nm» — .get без KeyError; пустой
+    # артикул (Авито/Яндекс) не показываем.
+    nm = r.get("nm")
+    return f" (арт. {nm})" if nm else ""
+
+
+def _quality_reason(r: dict) -> str:
+    rt = r.get("rating")
+    fb = int(r.get("feedbacks") or 0)
+    if rt and fb >= 50:
+        return f"рейтинг {rt}, {fb} отзывов"
+    if rt:
+        return f"рейтинг {rt}, отзывов {fb}"
+    return "рейтинга и отзывов нет"
+
+
+def _savings_line(rows: list[dict], best: dict) -> str:
+    """Детерминированная экономия лучшего против самого дорогого варианта."""
+    priced = [r for r in rows or [] if r.get("price_u") is not None]
+    dear = max(priced, key=lambda r: int(r["price_u"]), default=None)
+    if dear is None or dear is best:
+        return ""
+    save, pct = saving_pair(int(dear["price_u"]), int(best["price_u"]))
+    if not save:
+        return ""
+    plat = _plat_of(dear) or "дороже всех"
+    return f"💡 Дешевле на {money(save)} (−{pct} %), чем на {plat}."
+
+
+def _delivery_line(best: dict, rows: list[dict]) -> str:
+    """Доставка — отдельной строкой, никогда не сливается с ценой выбора.
+    Нет данных ни у одной строки — строки нет вовсе (не выдумываем)."""
+    def _known(r: dict) -> bool:
+        return any(r.get(k) is not None
+                   for k in ("delivery_u", "delivery_text", "has_delivery"))
+    if not any(_known(r) for r in rows or []):
+        return ""
+    du = best.get("delivery_u")
+    if isinstance(du, (int, float)) and not isinstance(du, bool) and du >= 0:
+        return f"🚚 Доставка: {money(int(du))}."
+    dtext = str(best.get("delivery_text") or "").strip()
+    if dtext:
+        return f"🚚 Доставка: {dtext[:60]}."
+    if best.get("has_delivery") is True:
+        return "🚚 Доставка есть — стоимость уточни в карточке."
+    if best.get("has_delivery") is False:
+        return "🚚 Доставки нет — личная встреча или самовывоз."
+    return "🚚 Доставка для этого варианта не указана."
+
+
+def render_search_verdict(query: str, rows: list[dict],
+                          mismatch: bool = False,
+                          price_cap: int | None = None,
+                          llm_reason: str | None = None,
+                          confidence: str | None = None,
+                          pick_row: dict | None = None) -> str:
+    """Детерминированный текст вердикта: только факты из входных строк.
+    pick_row — вариант, выбранный LLM (для рендера его вердикта); без него
+    берётся лучший по rank_rows."""
     if not rows:
         return "Нечего посоветовать — поиск ничего не дал."
     if mismatch:
         # 22.12.2026 (wave F4): не угадываем «чужой» товар — честное уточнение.
         return (f"Не уверен, что найденное точно подходит под запрос "
                 f"«{query}» — уточни формулировку или пришли ссылку на карточку.")
-    best_price = min(rows, key=lambda r: r["price_u"] or 10**12)
-    rated = [r for r in rows if (r.get("feedbacks") or 0) >= 50
-             and (r.get("rating") or 0) > 0]
+    ranked, best_idx, _reasons = rank_rows(rows, query, price_cap)
+    best = pick_row if pick_row is not None else (
+        ranked[best_idx] if best_idx is not None else None)
+    if best is None or best.get("price_u") is None:
+        return "Нечего посоветовать — поиск ничего не дал."
+    median = _median_price(rows)
     btxt = f" в бюджете до {int(price_cap)} ₽" if price_cap else ""
-    lines = [f"🧭 По запросу «{query}»{btxt} (без LLM, по цифрам):"]
-
-    def _plat(r: dict) -> str:
-        """26.12.2026: метка площадки, если строка из не-WB источника."""
-        plat = str(r.get("platform_label") or "").strip()
-        return f" ({plat})" if plat else ""
-
-    def _art(r: dict) -> str:
-        # 26.12.2026: строки площадок не содержат «nm» — .get без KeyError;
-        # пустой артикул (Авито/Яндекс) не показываем.
-        nm = r.get("nm")
-        return f" (арт. {nm})" if nm else ""
-
-    lines.append(f"💸 Дешевле всех: {best_price['name'][:50]}"
-                 f"{_plat(best_price)} — {money(best_price['price_u'])}"
-                 f"{_art(best_price)}.")
+    head = (f"🧭 По запросу «{query}»{btxt}:" if llm_reason
+            else f"🧭 По запросу «{query}»{btxt} (без LLM, по цифрам):")
+    lines = [head]
+    sane = [r for r in rows if r.get("price_u") is not None
+            and not _is_suspicious(r, median)]
+    cheapest = min(sane, key=lambda r: int(r["price_u"]), default=None)
+    # Волна 31: «Дешевле всех» — только когда лучший действительно дешевле
+    # всех; иначе оптимум по цене+рейтингу с одной строкой причины.
+    pick_label = "💸 Дешевле всех" if cheapest is best else "🏆 Оптимальный выбор"
+    plat = _plat_of(best)
+    lines.append(f"{pick_label}: {best['name'][:50]}"
+                 + (f" ({plat})" if plat else "")
+                 + f" — {money(best['price_u'])}{_art_of(best)}. "
+                 + _quality_reason(best) + ".")
+    if llm_reason:
+        lines.append(str(llm_reason).strip()[:300])
+    if cheapest is not best and cheapest is not None:
+        cplat = _plat_of(cheapest)
+        lines.append(f"💸 Дешевле всех: {cheapest['name'][:50]}"
+                     + (f" ({cplat})" if cplat else "")
+                     + f" — {money(cheapest['price_u'])}{_art_of(cheapest)}.")
+    rated = [r for r in rows if (r.get("feedbacks") or 0) >= 50
+             and (r.get("rating") or 0) > 0 and r.get("price_u") is not None]
     if rated:
-        top = max(rated, key=lambda r: (r.get("rating") or 0, r.get("feedbacks") or 0))
-        lines.append(f"⭐ Лучшее качество: {top['name'][:50]}"
-                     f"{_plat(top)} — рейтинг "
-                     f"{top.get('rating')}, {top.get('feedbacks')} отв., "
-                     f"{money(top['price_u'])}{_art(top)}.")
+        top = max(rated, key=lambda r: (r.get("rating") or 0,
+                                        r.get("feedbacks") or 0))
+        if top is not best:
+            lines.append(f"⭐ Лучшее качество: {top['name'][:50]} — рейтинг "
+                         f"{top.get('rating')}, {top.get('feedbacks')} отв., "
+                         f"{money(top['price_u'])}.")
+    sv = _savings_line(rows, best)
+    if sv:
+        lines.append(sv)
+    dl = _delivery_line(best, rows)
+    if dl:
+        lines.append(dl)
+    # Волна 31, п.8: нет ни рейтинга, ни отзывов — честная low-confidence
+    # формулировка вместо уверенного пика, независимо от ответа LLM.
+    any_rating = any((r.get("rating") or 0) > 0
+                     and (r.get("feedbacks") or 0) > 0 for r in rows)
+    if not any_rating:
+        conf = "low"
+    else:
+        conf = confidence or {2: "high", 1: "medium", 0: "low"}.get(
+            _rating_tier(best), "low")
+    if conf == "low":
+        if not any_rating:
+            lines.append("Честно: рейтинга и отзывов нет ни у одного варианта "
+                         "— качество не подтвердить, выбор только по цене.")
+        else:
+            lines.append("Уверенно выбрать нечем: отзывов мало — сверь "
+                         "продавца и отзывы вручную.")
+    elif conf == "medium":
+        lines.append("Сверь характеристики и отзывы вручную — данных немного.")
     return "\n".join(lines)
+
+
+def fallback_search_verdict(query: str, rows: list[dict],
+                            mismatch: bool = False,
+                            price_cap: int | None = None) -> str:
+    return render_search_verdict(query, rows, mismatch, price_cap)
+
+
+# ---------------- кеш вердиктов (волна 31) ----------------
+
+_VERDICT_CACHE: dict[str, tuple[float, str]] = {}
+
+
+def _verdict_cache_ttl() -> float:
+    return float(getattr(config, "VERDICT_CACHE_TTL_S", 1200))
+
+
+def _verdict_cache_key(query: str, rows: list[dict],
+                       price_cap: int | None, mismatch: bool) -> str:
+    payload = json.dumps({
+        "q": query,
+        "cap": price_cap,
+        "mis": bool(mismatch),
+        "rows": [[str(r.get("name") or ""), r.get("price_u"),
+                  r.get("rating"), r.get("feedbacks"),
+                  r.get("platform_label"),
+                  # 26.12.2026 (ревью волны): доставка и артикул влияют на
+                  # текст вердикта — без них в ключе кэш отдавал устаревший
+                  # ответ при тех же цене/рейтинге, но другой доставке.
+                  r.get("nm"), r.get("delivery_u"),
+                  str(r.get("delivery_text") or ""),
+                  r.get("delivery_days"), r.get("has_delivery")]
+                 for r in rows or []],
+    }, ensure_ascii=False, sort_keys=True, default=str)
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+def _verdict_cache_get(key: str) -> str | None:
+    ent = _VERDICT_CACHE.get(key)
+    if not ent:
+        return None
+    exp, text = ent
+    if time.time() > exp:
+        _VERDICT_CACHE.pop(key, None)
+        return None
+    return text
+
+
+def _verdict_cache_set(key: str, text: str) -> None:
+    if len(_VERDICT_CACHE) > 500:
+        now = time.time()
+        for k in [k for k, (e, _) in _VERDICT_CACHE.items() if e < now]:
+            _VERDICT_CACHE.pop(k, None)
+    _VERDICT_CACHE[key] = (time.time() + _verdict_cache_ttl(), text)
+
+
+_PICK_CONFIDENCES = ("high", "medium", "low")
+
+
+def _parse_pick_json(text: str, n: int):
+    """(pick, reason, confidence) из JSON-ответа LLM или None.
+
+    pick — int 0..n-1 (bool не считается int), reason — непустая строка
+    <=300 символов, confidence — high|medium|low. Строгий JSON без
+    пояснений вокруг.
+    """
+    if not text or n <= 0:
+        return None
+    m = re.search(r"\{[^{}]*\}", text, re.S)
+    if not m:
+        return None
+    try:
+        d = json.loads(m.group(0))
+    except Exception:  # noqa: BLE001
+        return None
+    if not isinstance(d, dict):
+        return None
+    pick = d.get("pick")
+    if isinstance(pick, bool) or not isinstance(pick, int):
+        return None
+    if not (0 <= pick < n):
+        return None
+    reason = d.get("reason")
+    if not isinstance(reason, str) or not reason.strip() \
+            or len(reason.strip()) > 300:
+        return None
+    conf = d.get("confidence")
+    if conf not in _PICK_CONFIDENCES:
+        return None
+    return pick, reason.strip(), conf
 
 
 async def search_verdict(query: str, rows: list[dict],
                          mismatch: bool = False,
                          price_cap: int | None = None) -> str:
-    text = await llm_chat(build_search_prompt(query, rows, mismatch, price_cap),
-                          max_tokens=320)
-    if text:
-        return text
-    return fallback_search_verdict(query, rows, mismatch, price_cap)
+    """Вердикт по подбору: LLM-JSON {pick, reason, confidence} с проверкой
+    схемы (один repair-повтор) и факт-чека против входных строк; при провале
+    — детерминированный текст по rank_rows. Кеш по query+rows+ценам."""
+    key = _verdict_cache_key(query, rows, price_cap, mismatch)
+    cached = _verdict_cache_get(key)
+    if cached is not None:
+        return cached
+    base = render_search_verdict(query, rows, mismatch, price_cap)
+    if not rows or mismatch or not llm_enabled():
+        _verdict_cache_set(key, base)
+        return base
+    prompt = build_search_prompt(query, rows, mismatch, price_cap,
+                                 ask_json=True)
+    text = await llm_chat(prompt, max_tokens=320, review=False)
+    parsed = _parse_pick_json(text, len(rows))
+    if parsed is None and text:
+        # Один repair-повтор: схема нарушена — просим строгий JSON.
+        repair = prompt + ("\n\nОтветь СТРОГО одним JSON: "
+                           "{\"pick\": 0..N-1, \"reason\": строка, "
+                           "\"confidence\": high|medium|low}, без текста вокруг.")
+        text = await llm_chat(repair, max_tokens=200, review=False)
+        parsed = _parse_pick_json(text, len(rows))
+    if parsed is not None:
+        pick, reason, conf = parsed
+        pick_row = rows[pick]
+        rendered = render_search_verdict(query, rows, mismatch, price_cap,
+                                         llm_reason=reason, confidence=conf,
+                                         pick_row=pick_row)
+        priced = [r for r in rows if r.get("price_u") is not None]
+        dear = max(priced, key=lambda r: int(r["price_u"]), default=None)
+        extras: set[int] = set()
+        pcts: set[int] = set()
+        if price_cap:
+            extras.add(int(price_cap))
+        if dear is not None and dear is not pick_row:
+            save, pct = saving_pair(int(dear["price_u"]),
+                                    int(pick_row["price_u"]))
+            if save:
+                extras.add(save)
+                pcts.add(pct)
+        du = pick_row.get("delivery_u")
+        if isinstance(du, (int, float)) and not isinstance(du, bool) \
+                and du >= 0:
+            extras.add(int(du))
+        violations = fact_check_verdict(rendered, rows, query=query,
+                                        extra_numbers=extras,
+                                        extra_pcts=pcts)
+        if not violations:
+            _verdict_cache_set(key, rendered)
+            return rendered
+        log.warning("search_verdict: факт-чек отклонил ответ: %s",
+                    violations[:5])
+        # Нарушение фактов — одна перегенерация со списком нарушений.
+        strict = prompt + ("\n\nВАЖНО: в ответе были цифры или названия, "
+                           "которых нет во входных строках: "
+                           + ", ".join(violations[:6])
+                           + ". Перепиши JSON, используя ТОЛЬКО факты из списка.")
+        text2 = await llm_chat(strict, max_tokens=250, review=False)
+        parsed2 = _parse_pick_json(text2, len(rows))
+        if parsed2 is not None:
+            pick2, reason2, conf2 = parsed2
+            rendered2 = render_search_verdict(query, rows, mismatch, price_cap,
+                                              llm_reason=reason2,
+                                              confidence=conf2,
+                                              pick_row=rows[pick2])
+            if not fact_check_verdict(rendered2, rows, query=query,
+                                      extra_numbers=extras,
+                                      extra_pcts=pcts):
+                _verdict_cache_set(key, rendered2)
+                return rendered2
+    _verdict_cache_set(key, base)
+    return base
 
 
 # ---------------- вердикт «стоит ли брать» для объявления Авито ----------------
@@ -833,7 +1245,8 @@ def build_avito_prompt(title: str, price_u, median_u, min_u, cnt: int,
     return " ".join(parts)
 
 
-def fallback_avito_verdict(title, price_u, median_u, min_u, cnt, flags) -> str:
+def fallback_avito_verdict(title, price_u, median_u, min_u, cnt, flags,
+                           has_delivery: bool | None = None) -> str:
     lines = [f"📉 {title}"]
     if price_u:
         lines.append(f"Цена: {money(price_u)}")
@@ -842,18 +1255,30 @@ def fallback_avito_verdict(title, price_u, median_u, min_u, cnt, flags) -> str:
                      f"{money(min_u)}, {cnt} шт.)")
     for f in flags:
         lines.append("⚠️ " + f)
-    lines.append("Проверь профиль продавца и оплачивай только через Авито Доставку.")
+    # Волна 31, п.6: не обещаем «Авито Доставку», когда её нет в данных.
+    no_delivery = has_delivery is False or any(
+        "нет авито доставк" in str(f).lower() for f in flags)
+    if no_delivery:
+        lines.append("Проверь профиль продавца: Авито Доставки нет — "
+                     "передавай лично и проверяй товар при встрече.")
+    elif has_delivery is True:
+        lines.append("🚚 Авито Доставка доступна — оплата с защитой; "
+                     "проверь продавца.")
+    else:
+        lines.append("Проверь профиль продавца и не отправляй предоплату.")
     return "\n".join(lines)
 
 
 async def avito_verdict(title: str, price_u, median_u, min_u, cnt: int,
                         flags: list[str], params: str = "",
-                        desc: str = "") -> str:
+                        desc: str = "",
+                        has_delivery: bool | None = None) -> str:
     text = await llm_chat(build_avito_prompt(title, price_u, median_u, min_u,
                                              cnt, flags, params, desc))
     if text:
         return text
-    return fallback_avito_verdict(title, price_u, median_u, min_u, cnt, flags)
+    return fallback_avito_verdict(title, price_u, median_u, min_u, cnt, flags,
+                                  has_delivery)
 
 
 # ---------------- проверка мэтчинга «тот ли это товар» ----------------

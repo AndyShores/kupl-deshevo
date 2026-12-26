@@ -4,6 +4,15 @@
 Авито — SPA: каталог и карточка рисуются на клиенте, в сыром HTML данных нет.
 Поэтому релей навигирует живую вкладку Edge на нужный URL и выполняет JS-сборку
 полей из отрисованного DOM (data-marker'ы Авито), возвращая JSON.
+
+Волна 33 — добавочные поля (существующие ключи не меняются):
+  item():  condition — "new" | "used" | "unknown" (состояние товара из блока
+           параметров «Состояние: …»); condition_raw — исходный текст метки
+           ("Б/у", "Новое", …) или None. Нет явной метки → "unknown"/None:
+           б/у-товары не скрываются, а честно помечаются (решение владельца).
+  search(): у строк добавлены condition, condition_raw, seller_rating,
+           seller_reviews — только если явно присутствуют в выдаче, иначе
+           None/«unknown» (рейтинг продавца в поиске раньше не читался).
 """
 from __future__ import annotations
 
@@ -64,6 +73,19 @@ ITEM_JS = r"""(function(){
     var c=ogi?(ogi.getAttribute('content')||''):'';
     if(c && !/touch-icon|\/icons\//i.test(c)) photo=c;
   }
+  // Волна 33: состояние (новое/б/у). Авито показывает его в блоке параметров;
+  // берём только явную метку «Состояние» — нет метки → null (не угадываем).
+  var condTxt=null;
+  var condEl=q('[data-marker*="condition"]');
+  if(condEl) condTxt=(condEl.innerText||'').trim();
+  if(!condTxt){
+    var pe=q('[data-marker="item-view/item-params"]');
+    if(pe){
+      var pt=(pe.innerText||'').replace(/\s+/g,' ');
+      var cm=pt.match(/Состояние[:\s]*([А-Яа-яЁё\/ \-]{1,30})/);
+      if(cm) condTxt=cm[1].trim();
+    }
+  }
   return JSON.stringify({
     title: ((q('[data-marker="item-view/title-info"]')||{}).innerText||'').trim(),
     photo: photo,
@@ -81,6 +103,7 @@ ITEM_JS = r"""(function(){
     desc: (g('item-view/item-description')||'').slice(0,1500),
     has_delivery: !!q('[data-marker="safedeal-item-card"]') ||
                   !!q('[data-marker="delivery-item-button-main"]'),
+    condition_raw: condTxt,
     url: location.href
   });})()"""
 
@@ -91,9 +114,33 @@ SEARCH_JS = r"""(function(){
     var n=el.querySelector('[itemprop="name"]');
     var p=el.querySelector('[itemprop="price"]');
     if(!a||!p) return;
+    // Волна 33: состояние и продавец — только если явно присутствуют в карточке
+    // выдачи; нет данных → null (не угадываем по названию).
+    var cond=null;
+    var ce=el.querySelector('[data-marker*="condition"]');
+    if(ce) cond=(ce.innerText||'').trim();
+    else{
+      var cm=(el.innerText||'').replace(/\s+/g,' ')
+        .match(/Состояние[:\s]*([А-Яа-яЁё\/ \-]{1,30})/);
+      if(cm) cond=cm[1].trim();
+    }
+    var rating=null;
+    var rt=el.querySelector('[itemprop="ratingValue"]') ||
+           el.querySelector('[data-marker*="rating"]');
+    if(rt){
+      var rv=(rt.getAttribute?(rt.getAttribute('content')||''):'') ||
+             (rt.innerText||'').trim();
+      rating=rv.trim()||null;
+    }
+    var revs=null;
+    var rm=(el.innerText||'').match(/(\d[\d\s]*)\s*отзыв/i);
+    if(rm) revs=rm[1].replace(/\s/g,'');
     out.push({title:((n?n.textContent:'')||'').trim().slice(0,140),
               price:(p.getAttribute('content')||p.textContent||'').trim(),
-              url:a.href.split('?')[0]});
+              url:a.href.split('?')[0],
+              condition:cond,
+              seller_rating:rating,
+              seller_reviews:revs});
   });
   return JSON.stringify(out);})()"""
 
@@ -130,6 +177,38 @@ def _discount_pct(text) -> int | None:
 def _to_int(value) -> int | None:
     digits = re.sub(r"\D", "", str(value or ""))
     return int(digits) if digits else None
+
+
+def _condition_from_raw(raw_text) -> str:
+    """Метка состояния → "new" | "used" | "unknown" (волна 33).
+
+    «Новое»/«Новый» → new; «Б/у»/«Бу»/«Used» → used; пусто/прочее → unknown.
+    Не угадываем: нет явной метки — unknown (б/у не скрываем, а помечаем).
+    """
+    s = str(raw_text or "").strip().lower()
+    if not s:
+        return "unknown"
+    if re.search(r"б\s*/?\s*у|used|\bбу\b", s):
+        return "used"
+    if "нов" in s:
+        return "new"
+    return "unknown"
+
+
+def _ensure_item_keys(data: dict) -> dict:
+    """Старые записи кэша могут не содержать новых полей — добавляем честно."""
+    data.setdefault("condition", "unknown")
+    data.setdefault("condition_raw", None)
+    return data
+
+
+def _ensure_search_keys(row: dict) -> dict:
+    """Старые записи кэша поиска могут не содержать новых полей."""
+    row.setdefault("condition", "unknown")
+    row.setdefault("condition_raw", None)
+    row.setdefault("seller_rating", None)
+    row.setdefault("seller_reviews", None)
+    return row
 
 
 def region_from_url(url: str) -> str:
@@ -311,7 +390,7 @@ async def item(url: str, force: bool = False) -> dict:
     if not force:
         hit = store.cache_get("avito_item_cache", "key", key, config.AVITO_ITEM_TTL)
         if hit:
-            return hit[1]
+            return _ensure_item_keys(hit[1])
     val = await _relay_dom(url, ITEM_JS, 8000)
     try:
         raw = json.loads(val)
@@ -336,6 +415,8 @@ async def item(url: str, force: bool = False) -> dict:
         "params": raw.get("params") or "",
         "desc": raw.get("desc") or "",
         "has_delivery": bool(raw.get("has_delivery")),
+        "condition": _condition_from_raw(raw.get("condition_raw")),
+        "condition_raw": (str(raw.get("condition_raw") or "").strip() or None),
         "url": url,
     }
     store.cache_set("avito_item_cache", "key", key, data)
@@ -456,7 +537,12 @@ def city_slug(text: str) -> str:
 
 async def search(query: str, limit: int = 30, force: bool = False,
                  region: str = "moskva") -> list[dict]:
-    """Поиск похожих объявлений по тексту. Возвращает [{title, price_u, url}]."""
+    """Поиск похожих объявлений по тексту.
+
+    Возвращает [{title, price_u, url, condition, condition_raw,
+    seller_rating, seller_reviews}] (волна 33: последние четыре — новые;
+    None/«unknown», если в выдаче их нет).
+    """
     query = (query or "").strip()[:80]
     if not query:
         return []
@@ -471,7 +557,8 @@ async def search(query: str, limit: int = 30, force: bool = False,
         hit = store.cache_get("avito_search_cache", "key", key,
                               config.AVITO_SEARCH_TTL)
         if hit:
-            return hit[1].get("items", [])[:limit]
+            return [_ensure_search_keys(x)
+                    for x in hit[1].get("items", []) if isinstance(x, dict)][:limit]
     url = f"{config.AVITO_BASE}/{region}?q={quote(query)}"
     val = await _relay_dom(url, SEARCH_JS, 8000)
     try:
@@ -487,6 +574,10 @@ async def search(query: str, limit: int = 30, force: bool = False,
         if not u or not price_u:
             continue
         items.append({"title": html.unescape(it.get("title") or "")[:140],
-                      "price_u": price_u, "url": u})
+                      "price_u": price_u, "url": u,
+                      "condition": _condition_from_raw(it.get("condition")),
+                      "condition_raw": (str(it.get("condition") or "").strip() or None),
+                      "seller_rating": _to_float(it.get("seller_rating")),
+                      "seller_reviews": _to_int(it.get("seller_reviews"))})
     store.cache_set("avito_search_cache", "key", key, {"items": items})
     return items[:limit]

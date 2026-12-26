@@ -2,6 +2,7 @@
 """Хранилище: token.json (атомарная запись) + SQLite-кеш cache.db + флаг-очередь."""
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import os
@@ -582,6 +583,8 @@ def init_db() -> None:
         # Миграция 16.12.2026: индивидуальный порог на конкретную подписку
         # (NULL — берётся порог пользователя, затем стандарт config).
         # P1 (22.12.2026): целевая цена подписки target_price_u.
+        # Волна 30 (26.12.2026): имя подписки name — пользовательское название
+        # товара в списке подписок ('' — не задано). Идемпотентно.
         for _t in ("watches", "ozon_watches", "avito_watches",
                    "yandex_watches"):
             cols = [r[1] for r in con.execute(
@@ -591,6 +594,9 @@ def init_db() -> None:
             if cols and "target_price_u" not in cols:
                 con.execute("ALTER TABLE %s ADD COLUMN target_price_u INTEGER"
                             % _t)
+            if cols and "name" not in cols:
+                con.execute("ALTER TABLE %s ADD COLUMN name TEXT NOT NULL "
+                            "DEFAULT ''" % _t)
         # P2 (22.12.2026): публичный токен шеринга /p/<token>.
         cols = [r[1] for r in con.execute(
             "PRAGMA table_info(shares)").fetchall()]
@@ -1059,6 +1065,70 @@ def price_obs_stats(concept_key: str, platform: str | None = None,
     mid = n // 2
     med = xs[mid] if n % 2 else (xs[mid - 1] + xs[mid]) / 2.0
     return {"n": n, "median": float(med), "min": xs[0], "max": xs[-1]}
+
+
+# ---------------- читатели истории цен (волна 30, 26.12.2026) ----------------
+# Только чтение: спарклайн «последние N наблюдений» и «минимум с момента ts».
+# Записи остаются record_price/record_prices_batch/record_price_obs как были.
+
+def price_history_min_since(nm: int, since_ts: float) -> int | None:
+    """Минимальная цена price_history (WB) с момента since_ts (unix-сек);
+    None — наблюдений нет. Учитываются только непустые price_u."""
+    con = db()
+    try:
+        row = con.execute(
+            "SELECT MIN(price_u) FROM price_history "
+            "WHERE nm=? AND ts>=? AND price_u IS NOT NULL",
+            (nm, since_ts)).fetchone()
+    finally:
+        con.close()
+    return int(row[0]) if row and row[0] is not None else None
+
+
+def price_obs_recent(concept_key: str, platform: str | None = None,
+                     limit: int = 20) -> list[tuple[float, int]]:
+    """Последние N наблюдений цены price_obs (семантический слой):
+    [(ts, price_u)] свежие первыми; platform=None — все площадки."""
+    if not concept_key:
+        return []
+    limit = max(1, int(limit))
+    con = db()
+    try:
+        if platform:
+            rows = con.execute(
+                "SELECT ts, price_u FROM price_obs WHERE concept_key=? "
+                "AND platform=? ORDER BY ts DESC LIMIT ?",
+                (concept_key, platform, limit)).fetchall()
+        else:
+            rows = con.execute(
+                "SELECT ts, price_u FROM price_obs WHERE concept_key=? "
+                "ORDER BY ts DESC LIMIT ?",
+                (concept_key, limit)).fetchall()
+    finally:
+        con.close()
+    return [(float(r[0]), int(r[1])) for r in rows]
+
+
+def price_obs_min_since(concept_key: str, platform: str | None = None,
+                        since_ts: float = 0.0) -> int | None:
+    """Минимальная цена price_obs с момента since_ts (unix-сек; 0 — без
+    ограничения); None — наблюдений нет."""
+    if not concept_key:
+        return None
+    con = db()
+    try:
+        if platform:
+            row = con.execute(
+                "SELECT MIN(price_u) FROM price_obs WHERE concept_key=? "
+                "AND platform=? AND ts>=?",
+                (concept_key, platform, since_ts)).fetchone()
+        else:
+            row = con.execute(
+                "SELECT MIN(price_u) FROM price_obs WHERE concept_key=? "
+                "AND ts>=?", (concept_key, since_ts)).fetchone()
+    finally:
+        con.close()
+    return int(row[0]) if row and row[0] is not None else None
 
 
 # ---------------- подписки (watch) ----------------
@@ -1724,6 +1794,146 @@ def watch_target_set(user_id: int, platform: str, item_id,
         return cur.rowcount
     finally:
         con.close()
+
+
+# ---------------- имя подписки (волна 30, 26.12.2026) ----------------
+
+WATCH_NAME_MAX_LEN = 120
+
+
+def watch_name_set(user_id: int, platform: str, item_id,
+                   name: str) -> int:
+    """Пользовательское имя подписки (wb/ozon/avito/yandex). Пустая строка —
+    сброс имени. Возвращает число изменённых подписок (0 — не найдена).
+    Существующие подписки не трогаются, если имя не задано (DEFAULT '')."""
+    table, col, cast = WATCH_ID_TABLES[platform]
+    value = cast(item_id)
+    con = db()
+    try:
+        cur = con.execute(
+            "UPDATE %s SET name=? WHERE user_id=? AND %s=?" % (table, col),
+            (str(name or "").strip()[:WATCH_NAME_MAX_LEN], user_id, value))
+        con.commit()
+        return cur.rowcount
+    finally:
+        con.close()
+
+
+def watch_name_get(user_id: int, platform: str, item_id) -> str:
+    """Имя подписки; '' — не задано или подписка не найдена."""
+    table, col, cast = WATCH_ID_TABLES[platform]
+    value = cast(item_id)
+    con = db()
+    try:
+        row = con.execute(
+            "SELECT name FROM %s WHERE user_id=? AND %s=?" % (table, col),
+            (user_id, value)).fetchone()
+    finally:
+        con.close()
+    return str(row[0] or "") if row else ""
+
+
+def _watch_name_from_payload(payload) -> str:
+    """Название из payload карточки: первое непустое из name/title."""
+    if not isinstance(payload, dict):
+        return ""
+    for key in ("name", "title"):
+        val = payload.get(key)
+        if val:
+            return str(val).strip()[:WATCH_NAME_MAX_LEN]
+    return ""
+
+
+def _clean_url_local(url: str) -> str:
+    """Чистка URL как в avito_api/yandex_api (без hashlib-зависимости от них):
+    отбрасываются query/fragment и хвостовой '/'."""
+    return str(url or "").split("?")[0].split("#")[0].rstrip("/")
+
+
+def backfill_watch_names() -> dict[str, int]:
+    """Волна 30 (26.12.2026): заполнить пустые имена подписок из кэшей
+    карточек (без сети). Источники: card_cache (WB, ключ nm → name),
+    ozon_card_cache (sku → name), avito_item_cache (key=md5(чистый URL) →
+    title), yandex_item_cache (key=item_id или md5(чистый URL) → title).
+    Безопасно при пустых кэшах и битом JSON (ошибки записи игнорируются).
+    Возвращает {'wb': N, 'ozon': N, 'avito': N, 'yandex': N} — сколько имён
+    заполнено."""
+    filled = {"wb": 0, "ozon": 0, "avito": 0, "yandex": 0}
+    con = db()
+    try:
+        # --- WB ---
+        rows = con.execute(
+            "SELECT id, nm FROM watches WHERE name=''").fetchall()
+        for row_id, nm in rows:
+            try:
+                got = cache_get_any("card_cache", "nm", nm)
+            except Exception:  # noqa: BLE001
+                got = None
+            name = _watch_name_from_payload(got[1]) if got else ""
+            if name:
+                con.execute("UPDATE watches SET name=? WHERE id=?",
+                            (name, row_id))
+                filled["wb"] += 1
+        # --- Ozon ---
+        rows = con.execute(
+            "SELECT id, sku FROM ozon_watches WHERE name=''").fetchall()
+        for row_id, sku in rows:
+            try:
+                got = cache_get_any("ozon_card_cache", "sku", sku)
+            except Exception:  # noqa: BLE001
+                got = None
+            name = _watch_name_from_payload(got[1]) if got else ""
+            if name:
+                con.execute("UPDATE ozon_watches SET name=? WHERE id=?",
+                            (name, row_id))
+                filled["ozon"] += 1
+        # --- Авито (ключ кэша = md5 чистого URL) ---
+        rows = con.execute(
+            "SELECT id, url FROM avito_watches WHERE name=''").fetchall()
+        for row_id, url in rows:
+            if not url:
+                continue
+            key = hashlib.md5(_clean_url_local(url).encode("utf-8")).hexdigest()
+            try:
+                got = cache_get_any("avito_item_cache", "key", key)
+            except Exception:  # noqa: BLE001
+                got = None
+            name = _watch_name_from_payload(got[1]) if got else ""
+            if name:
+                con.execute("UPDATE avito_watches SET name=? WHERE id=?",
+                            (name, row_id))
+                filled["avito"] += 1
+        # --- Яндекс Маркет (ключ = item_id или md5 чистого URL) ---
+        rows = con.execute(
+            "SELECT id, item_id, url FROM yandex_watches WHERE name=''").fetchall()
+        for row_id, item_id, url in rows:
+            got = None
+            for key in (str(item_id) if item_id else None,
+                        hashlib.md5(_clean_url_local(url).encode("utf-8"))
+                        .hexdigest() if url else None):
+                if not key:
+                    continue
+                try:
+                    got = cache_get_any("yandex_item_cache", "key", key)
+                except Exception:  # noqa: BLE001
+                    got = None
+                if got:
+                    break
+            name = _watch_name_from_payload(got[1]) if got else ""
+            if name:
+                con.execute("UPDATE yandex_watches SET name=? WHERE id=?",
+                            (name, row_id))
+                filled["yandex"] += 1
+        con.commit()
+    except Exception:  # noqa: BLE001
+        _write_lost("backfill_watch_names")
+        try:
+            con.rollback()
+        except Exception:  # noqa: BLE001
+            pass
+    finally:
+        con.close()
+    return filled
 
 
 # ---------------- платёжные предпочтения (e-mail для чека) ----------------

@@ -264,6 +264,28 @@ def _recompute_get(tok: str) -> dict | None:
     return rec
 
 
+# 26.12.2026 (wave 37): повтор поиска / снятие фильтра бюджета (sb:<tok>).
+_SEARCH_RETRY: dict[str, dict] = {}
+
+
+def _search_retry_put(query: str) -> str:
+    """Запомнить запрос под коротким токеном для кнопки повтора."""
+    tok = secrets.token_hex(4)
+    if len(_SEARCH_RETRY) > 200:
+        for k in list(_SEARCH_RETRY.keys())[:100]:
+            _SEARCH_RETRY.pop(k, None)
+    _SEARCH_RETRY[tok] = {"query": query, "ts": time.time()}
+    return tok
+
+
+def _search_retry_get(tok: str) -> dict | None:
+    rec = _SEARCH_RETRY.get(tok)
+    if rec and time.time() - float(rec.get("ts") or 0) > 3600:
+        _SEARCH_RETRY.pop(tok, None)
+        return None
+    return rec
+
+
 def _bot_username(src_bot=None) -> str:
     u = (getattr(src_bot, "username", None) or BOT_USERNAME
          or getattr(config, "BOT_USERNAME", ""))
@@ -636,14 +658,20 @@ async def find_live_price(nm: int, name: str | None) -> int | None:
 
 
 async def scenario_item(message: Message, nm: int) -> None:
-    await message.answer("🔎 Смотрю товар и ищу, где дешевле…",
-                         reply_markup=_nav_kb("s:home"))
+    # 26.12.2026 (wave 37): «пустого экрана не бывает» — один статус-якорь,
+    # стадии правят его; карточка/вердикт/сравнение — отдельные сообщения со
+    # своими клавиатурами. Флаг выключен → stage-правки не работают.
+    progress_on = bool(getattr(config, "PROGRESS_ENABLED", True))
+    status_text = "🔎 Смотрю карточку на Wildberries…"
+    status_msg = await message.answer(status_text,
+                                      reply_markup=_nav_kb("s:home"))
+    st = _StatusEdit(message, status_msg, status_text)
     card_data, card_ts = None, None
     err = None
     try:
         card_data, card_ts = await wb_api.card(nm)
     except wb_api.WbNotFound:
-        await message.answer(
+        await st.done(
             "😕 Этот товар не найден на Wildberries — возможно, снят с "
             "продажи или ссылка устарела. Сравнивать не с чем.",
             reply_markup=_nav_kb("s:home"))
@@ -656,7 +684,7 @@ async def scenario_item(message: Message, nm: int) -> None:
     if not card_data:
         store.signal_refresh()
         log.warning("WB card %s: %s", nm, err)
-        await message.answer(
+        await st.done(
             "😕 Не удалось получить карточку. Попробуй через пару минут — "
             "данные обновляются автоматически. "
             f"Карточка: {catalog_url(nm)}",
@@ -672,6 +700,8 @@ async def scenario_item(message: Message, nm: int) -> None:
     root = card_data.get("root")
 
     # фото товара (CDN WB; хост basket ищется один раз на vol и кешируется)
+    if progress_on:
+        await st.set("📷 Достаю фото и цену…")
     has_photo = False
     if (card_data.get("pics") or 0) > 0:
         try:
@@ -696,6 +726,8 @@ async def scenario_item(message: Message, nm: int) -> None:
     dup, dup_ts = None, None
     dup_err = None
     if match_id and supplier_id:
+        if progress_on:
+            await st.set("🔁 Проверяю, нет ли дешевле у других продавцов…")
         try:
             dup, dup_ts = await wb_api.duplicates(match_id, nm, supplier_id)
             if dup and dup.get("minimal_price") and price_u:
@@ -708,6 +740,8 @@ async def scenario_item(message: Message, nm: int) -> None:
     # отзывы
     rv_list, rv_ts, _ = [], None, None
     if root:
+        if progress_on:
+            await st.set("💬 Читаю отзывы…")
         try:
             rv_list, rv_ts, _ = await wb_api.reviews(root)
         except wb_api.WbError:
@@ -792,6 +826,8 @@ async def scenario_item(message: Message, nm: int) -> None:
     await message.answer("\n".join(head), parse_mode=ParseMode.HTML,
                          reply_markup=buy_watch_kb(nm, subscribed))
     store.event_log(message.from_user.id, "card", platform="wb")
+    if progress_on:
+        await st.set("📋 Пишу вердикт о товаре…")
     text = await verdict.item_verdict(name, brand, rating, feedbacks, price_u,
                                       min_price_u, history, rv_list, flags,
                                       params_text=wb_params)
@@ -803,6 +839,8 @@ async def scenario_item(message: Message, nm: int) -> None:
         own_dup = {"label": "Wildberries", "platform": "wb",
                    "price_u": int(min_price_u),
                    "who": min_item.get("name") or min_item.get("supplier") or ""}
+    if progress_on:
+        await st.set("🔀 Ищу этот товар на других площадках…")
     await _auto_compare(message, name, "wb", price_u, catalog_url(nm),
                         wb_params, f"w:{nm}", own_dup=own_dup, src_flags=flags)
 
@@ -810,24 +848,30 @@ async def scenario_item(message: Message, nm: int) -> None:
 # ---------------- сценарий «карточка Ozon» ----------------
 
 async def scenario_ozon_item(message: Message, sku: int) -> None:
-    await message.answer("🔎 Смотрю товар на Ozon…",
-                         reply_markup=_nav_kb("s:home"))
+    # 26.12.2026 (wave 37): тот же паттерн «пустого экрана не бывает».
+    progress_on = bool(getattr(config, "PROGRESS_ENABLED", True))
+    status_text = "🔎 Смотрю товар на Ozon…"
+    status_msg = await message.answer(status_text,
+                                      reply_markup=_nav_kb("s:home"))
+    st = _StatusEdit(message, status_msg, status_text)
     try:
         card_data = await ozon_api.card(sku)
     except ozon_api.OzonError as first_err:
         if ozon_api.is_unavailable_error(first_err):
-            await message.answer(
+            await st.done(
                 "😕 Этот товар сейчас недоступен на Ozon — снят с продажи или нет в наличии. "
                 "Сравнивать не с чем.", reply_markup=_nav_kb("s:home"))
             return
         # Транзиент: релей мог перезапускать Edge (тяжёлая страница/зависший
         # рендерер). Даём ему 4 секунды и пробуем ещё раз — обычно проходит.
+        if progress_on:
+            await st.set("🔁 Ozon не ответил — пробую ещё раз…")
         await asyncio.sleep(4)
         try:
             card_data = await ozon_api.card(sku, force=True)
         except ozon_api.OzonError:
             log.warning("ozon card %s: %s", sku, first_err)
-            await message.answer(
+            await st.done(
                 "😕 Ozon сейчас не отвечает. Попробуй через пару минут.",
                 reply_markup=_nav_kb("s:home"))
             return
@@ -902,6 +946,8 @@ async def scenario_ozon_item(message: Message, sku: int) -> None:
     store.event_log(message.from_user.id, "card", platform="ozon")
     specs_text = card_data.get("characteristics") or ""
     _trace_card("ozon", name, brand, specs_text, eff_u)
+    if progress_on:
+        await st.set("📋 Пишу вердикт о товаре…")
     text = await verdict.item_verdict(name, brand, rating, feedbacks, eff_u,
                                       min_u, [], rv, flags,
                                       params_text=specs_text)
@@ -912,6 +958,8 @@ async def scenario_ozon_item(message: Message, sku: int) -> None:
     if eff_u and min_u and min_u < eff_u:
         own_dup = {"label": "Ozon", "platform": "ozon",
                    "price_u": int(min_u), "who": "другой продавец"}
+    if progress_on:
+        await st.set("🔀 Ищу этот товар на других площадках…")
     await _auto_compare(message, name, "ozon", eff_u, ozon_url(sku),
                         specs_text, f"oz:{sku}", own_dup=own_dup, src_flags=flags)
 
@@ -1375,6 +1423,175 @@ def _search_result_kb(query: str,
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
+def _search_deadend_kb(query: str, city: str | None,
+                       retry_cb: str | None,
+                       label: str = "🔁 Повторить поиск") -> InlineKeyboardMarkup:
+    """26.12.2026 (wave 37): клавиатура тупика поиска — кнопки площадок +
+    кнопка повтора/снятия фильтра + строка s:home последней (контракт
+    «_nav_row("s:home") всегда последняя строка»)."""
+    kb = _search_result_kb(query, city)
+    rows = [list(r) for r in kb.inline_keyboard]
+    if rows and rows[-1] and rows[-1][0].callback_data == "s:home":
+        rows = rows[:-1]
+    if retry_cb:
+        rows.append([InlineKeyboardButton(text=label,
+                                          callback_data=retry_cb)])
+    rows.append(_nav_row("s:home"))
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+# ---------------- 26.12.2026 (wave 37): «пустого экрана не бывает» ----------
+# Прогресс-UX: одно статус-сообщение на сценарий; правки вместо новых
+# отправок; троттлинг правок (~2 с); дедуп одинакового текста; фолбэк на
+# answer() если сообщение пропало; безопасность на исключениях. Всё под
+# флагом PROGRESS_ENABLED (выключен → текущее поведение: done()-правки
+# плейсхолдер/финал/тупик остаются, stage-правки и heartbeat не работают).
+
+class _StatusEdit:
+    """Один редактируемый статус-якорь сценария."""
+
+    def __init__(self, message, status_msg, text: str, *,
+                 clock=time.monotonic, min_s=None):
+        self._msg = message
+        self._sm = status_msg
+        self._text = text
+        self._sent_t = clock()
+        self._edit_t = None
+        self._clock = clock
+        try:
+            self._min_s = float(min_s if min_s is not None
+                                else getattr(config, "PROGRESS_EDIT_MIN_S", 2))
+        except (TypeError, ValueError):
+            self._min_s = 2.0
+        self.enabled = bool(getattr(config, "PROGRESS_ENABLED", True))
+
+    def current(self) -> str:
+        return self._text
+
+    async def set(self, text: str, **kw) -> None:
+        """Правка с троттлингом: пропуск, если текст совпадает или прошло
+        меньше min_s с последней правки (иначе Telegram 429 / дёрганье)."""
+        if not self.enabled:
+            return
+        if text == self._text:
+            return
+        now = self._clock()
+        ref = self._edit_t if self._edit_t is not None else self._sent_t
+        if now - ref < self._min_s:
+            return
+        await self._apply(text, kw)
+
+    async def done(self, text: str, **kw) -> None:
+        """Финальная правка без троттлинга (существующее поведение:
+        плейсхолдер/финал/тупик доединяются всегда)."""
+        if text == self._text:
+            return
+        await self._apply(text, kw)
+
+    async def _apply(self, text: str, kw) -> None:
+        try:
+            if self._sm is not None:
+                await self._sm.edit_text(text, **kw)
+                self._text = text
+                self._edit_t = self._clock()
+                return
+        except Exception:  # noqa: BLE001
+            pass
+        # Сообщение пропало/старое → фолбэк новой отправкой (как _edit 1438).
+        try:
+            await self._msg.answer(text, **kw)
+            self._text = text
+            self._edit_t = self._clock()
+        except Exception:  # noqa: BLE001
+            pass
+
+
+class _ProgressState:
+    """Реальные данные прогресса для статус-правки: строки площадок
+    (счётчики/деградации) + текущая стадия. Ничего не выдумывается — только
+    счётчики из ответов площадок и честные стадии."""
+
+    def __init__(self, base: str):
+        self._base = base
+        self._lines: list[str] = []
+        self._stage = ""
+
+    def platform(self, platform: str, count: int, failed: bool) -> None:
+        label = _platform_label(platform)
+        if failed:
+            self._lines.append(f"⚠️ {label} не ответил")
+            return
+        n = int(count or 0)
+        if n <= 0:
+            return
+        self._lines.append(
+            f"{label}: {n} {_plural(n, 'товар', 'товара', 'товаров')}")
+
+    def stage(self, text: str) -> None:
+        self._stage = text
+
+    def text(self) -> str:
+        parts = [self._base]
+        if self._lines:
+            parts.append("\n".join(self._lines))
+        if self._stage:
+            parts.append(self._stage)
+        return "\n".join(parts)
+
+
+def _heartbeat(status: _StatusEdit, get_text, *, slow_line=None,
+               interval=None, sleep=asyncio.sleep, clock=time.monotonic,
+               max_s: float = 300.0):
+    """Фоновая задача: правит статус только когда появились новые данные.
+
+    Выдуманных строк не ротирует; после ~15 с без событий один раз добавляет
+    честную slow_line. Возвращает Task или None (прогресс выключен).
+    Отменять на выходах сценария (_cancel_task); max_s — страховка от утечки.
+    """
+    if not status.enabled:
+        return None
+    try:
+        interval = float(interval if interval is not None
+                        else getattr(config, "PROGRESS_HEARTBEAT_S", 5))
+    except (TypeError, ValueError):
+        interval = 5.0
+    if interval <= 0:
+        return None
+    start_t = clock()
+
+    async def _loop():
+        last_event_t = clock()
+        slow_added = False
+        while clock() - start_t < max_s:
+            await sleep(interval)
+            text = get_text()
+            cur = status.current()
+            # Уже показываем slow_line поверх тех же данных — не откатывать.
+            if slow_added and cur == text + "\n" + slow_line:
+                continue
+            if text != cur:
+                await status.set(text)
+                if status.current() == text:
+                    last_event_t = clock()
+            elif (slow_line and not slow_added
+                  and clock() - last_event_t >= 15.0
+                  and slow_line not in text):
+                before = status.current()
+                await status.set(text + "\n" + slow_line)
+                if status.current() != before:
+                    slow_added = True
+
+    return asyncio.create_task(_loop())
+
+
+def _cancel_task(task) -> None:
+    if task is not None:
+        try:
+            task.cancel()
+        except Exception:  # noqa: BLE001
+            pass
+
+
 async def scenario_search(message: Message, query: str) -> None:
     # 22.12.2026 (wave F1/F8): бюджет «до N» отделяем от запроса.
     # 26.12.2026: поиск идёт сразу по всем 4 площадкам параллельно;
@@ -1421,23 +1638,23 @@ async def scenario_search(message: Message, query: str) -> None:
         return [r for r in rs if _search_relevant(search_q, r["name"])]
 
     # Кнопки поисков по площадкам доступны сразу, ещё до готовности выдачи.
+    progress_on = bool(getattr(config, "PROGRESS_ENABLED", True))
     kb = _search_result_kb(search_q, city)
     status = f"🔎 Ищу на WB, Ozon, Авито и Яндекс Маркете: «{esc(search_q)}»…"
     if price_cap:
         status += f"\n💰 Бюджет: до {money(price_cap * 100)}"
     status_msg = await message.answer(status, parse_mode=ParseMode.HTML,
                                       reply_markup=kb)
+    # 26.12.2026 (wave 37): один статус-якорь, правки вместо новых отправок
+    # (контракт wave18 F6: ≤2 сообщения на подбор, статус переиспользуется).
+    st = _StatusEdit(message, status_msg, status)
+    prog = _ProgressState(status) if progress_on else None
 
     async def _edit(text: str, **kw) -> None:
         # 22.12.2026 (wave F6): статусное сообщение переиспользуется —
-        # правки вместо новых отправок (не больше 2 сообщений на подбор).
-        try:
-            if status_msg is not None:
-                await status_msg.edit_text(text, **kw)
-                return
-        except Exception:
-            pass
-        await message.answer(text, **kw)
+        # правки вместо новых отправок. Финальные правки (плейсхолдер/финал/
+        # тупик) доединяются всегда (done без троттлинга).
+        await st.done(text, **kw)
 
     # ---------------- все 4 площадки параллельно ----------------------
     async def _wb_first():
@@ -1492,12 +1709,45 @@ async def scenario_search(message: Message, query: str) -> None:
             log.info("search %s: %s", platform, type(e).__name__)
             return platform, [], True
 
-    wb_result, *fetched = await asyncio.gather(
-        _wb_first(),
-        _fetch_platform("ozon", ozon_api.search(search_q)),
-        _fetch_platform("avito", avito_api.search(
-            search_q, region=city or config.DEFAULT_CITY)),
-        _fetch_platform("yandex", yandex_api.search(search_q)))
+    # 26.12.2026 (wave 37): as_completed + счётчики площадок в статус-якоре;
+    # heartbeat только пока идут площадки (данные реальные, ничего не
+    # выдумывается). Результат площадки приходит как (platform, result) —
+    # без зависимости от идентичности футуров.
+    async def _wb_task():
+        return "wb", await _wb_first()
+
+    async def _plat_task(_p: str, _coro):
+        return _p, await _fetch_platform(_p, _coro)
+
+    _tasks = [asyncio.ensure_future(_wb_task())]
+    for _p, _coro in (
+            ("ozon", ozon_api.search(search_q)),
+            ("avito", avito_api.search(
+                search_q, region=city or config.DEFAULT_CITY)),
+            ("yandex", yandex_api.search(search_q))):
+        _tasks.append(asyncio.ensure_future(_plat_task(_p, _coro)))
+    hb = (_heartbeat(st, prog.text,
+                     slow_line="Обычно это занимает до минуты.")
+          if progress_on else None)
+    wb_result = None
+    fetched: list = []
+    try:
+        for _fut in asyncio.as_completed(_tasks):
+            _plat, _res = await _fut
+            if _plat == "wb":
+                wb_result = _res
+                _prods, _ts, _failed = _res
+                if prog is not None:
+                    prog.platform("wb", len(_prods or []), _failed)
+                    await st.set(prog.text())
+            else:
+                fetched.append(_res)
+                _pf, _items, _failed = _res
+                if prog is not None:
+                    prog.platform(_pf, len(_items or []), _failed)
+                    await st.set(prog.text())
+    finally:
+        _cancel_task(hb)
     products, src_ts, wb_degraded = wb_result
     other_results = {p: items for p, items, _failed in fetched}
     degraded = {p: failed for p, _items, failed in fetched}
@@ -1535,23 +1785,57 @@ async def scenario_search(message: Message, query: str) -> None:
 
     # ---------------- пустые случаи ------------------------------------
     if not any_rel:
+        # 26.12.2026 (wave 37): тупик с альтернативой + кнопка повтора
+        # (sb:<tok>, повтор по search_q). Флаг выключен → старый текст.
+        retry_cb = (f"sb:{_search_retry_put(search_q)}"
+                    if progress_on else None)
         if any_raw:
             # 22.12.2026 (wave F3): вердикт релевантности ДО рендера топов —
             # мусор не показываем, только отказ с уточнением.
-            await _edit(
-                f"😕 По запросу «{esc(search_q)}» на площадках вернулись "
-                f"только неподходящие товары — попробуй другие слова или "
-                f"пришли ссылку на карточку.",
-                parse_mode=ParseMode.HTML, reply_markup=_nav_kb("s:home"))
+            if progress_on:
+                await _edit(
+                    f"😕 По запросу «{esc(search_q)}» на площадках вернулись "
+                    f"только неподходящие товары. Возможно, название слишком "
+                    f"общее — попробуй добавить модель или бренд, или пришли "
+                    f"ссылку на карточку — сравню цены по площадкам.",
+                    parse_mode=ParseMode.HTML,
+                    reply_markup=_search_deadend_kb(
+                        search_q, city, retry_cb,
+                        label="🔁 Повторить поиск"))
+            else:
+                await _edit(
+                    f"😕 По запросу «{esc(search_q)}» на площадках вернулись "
+                    f"только неподходящие товары — попробуй другие слова или "
+                    f"пришли ссылку на карточку.",
+                    parse_mode=ParseMode.HTML, reply_markup=_nav_kb("s:home"))
         elif wb_degraded or any(degraded.values()):
-            await _edit("😕 Не получилось получить цены прямо сейчас. "
-                        "Попробуй ещё раз через пару минут или пришли "
-                        "ссылку на товар — сравню цены по площадкам.",
-                        reply_markup=_nav_kb("s:home"))
+            if progress_on:
+                await _edit("😕 Не получилось получить цены прямо сейчас. "
+                            "Попробуй ещё раз — или пришли ссылку на товар, "
+                            "сравню цены по площадкам.",
+                            reply_markup=_search_deadend_kb(
+                                search_q, city, retry_cb,
+                                label="🔁 Повторить поиск"))
+            else:
+                await _edit("😕 Не получилось получить цены прямо сейчас. "
+                            "Попробуй ещё раз через пару минут или пришли "
+                            "ссылку на товар — сравню цены по площадкам.",
+                            reply_markup=_nav_kb("s:home"))
         else:
-            await _edit("Ничего не нашлось по этому запросу. "
-                        "Попробуй другими словами.",
-                        reply_markup=_nav_kb("s:home"))
+            if progress_on:
+                await _edit(
+                    f"Ничего не нашлось по запросу «{esc(search_q)}». "
+                    f"Возможно, название слишком общее — попробуй добавить "
+                    f"модель или бренд, или пришли ссылку на карточку — "
+                    f"сравню цены по площадкам.",
+                    parse_mode=ParseMode.HTML,
+                    reply_markup=_search_deadend_kb(
+                        search_q, city, retry_cb,
+                        label="🔁 Повторить поиск"))
+            else:
+                await _edit("Ничего не нашлось по этому запросу. "
+                            "Попробуй другими словами.",
+                            reply_markup=_nav_kb("s:home"))
         return
 
     # ---------------- бюджет и чистка ----------------------------------
@@ -1560,11 +1844,34 @@ async def scenario_search(message: Message, query: str) -> None:
     in_budget = [r for r in all_rel
                  if not hi_u or (r["price_u"] or 0) <= hi_u]
     if not in_budget:
-        await _edit(
-            f"😕 В бюджете до {money(price_cap * 100)} по запросу "
-            f"«{esc(search_q)}» ничего нет — попробуй другие слова или "
-            f"пришли ссылку на карточку.",
-            parse_mode=ParseMode.HTML, reply_markup=_nav_kb("s:home"))
+        # 26.12.2026 (wave 37): ближайшие предложения выше бюджета + кнопка
+        # «снять фильтр» (повтор без cap). Флаг выключен → старый текст.
+        if progress_on:
+            nearest = sorted(all_rel,
+                             key=lambda r: r["price_u"] or 0)[:3]
+            lines = [f"😕 В бюджете до {money(price_cap * 100)} по запросу "
+                     f"«{esc(search_q)}» ничего нет."]
+            if nearest:
+                lines.append("Ближе всего:")
+                for r in nearest:
+                    over = (r["price_u"] or 0) - (price_cap * 100)
+                    lbl = _platform_label(r["platform"])
+                    nm_txt = esc(_short(r.get("name") or "", 64))
+                    lines.append(f"• {lbl}: {nm_txt} — {money(r['price_u'])} "
+                                 f"({money(over)} сверх бюджета)")
+            lines.append("Сними фильтр бюджета — покажу всё, или пришли "
+                         "ссылку на карточку.")
+            await _edit("\n".join(lines), parse_mode=ParseMode.HTML,
+                        reply_markup=_search_deadend_kb(
+                            search_q, city,
+                            f"sb:{_search_retry_put(search_q)}",
+                            label="💰 Снять фильтр бюджета"))
+        else:
+            await _edit(
+                f"😕 В бюджете до {money(price_cap * 100)} по запросу "
+                f"«{esc(search_q)}» ничего нет — попробуй другие слова или "
+                f"пришли ссылку на карточку.",
+                parse_mode=ParseMode.HTML, reply_markup=_nav_kb("s:home"))
         return
     # 23.12.2026: не-WB preferring ≥ lo_rub при наличии таких (как раньше
     # в _other_market_search); WB уже отфильтрован серверным priceU.
@@ -2848,6 +3155,28 @@ async def on_compare_cb(query: CallbackQuery) -> None:
         force_refresh=True)
 
 
+async def on_search_retry_cb(query: CallbackQuery) -> None:
+    """26.12.2026 (wave 37): кнопка «🔁 Повторить поиск» / «💰 Снять фильтр
+    бюджета» (sb:<tok>) — повтор scenario_search по сохранённому запросу."""
+    tok = (query.data or "").split(":", 1)[-1]
+    rec = _search_retry_get(tok)
+    if not rec:
+        try:
+            await query.answer("Запрос устарел — напиши товар заново",
+                               show_alert=True)
+        except Exception:  # noqa: BLE001
+            pass
+        return
+    try:
+        await query.answer("Ищу ещё раз…")
+    except Exception:  # noqa: BLE001
+        pass
+    msg = query.message
+    if msg is None:
+        return
+    await scenario_search(msg, rec.get("query") or "")
+
+
 async def on_inline_query(query) -> None:
     """P1 inline-режим: @бот <название> — карточка-приглашение в любом чате."""
     from aiogram.types import (InlineQueryResultArticle,  # noqa: PLC0415
@@ -3407,15 +3736,25 @@ async def _send_compare(message, name: str,
             "rule_acc": True, "sem_kind": peek.get("kind"),
             "sem_conf": float(peek.get("conf") or 0.0),
             "min": conflict_min, "action": "llm_check"}
+    # 26.12.2026 (wave 37): «пустого экрана не бывает» — статус-якорь
+    # сравнения правится по стадиям (счётчики площадок, деградация, LLM-стадии);
+    # результат — отдельное сообщение со своей клавиатурой.
+    progress_on = bool(getattr(config, "PROGRESS_ENABLED", True))
     if echo_name:
-        await message.answer(
-            f"🔀 Ищу «{esc(name[:70])}» на WB, Ozon, Авито и Яндекс Маркете. "
-            "Это займёт до минуты…", reply_markup=_nav_kb("s:home"))
+        status_text = (f"🔀 Ищу «{esc(name[:70])}» на WB, Ozon, Авито и "
+                       f"Яндекс Маркете. Обычно это до минуты…")
     else:
         # После карточки название уже показано под фото — не дублируем его.
-        await message.answer(
-            "🔀 Сравниваю цены на WB, Ozon, Авито и Яндекс Маркете. "
-            "Это займёт до минуты…", reply_markup=_nav_kb("s:home"))
+        status_text = ("🔎 Ищу на WB, Ozon, Авито и Яндекс Маркете. "
+                       "Обычно это до минуты…")
+    status_msg = await message.answer(status_text,
+                                      reply_markup=_nav_kb("s:home"))
+    st = _StatusEdit(message, status_msg, status_text)
+    prog = _ProgressState(status_text) if progress_on else None
+    # Heartbeat молчит, пока нет новых данных; slow_line=None — стартовый
+    # текст уже обещает «до минуты».
+    hb = (_heartbeat(st, prog.text, slow_line=None)
+          if progress_on else None)
     source = None
     if src_key and source_price_u:
         source = {"platform": src_key, "price_u": source_price_u,
@@ -3466,6 +3805,7 @@ async def _send_compare(message, name: str,
     _trace_stage("semantic", sem_elapsed)
     _trace_stage("offers", offers_elapsed)
     if isinstance(offers_res, cross.Refusal):
+        _cancel_task(hb)
         _trace_stage("total", time.monotonic() - t_all)
         _timing_save(uid)
         store.event_log(uid, "compare", platform=src_key)
@@ -3473,9 +3813,23 @@ async def _send_compare(message, name: str,
                              reply_markup=_nav_kb("s:home"))
         return
     if isinstance(offers_res, BaseException):
+        _cancel_task(hb)
         raise offers_res
     offers = offers_res
     _degraded = list(offers_meta.get("degraded") or [])
+    # 26.12.2026 (wave 37): счётчики площадок в статус-якоре — только из
+    # реальных возвратов cross.offers (count) и meta["degraded"]; сигнатуры
+    # cross.py не меняем.
+    if progress_on and prog is not None:
+        _cnt: dict = {}
+        for o in offers or []:
+            _cnt[(o.get("platform") or "").lower()] = int(o.get("count") or 0)
+        for _p in _PLATFORM_ORDER:
+            if _p in _degraded:
+                prog.platform(_p, 0, True)
+            elif _cnt.get(_p):
+                prog.platform(_p, _cnt[_p], False)
+        await st.set(prog.text())
     if _degraded:
         get_trace()["degraded"] = _degraded
         try:
@@ -3497,6 +3851,7 @@ async def _send_compare(message, name: str,
     sem_rep = (sem_k == "replica" and sem_c >= 0.7)
     is_rep = rule_rep or sem_rep
     if is_acc:
+        _cancel_task(hb)
         _trace_reject(
             "accessory",
             source=("both" if (eff_rule_acc and sem_acc)
@@ -3515,6 +3870,7 @@ async def _send_compare(message, name: str,
             reply_markup=_nav_kb("s:home"))
         return
     if is_rep:
+        _cancel_task(hb)
         _trace_reject(
             "replica",
             source=("both" if (rule_rep and sem_rep)
@@ -3628,6 +3984,9 @@ async def _send_compare(message, name: str,
                     verdict.set_review_flags("no-name")
             except Exception:  # noqa: BLE001
                 pass
+            if progress_on and prog is not None:
+                prog.stage("🧐 Проверяю, тот ли это товар…")
+                await st.set(prog.text())
             if ab_var == "A":
                 checked = await semantic.check_candidates(
                     name, cands, specs_text or "",
@@ -3767,6 +4126,9 @@ async def _send_compare(message, name: str,
                 head.append(f"   └ {t_price}{t_unit}{t_link}{t_extra}")
                 if t_ad:
                     head.append(f"      <i>{esc(t_ad)}</i>")
+        if progress_on and prog is not None:
+            prog.stage("📋 Считаю итог и экономию…")
+            await st.set(prog.text())
         head.append("\n📋 <b>Итог</b>")
         _wait_hist = None
         try:
@@ -3780,8 +4142,16 @@ async def _send_compare(message, name: str,
                                             city=city,
                                             history=_wait_hist))
     else:
-        head.append("Похожих предложений на других площадках не нашлось — "
-                    "возможно, товар там называется иначе.")
+        if progress_on and prog is not None:
+            prog.stage("📋 Считаю итог…")
+            await st.set(prog.text())
+        if progress_on:
+            head.append("Похожих предложений на других площадках не нашлось — "
+                        "возможно, товар там называется иначе. Пришли ссылку "
+                        "на карточку этой площадки — сравню точечно.")
+        else:
+            head.append("Похожих предложений на других площадках не нашлось — "
+                        "возможно, товар там называется иначе.")
         head.append("\n📋 <b>Итог</b>")
         head.extend(verdict.compare_summary(name, [], source_price_u,
                                             own_dup=own_dup,
@@ -3837,6 +4207,9 @@ async def _send_compare(message, name: str,
     kb = _compare_kb(offers, rec_offer, watch_cb, source_url or "",
                      src_label, src_key, share_cb=share_cb, fb_id=fb_id,
                      recompute_cb=f"cmp:{rec_tok}", url_map=ym_map)
+    if progress_on:
+        await st.done("✅ Сравнение готово — детали ниже")
+    _cancel_task(hb)
     await message.answer("\n".join(head), parse_mode=ParseMode.HTML,
                          disable_web_page_preview=True, reply_markup=kb)
     store.event_log(uid, "compare", platform=src_key)
@@ -5352,6 +5725,9 @@ async def main() -> None:
     dp.callback_query.register(on_survey_cb, F.data.startswith("sv:"))
     dp.callback_query.register(on_admin_fb_cb, F.data.startswith("afb:"))
     dp.callback_query.register(on_compare_cb, F.data.startswith("cmp:"))
+    # 26.12.2026 (wave 37): повтор поиска / снятие фильтра бюджета.
+    dp.callback_query.register(on_search_retry_cb,
+                               F.data.startswith("sb:"))
     dp.inline_query.register(on_inline_query)
     dp.callback_query.register(on_tariff_sbp_check_cb,
                                F.data.startswith("tariff:sbpcheck:"))

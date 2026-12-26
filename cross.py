@@ -28,6 +28,7 @@ from contextvars import ContextVar
 import avito_api
 import config
 import ozon_api
+import search_spec
 import strategies
 import wb_api
 import yandex_api
@@ -161,12 +162,35 @@ def classify_product(title: str = "", subject_id=None,
 
 
 def is_source_accessory(title: str) -> bool:
-    return strategies.is_source_accessory(title)
+    if strategies.is_source_accessory(title) or _extra_accessory_hit(title):
+        return True
+    return False
 
 
 def is_accessory(title: str) -> bool:
     """ИСТОЧНИК — аксессуар/запчасть → сравнение не выполняется (A2, честный отказ)."""
-    return strategies.is_accessory(title)
+    return strategies.is_accessory(title) or _extra_accessory_hit(title)
+
+
+# Волна 29 (fix 7): аксессуарная голова БЕЗ предлога «для» — «Пленка
+# Hydrogel iPhone 15». strategies.py требует «плёнка для»/«защитная плёнка»,
+# а кандидаты Ozon/Авито пишут «Пленка Hydrogel …». Независимый слой здесь
+# (strategies.py не трогает): корень «пленк*» в первых 3 словах тайтла,
+# предыдущее слово не «с/со/+» (комплект «пылесос с плёнкой» — не отказ).
+_EXTRA_ACC_CORES = ("пленк",)
+
+
+def _extra_accessory_hit(title: str) -> bool:
+    if not title:
+        return False
+    words = strategies._title_words(title)
+    for i, w in enumerate(words[:3]):
+        if not w.startswith(_EXTRA_ACC_CORES):
+            continue
+        if i > 0 and words[i - 1] in ("с", "со", "+"):
+            continue
+        return True
+    return False
 
 
 _OFFICE_COPY_RE = re.compile(r"(?i)(принтер|мфу|сканер|копир|печат[а-я]*)")
@@ -220,6 +244,34 @@ _BRAND_STOP_EXTRA = {
     "snapdragon", "bionic", "dolby", "hdr10", "uhd", "qhd", "fhd", "oled",
 }
 
+# Волна 29 (fix 5): встроенные транслит-алиасы RU→LAT для частых брендовых и
+# модельных слов — fallback, когда в strategies/*.yaml (brand_aliases) записи
+# нет («Галакси»≡«Galaxy», «Ультра»≡«Ultra»). Применяются в brand_tokens,
+# model_tokens и _syn_normalize. Кнобы: расширять эту таблицу или YAML —
+# слияние односторонее (YAML вне _TRANSLIT_ALIASES не переопределяется).
+# Волна 38: расширены console/audio/phone-линейки (golden FN g132–g150:
+# «Эйрпотс Про 2», «Плейстейшн 5», «Икс-Бокс Series X», «Галакси Вотч6»…) —
+# строгий гейт и модельные токены требуют канонической латиницы.
+_TRANSLIT_ALIASES = {
+    "галакси": "galaxy", "ультра": "ultra", "самсунг": "samsung",
+    "эпл": "apple", "айфон": "iphone", "хуавей": "huawei",
+    "ксиаоми": "xiaomi",
+    # Волна 38 (кноб): бренды/линейки консолей, аудио и смартфонов.
+    "эйрпотс": "airpods", "про": "pro", "макс": "max", "эйр": "air",
+    "ксяоми": "xiaomi", "редми": "redmi", "нот": "note",
+    "плейстейшн": "playstation", "икс": "x", "бокс": "xbox",
+    "айпад": "ipad", "хонор": "honor", "нинтендо": "nintendo",
+    "свитч": "switch", "вотч": "watch",
+}
+
+
+def _translit_words(text: str) -> str:
+    """Замена кириллических транслит-слов на латинский канон (волна 29)."""
+    def rep(m):
+        w = m.group(0).lower().replace("ё", "е")
+        return _TRANSLIT_ALIASES.get(w, m.group(0))
+    return re.sub(r"[А-Яа-яёЁ]+", rep, text or "")
+
 
 def brand_tokens(text: str) -> set[str]:
     """Латинские брендовые токены текста: не модификаторы/тех-термины,
@@ -240,10 +292,18 @@ def brand_tokens(text: str) -> set[str]:
     out = {aliases.get(w, w) for w in raw}
     # Волна D win1: кириллические транслиты брендов («Хонор», «Лакоста»,
     # «Кяхер», «Адидас») — через ту же YAML-таблицу алиасов (ключ→канон).
+    # Волна 29 (fix 5): фолбэк — встроенная таблица _TRANSLIT_ALIASES.
+    # Волна 38: канон тоже прогоняется через алиасы и стоп-наборы —
+    # «Эйрпотс»→«airpods»→алиас «apple» (иначе бренд-гейт требовал от
+    # кандидата латиницу, которой у него нет: golden g150); служебные
+    # слова (_LINE_NOISE) и модификаторы (_MODEL_CRITICAL: «макс»→«max»)
+    # брендом не являются (golden g146: «Икс-Бокс»→{x, box}).
     for w in re.findall(r"[а-яё]{3,}", low):
-        canon = aliases.get(w)
-        if canon:
-            out.add(canon)
+        canon = aliases.get(w) or _TRANSLIT_ALIASES.get(w)
+        if not canon or canon in _LINE_NOISE \
+                or canon in avito_api._MODEL_CRITICAL:
+            continue
+        out.add(aliases.get(canon, canon))
     return out
 
 
@@ -362,9 +422,15 @@ def _strip_spec_phrases(text: str) -> str:
 def model_tokens(text: str) -> set[str]:
     """Токены модели из названия: числовые (a11, s24, x130, 75h8gux,
     iphone17promax…) + ИМЕНОВАННЫЕ модели без цифр из YAML
-    («air force 1»→af1, «airpods pro 2»→airpodspro2)."""
+    («air force 1»→af1, «airpods pro 2»→airpodspro2).
+
+    Волна 29 (fix 5): текст перед токенизацией прогоняется через транслит-
+    алиасы (_translit_words) — «Галакси S24 Ультра» даёт те же токены, что
+    «Galaxy S24 Ultra».
+    """
     out: set[str] = set()
-    t = (text or "").lower()
+    src = _translit_words(text or "")
+    t = src.lower()
     # Именованные модели (YAML отдаёт (канонический токен, фразы)).
     for tok, phrases in strategies.model_phrases():
         for phr in phrases:
@@ -372,9 +438,9 @@ def model_tokens(text: str) -> set[str]:
                          + r"(?![a-zа-яё0-9])", t):
                 out.add(tok)
                 break
-    for m in _LINE_RE.finditer(text or ""):
+    for m in _LINE_RE.finditer(src):
         out.add(re.sub(r"\s+", "", m.group(1)).lower())
-    ct = _strip_spec_phrases(text or "")
+    ct = _strip_spec_phrases(src)
     if _OIL_CONTEXT_RE.search(t):
         ct = _OIL_SPEC_RE.sub(" ", ct)
     for m in _MODEL_TOKEN_RE.finditer(ct):
@@ -397,9 +463,16 @@ def model_tokens(text: str) -> set[str]:
             continue
         # вариант модели через пробел: «vivo X300 FE» → x300fe
         tail = ct[m.end():m.end() + 10].lower()
-        mm = re.match(r"\s+([a-z]{2,4})(?![a-z0-9])", tail)
-        if mm and mm.group(1) in ("fe", "se", "pro", "max", "plus", "lite", "ultra", "mini"):
+        mm = re.match(r"\s+([a-z]{2,5})(?![a-z0-9])", tail)
+        if mm and mm.group(1) in ("fe", "se", "pro", "max", "plus", "lite",
+                                  "ultra", "mini", "ti", "super"):
             tok = tok + mm.group(1)
+        else:
+            # Волна 29 (fix 1): «+» — тоже вариант-модификатор («S24+» →
+            # s24plus); цифра после «+» не вариант («S24+ 256GB» — объём).
+            pm = re.match(r"\s*\+(?![0-9])", tail)
+            if pm:
+                tok = tok + "plus"
         out.add(tok)
     # Волна 7: площадки пишут один и тот же код по-разному — WB «TWK8611P»,
     # Ozon «TWK 8611P»; кириллица и латиница смешиваются («КТ-1102-3» ↔
@@ -461,10 +534,23 @@ def size_tokens(text: str, tv_context: bool = False) -> set[str]:
     return out
 
 
-def _model_cores(tokens: set[str]) -> set[str]:
-    """Модель без ведущей диагонали: 75h8gux → h8gux (для ТВ/мониторов)."""
+# Волна 29 (fix 3): региональные суффиксы длинных кодов ТВ/техники —
+# «55OLED85LA» ≡ «55OLED85» (LA/LARU/RU/EU/UE/EE — региональные версии).
+_TV_REGION_RE = re.compile(r"(?:laru|la|ru|eu|ue|ee)$")
+
+
+def _model_cores(tokens: set[str], tv: bool = False) -> set[str]:
+    """Модель без ведущей диагонали: 75h8gux → h8gux (для ТВ/мониторов).
+
+    Волна 29 (fix 3): tv=True — дополнительно срезается региональный суффикс
+    длинных кодов («55OLED85LA» ≡ «55OLED85»; LA/LARU/RU/EU — региональные
+    версии одной модели). Только коды длиной ≥8: короткие коды (u7s, q6) не
+    режем, иначе «oled85» ≡ «oled85l» слился бы с несуществующим соседом.
+    """
     out: set[str] = set()
     for tok in tokens:
+        if tv and len(tok) >= 8:
+            tok = _TV_REGION_RE.sub("", tok) or tok
         if len(tok) >= 4 and tok[:2].isdigit() and tok[2].isalpha():
             out.add(tok[2:])
         else:
@@ -671,6 +757,58 @@ def _ram_conflict(title: str, cand: str) -> bool:
     if not (_PHONE_RE.search(title or "") and _PHONE_RE.search(cand or "")):
         return False
     a, b = _ram_gb(title), _ram_gb(cand)
+    return bool(a and b and not (a & b))
+
+
+# ---------- Волна 38: накопитель из пары «ОЗУ/накопитель» ----------
+# «Galaxy A55 8/128» vs «8/256»: _mem_compatible спасает общая пара (RAM 8
+# совпадает), а накопитель 128≠256 — другой SKU (golden g173/g177/g190/
+# g192/g194). Извлекаем ВТОРОЕ число пары как накопитель; первое — ОЗУ
+# (правдоподобные границы, иначе «XPS 13 9310» читалось бы как 13/9310).
+# Кнобы: _RAM_SIZES (1–24, уже есть выше) и _STOR_MIN/_STOR_MAX (32–4096 ГБ).
+_STOR_MIN = 32
+_STOR_MAX = 4096
+# Волна 38 (кноб): ноутбуковые линейки без слова «ноутбук» в тайтле —
+# контекст пары «ОЗУ/накопитель» по линейке (Dell XPS, MacBook, MagicBook…).
+_LAPTOP_LINES = ("xps", "macbook", "magicbook", "vivobook", "zenbook",
+                 "ideapad", "thinkpad", "aspire", "legion", "predator",
+                 "inspiron", "vostro", "probook", "envy", "spectre",
+                 "swift", "blade", "stealth", "modern", "creator", "zeus")
+
+
+def _storage_gb(text: str) -> set[int]:
+    """Объём накопителя из форм «8/128», «8+128», «8 128 ГБ»."""
+    out: set[int] = set()
+    t = text or ""
+    for rx in (_RAM_PAIR_FWD, _RAM_PAIR_REV, _RAM_SPACE):
+        for m in rx.finditer(t):
+            a, b = int(m.group(1)), int(m.group(2))
+            if _RAM_PAIR_REV is rx:  # «128/8» — накопитель первым
+                ram, stor = b, a
+            else:
+                ram, stor = a, b
+            if ram in _RAM_SIZES and _STOR_MIN <= stor <= _STOR_MAX:
+                out.add(stor)
+    return out
+
+
+def _storage_pair_conflict(title: str, cand: str) -> bool:
+    """Накопитель из пары указан у обеих сторон и не совпадает — другой SKU.
+
+    Симметрично _ram_conflict: однобокая пара конфликтом не считается.
+    Контекст — смартфон, ноутбук/планшет ИЛИ известная ноутбуковая линейка
+    (golden g190 «Dell XPS 13 9310 16/512» vs «16/1024» — слова «ноутбук»
+    в тайтлах нет вообще). Кнобы: список линеек _LAPTOP_LINES.
+    """
+    def _device(t: str) -> bool:
+        tl = (t or "").lower()
+        return bool(_PHONE_RE.search(tl) or _LAPTOP_RE.search(tl)
+                    or re.search(r"планшет|tablet", tl)
+                    or any(rx in tl for rx in _LAPTOP_LINES))
+
+    if not (_device(title) or _device(cand)):
+        return False
+    a, b = _storage_gb(title), _storage_gb(cand)
     return bool(a and b and not (a & b))
 
 
@@ -913,7 +1051,8 @@ def _syn_normalize(text: str) -> str:
             # «serum» — иначе английский заголовок WB требует от русского
             # заголовка Ozon буквальное «cream» (данные инвентаря 16.12).
             return f
-        return _TERM_CANON.get(w, m.group(0))
+        # Волна 29 (fix 5): транслит-фолбэк — «Галакси» ≡ «Galaxy».
+        return _TERM_CANON.get(w) or _TRANSLIT_ALIASES.get(w, m.group(0))
     return re.sub(r"[A-Za-zА-Яа-яЁё]+", rep, text or "")
 
 
@@ -996,20 +1135,34 @@ def _line_conflict(title: str, cand: str) -> bool:
 
 def _tail_extension(title: str, cand: str) -> bool:
     """Кандидат добавляет 2+ значимых латинских слова ПОСЛЕ общего имени
-    линейки — это подлинейка, а не брендовый префикс:
+    линейки — это подлинейка/уровень комплектации, а не брендовый префикс:
       «Olay Regenerist …» → «Olay Regenerist Micro Sculpting …» — разные
       товары (Micro Sculpting = отдельная линейка, решение владельца);
       «HYALU B5 …» → «La Roche-Posay Hyalu B5 …» — тот же товар (бренд стоит
       ДО линейки).
+    Волна 29 (fix 2): то же правило для НЕ косметики — trim-уровень
+    комплектации («Dyson V15» → «Dyson V15 Detect Absolute» — другой товар).
+    Там оно срабатывает только при пересечении модельных токенов: иначе
+    «Dell XPS 13 9310» ↔ «XPS 13 9310 ноутбук 13.3» (модельных токенов нет
+    у обеих сторон) отсекалось бы маркетинговым хвостом кандидата.
     """
-    if not (_cosmetic_forms(title) or _cosmetic_forms(cand)):
-        return False
+    cos = bool(_cosmetic_forms(title) or _cosmetic_forms(cand))
+    if not cos:
+        mt = model_tokens(title)
+        if not (mt and mt & model_tokens(cand)):
+            return False
     tw = set(_latin_words_ordered(title))
     cw = _latin_words_ordered(cand)
     if not tw or not cw:
         return False
     stop = (avito_api._MODEL_CRITICAL | avito_api._GENERIC | _TECH_NOT_BRAND
             | _NOT_BRAND_EXTRA | _BRAND_STOP_EXTRA | _LINE_NOISE)
+    if not cos:
+        # Волна 29 (fix 2, ветка техники): бренд-слова ИСТОЧНИКА и его
+        # модельные токены — не подлинейка: specs-хвост кандидата
+        # («…RAM 16 ГБ, SSD 512 ГБ, Apple M5, MacOS») повторяет бренд/модель,
+        # а не вводит новую линейку («Dell XPS 13 9310» ↔ «XPS 13 9310 …»).
+        stop |= brand_tokens(title) | set(mt)
     last = -1
     for i, w in enumerate(cw):
         if w in tw:
@@ -1018,6 +1171,12 @@ def _tail_extension(title: str, cand: str) -> bool:
         return False
     tail = [w for w in cw[last + 1:] if w not in stop and w not in tw
             and not any(_wordish_same(w, x) for x in tw)]
+    if not cos:
+        # Волна 29 (fix 2): повтор более раннего слова кандидата — specs-хвост
+        # («…MacBook Air 13 M5 … Apple M5»: «apple» уже было в начале), а не
+        # новая подлинейка.
+        early = set(cw[:last + 1])
+        tail = [w for w in tail if w not in early]
     return len(tail) >= 2
 
 
@@ -1576,21 +1735,36 @@ def _soft_similar(title: str, cand: str) -> bool:
     расходятся — это разные артикулы («Nano Puff 84242» vs «84243»), разные
     товары. Техника сравнивается как раньше (там цифры и есть модель).
     """
-    core = _soft_core(title)
-    if _garment_types(title) or _garment_types(cand):
+    core = _syn_normalize(_soft_core(title))
+    # Волна 38: кандидат тоже через _syn_normalize — транслит-алиасы
+    # («Эйрпотс Про 2»→«airpods pro 2») и терминологический канон
+    # работают в мягком гейте, а не только в строгом (golden FN g132–g150:
+    # is_similar получал кириллицу и не находил латинскую модель источника).
+    # Классы одежды (_garment_types) ищем по СЫРОМУ тексту — канон
+    # («outerwear») ключом _GARMENT_CANON не является.
+    cand_raw = cand or ""
+    cand_n = _syn_normalize(cand_raw)
+    if _garment_types(title) or _garment_types(cand_raw):
         bd = set(re.findall(r"\b\d{2,}\b", core))
-        cd = set(re.findall(r"\b\d{2,}\b", cand or ""))
+        cd = set(re.findall(r"\b\d{2,}\b", cand_raw))
         if bd and cd and not (bd & cd):
             return False
         return avito_api.is_similar(re.sub(r"\b\d+\b", " ", core),
-                                    re.sub(r"\b\d+\b", " ", cand or ""))
-    return avito_api.is_similar(core, cand)
+                                    re.sub(r"\b\d+\b", " ", cand_n))
+    return avito_api.is_similar(core, cand_n)
 
 
 def _head_latin(text: str) -> str:
     """Первое латинское слово названия (обычно бренд: uniqlo, nike, garnier)."""
     words = _LATIN_WORD_RE.findall((text or "").lower())
     return words[0] if words else ""
+
+
+def _num_boundary_in(num: str, cl: str) -> bool:
+    """Число как ЦЕЛОЕ слово в тексте (волна 38, minor a): «15» не находится
+    внутри «150»/«15.6»/«315». Граница — не цифра, точка или запятая."""
+    return re.search(r"(?<![\d.,])" + re.escape(num) + r"(?![\d.,])",
+                     cl or "") is not None
 
 
 def _modelless_title_match(title: str, cand: str, mt: set[str]) -> bool:
@@ -1717,8 +1891,12 @@ def _strict_title_match(title: str, cand: str) -> bool:
         return True
     cl = _syn_normalize(_strip_parens(cand)).lower()
     head = _head_latin(bare_t)
+    # Волна 38: бренд-хвост снимаем и при len(sig)==2 (было >2): «Dell XPS 13
+    # Plus 9320» ≡ «XPS 13 Plus 9320 ноутбук 13.4» — brand-голова из двух
+    # значимых слов кандидат вправе не повторять (Ozon/YM держат бренд в
+    # поле). При len(sig)==1 правило и так не играло (выше: len < 2 → True).
     if head in sig and head in brand_tokens(bare_t) and head not in cl \
-            and len(sig) > 2:
+            and len(sig) >= 2:
         sig.discard(head)
     # Волна D win1: бренд-алиасы YAML работают и в строгом гейте — каждое
     # значимое слово сверяется по всем формам одного канонического бренда
@@ -1744,7 +1922,21 @@ def _strict_title_match(title: str, cand: str) -> bool:
 
 # Вариант-модификаторы модели: асимметрия «S40» vs «S40 Pro» — ДРУГАЯ модель.
 # «mini»/«gen» исключены — «Mini-LED»/«Gen 4» это тех-шум, а не вариант.
-_VARIANT_MODS = {"pro", "plus", "ultra", "max", "lite", "se", "slim", "neo"}
+# Волна 29 (fix 1): добавлены «ti»/«super»/«fe» (RTX 4070 ≠ 4070 Ti,
+# Tab S9 ≠ S9 FE); «+» handled separately (_PLUS_MARK_RE → «plus»).
+_VARIANT_MODS = {"pro", "plus", "ultra", "max", "lite", "se", "slim", "neo",
+                 "ti", "super", "fe"}
+
+# «+» как вариант-модификатор: «S24+» — plus-версия. «+» ПРИКЛЕЕН к коду
+# (без пробела): «128GB + Смарт часы» — разделитель комплекта, не вариант.
+# Цифра/буква сразу после «+» не вариант («S24+256» — склейка с объёмом).
+# Тех-хвосты («HDR10+», «Dolby Vision+») — не вариант: слово перед «+»
+# ∈ стоп-сету или тех-префиксу (волна 6C: «Ultra HD»/«HDR10+» — разрешение).
+_PLUS_MARK_RE = re.compile(r"([a-z0-9]+)\+(?![0-9a-z])")
+_TECH_PLUS_SKIP_RE = re.compile(
+    r"^(?:hdr|dolby|atmos|vision|uhd|fhd|qhd|oled|amoled|qled|miniled|"
+    r"mini|led|wifi|usb|hdmi|ip|bt|ddr|gddr|pci|pcie|type|gen|core|"
+    r"i[3579]|rtx|gtx)\d*$")
 
 # Цвет как SKU-вариант. Слова-цвета → канонический ключ (белы* ≡ white). Только
 # для категорий, где YAML говорит color_affects_identity (кроссовки/куртки).
@@ -1801,18 +1993,50 @@ def _series_letters(text: str) -> set[str]:
     return {m.group(1).lower() for m in _SERIES_RE.finditer(text or "")}
 
 
+def _variant_mods_of(text: str) -> set[str]:
+    """Вариант-модификаторы текста: слова из _VARIANT_MODS + «plus» для
+    «+»-маркера (волна 29, fix 1). «Ultra HD» — разрешение, не вариант.
+    Волна 29 (fix 5): текст прогоняется через транслит-алиасы — кириллица
+    «Ультра» ≡ латинице «Ultra»."""
+    t = _translit_words(text or "").lower()
+    mods = {w for w in re.findall(r"[a-zа-яё]+", _ULTRA_HD_RE.sub(" ", t))
+            if w in _VARIANT_MODS}
+    _plus_stop = (_TECH_NOT_BRAND | _BRAND_STOP_EXTRA | _NOT_BRAND_EXTRA
+                  | avito_api._GENERIC | avito_api._MODEL_CRITICAL)
+    for m in _PLUS_MARK_RE.finditer(t):
+        w = m.group(1)
+        if w in _plus_stop or _TECH_PLUS_SKIP_RE.match(w):
+            continue  # «HDR10+»/«Dolby Vision+» — тех-хвост, не вариант
+        mods.add("plus")
+        break
+    return mods
+
+
 def _modifier_conflict(title: str, cand: str) -> bool:
-    """Асимметрия вариант-модификаторов (pro/plus/ultra/max…) → другая модель.
+    """Асимметрия вариант-модификаторов (pro/plus/ultra/max/ti/fe/«+»…) —
+    другая модель.
 
     Волна 6C: «ultra» — вариант только вне фразы «Ultra HD» (это разрешение).
     На ТВ половина карточек идёт с «4K Ultra HD», и старая логика давала
     ложный different, когда «Ultra HD» было лишь у одной стороны.
     """
-    tw = {w for w in re.findall(r"[a-zа-яё]+", _ULTRA_HD_RE.sub(" ", (title or "").lower()))
-          if w in _VARIANT_MODS}
-    cw = {w for w in re.findall(r"[a-zа-яё]+", _ULTRA_HD_RE.sub(" ", (cand or "").lower()))
-          if w in _VARIANT_MODS}
-    return bool(tw - cw or cw - tw)
+    return bool(_variant_mods_of(title) - _variant_mods_of(cand)
+                or _variant_mods_of(cand) - _variant_mods_of(title))
+
+
+# Волна 38: сетевое поколение (4G/5G) как маркер варианта смартфона.
+_NET_GEN_RE = re.compile(r"(?<![a-z0-9])([45])g(?![a-z0-9])", re.I)
+
+
+def _net_gen_tokens(text: str) -> set[str]:
+    return {m.group(1).lower() for m in _NET_GEN_RE.finditer(text or "")}
+
+
+def _net_gen_conflict(title: str, cand: str) -> bool:
+    """Разное сетевое поколение при указании у обеих сторон — другой SKU
+    («Galaxy A15 5G» vs «Galaxy A15 4G»; golden g248 — асимметрия 5G/—)."""
+    a, b = _net_gen_tokens(title), _net_gen_tokens(cand)
+    return bool(a and b and not (a & b))
 
 
 # ---------- Волна 9: состояние, панель ТВ, комплектация «N в 1» ----------
@@ -2133,7 +2357,12 @@ def _category_gate(title: str, cand: str) -> bool:
     for p in s.get("trap_patterns") or []:
         if _trap_hit(nc, p) and not _trap_hit(nt, p):
             return True
-    if strategies.is_accessory(cand or ""):
+    # Волна 38: тот же кросс-слой аксессуара, что и у is_source_accessory
+    # (strategies + _extra_accessory_hit «пленк*» в первых 3 словах).
+    # strategies.is_accessory требует «плёнка для», а кандидаты Ozon/Авито
+    # пишут «Пленка Hydrogel Galaxy A54» без предлога (golden g031) —
+    # головной аксессуар проходил как «тот же товар».
+    if is_accessory(cand or ""):
         return True
     # Глобальная ловушка «реплика» (волна 6A): YAML-паттерны есть не у всех
     # категорий, а «по мотивам Versace Eros» — заведомо не тот товар, даже
@@ -2209,6 +2438,13 @@ def _similar(title: str, cand: str, cand_brand: str = "",
     if _flanker_conflict(title, cand):
         return False
     full = " ".join(x for x in (title, src_spec_text) if x)
+    # 1д3. волна 38: явные конфликты атрибутов (search_spec.query_conflict —
+    # диагональ/ёмкость/частота/пол/возраст/4K/семейства; та же функция, что
+    # фильтрует поиск в bot.py, без дублирования логики). «телевизор 55 4k»
+    # vs «Телевизор 50 4K» (golden g026) проходили: у _similar не было
+    # гейта диагоналей БЕЗ единиц измерения (size_tokens требует дюйм/").
+    if search_spec.query_conflict(full, cand):
+        return False
     # 2. объёмы памяти (конфликт явных параметров — другая конфигурация)
     if not _mem_compatible(mem_tokens(full), cand):
         return False
@@ -2219,6 +2455,11 @@ def _similar(title: str, cand: str, cand_brand: str = "",
         return False
     # 2б. ОЗУ телефона как жёсткий параметр (волна 7): «4/128 ГБ» ≠ «6/128 ГБ».
     if _ram_conflict(full, cand):
+        return False
+    # 2б2. накопитель из пары «ОЗУ/накопитель» (волна 38): «8/128» ≠ «8/256»,
+    # «16/512» ≠ «16/1024» — RAM совпадает и спасает _mem_compatible,
+    # а накопитель — другой SKU.
+    if _storage_pair_conflict(full, cand):
         return False
     # 3. бренд: если источник заявляет бренд (латиницей), кандидат обязан
     # его содержать (в названии или в поле brand). Кириллические бренды и
@@ -2234,7 +2475,27 @@ def _similar(title: str, cand: str, cand_brand: str = "",
         # «43NU800B6LC у источника без бренда» ↔ «LG 43NU800B6LC» отсекалась
         # брендом. Зеркало исключения — kupl-research/golden/harness.py.
         _code_same = bool(mt & cmt) or (
-            tv and mt and bool(_model_cores(mt) & _model_cores(cmt)))
+            tv and mt and bool(_model_cores(mt, tv) & _model_cores(cmt, tv)))
+        # Волна 29 (fix 4): у кандидата бренда нет вовсе — Ozon/Avito/YM
+        # держат бренд в поле или не пишут его в тайтле (2975/3006/3032
+        # передают cand_brand=""), и модельных токенов у обеих сторон нет
+        # («Dell XPS 13 9310» ↔ «XPS 13 9310 ноутбук 13.3»). Тогда бренд не
+        # аргумент «другой товар»: решение по содержательной части названия —
+        # все значимые слова и все числа источника должны быть в кандидате.
+        if not _code_same and not (mt or cmt) \
+                and not brand_tokens(cand) and not brand_tokens(cand_brand):
+            sig = _sig_words(_syn_normalize(_strip_parens(title))) - _GATE_SKIP
+            cl = _syn_normalize(_strip_parens(cand)).lower()
+            # Бренд-хвост источника кандидат вправе не повторять (Ozon/YM
+            # держат бренд в поле): «Dell XPS 13 9310» ↔ «XPS 13 9310 …».
+            sig = {w for w in sig if w != _head_latin(title)}
+            nums = set(re.findall(r"\d+(?:[.,]\d+)?", title or ""))
+            # Волна 38 (minor a): числа — целыми токенами, иначе «15»
+            # находилось внутри «150»/«15.6» и бренд-эскейп пропускал
+            # ложные пары. Слово-корни (_stem) — как раньше (подстрока).
+            if (sig or nums) and all(_stem(w) in cl for w in sig) \
+                    and all(_num_boundary_in(n, cl) for n in nums):
+                _code_same = True
         if _code_same:
             _register_warning("бренд не совпал, но модельный код идентичен")
         else:
@@ -2242,13 +2503,34 @@ def _similar(title: str, cand: str, cand_brand: str = "",
     # 4. модель и диагональ (модель — из названия; диагональ ТВ — отдельно)
     model_match = bool(mt & cmt)
     if not model_match and tv and mt:
-        model_match = bool(_model_cores(mt) & _model_cores(cmt))
+        model_match = bool(_model_cores(mt, tv) & _model_cores(cmt, tv))
     # 4в. волна 8: длинные модельные коды у обеих сторон и они разные —
     # короткое общее («85s») не делает это тем же товаром. Волна 9: у ТВ
     # ведущая диагональ из кода вырезается («55QNED82A6B» ≡ «55 QNED82A6B»).
+    # Волна 38: tv-контекст берётся с ЛЮБОЙ стороны (golden g152: у источника
+    # «LG 48OLED83» слова «телевизор» нет, а региональный суффикс LA — версия
+    # того же кода).
+    _tv_any = tv or _tv_like(cand)
     if model_match and _long_code_conflict(
-            _model_cores(mt) if tv else mt, _model_cores(cmt) if tv else cmt):
+            _model_cores(mt, _tv_any) if _tv_any else mt,
+            _model_cores(cmt, _tv_any) if _tv_any else cmt):
         model_match = False
+    # 4г. волна 38: региональный суффикс длинного кода ТВ (48OLED83 ≡
+    # 48OLED83LA) — и БЕЗ слова «телевизор» в тайтле: если у обеих сторон
+    # есть длинный кодовый токен (≥8, с цифрой) и ОДИНАКОВЫЕ после среза
+    # ТОЛЬКО регионального суффикса — это та же модель (golden g152).
+    # Ведущую диагональ НЕ срезаем: у ноутбуков первые цифры — часть кода
+    # (wave9: «82XM0116IN» ≠ «XM0116IN»). ПОСЛЕ 4в: 4в режет сырые коды,
+    # это спасение — срез региона (иначе 4в отменял бы).
+    if not model_match and mt and cmt:
+        def _region_cut(tokens):
+            return {(_TV_REGION_RE.sub("", t) or t)
+                    for t in tokens if len(t) >= 8
+                    and any(ch.isdigit() for ch in t)}
+        _rc_t, _rc_c = _region_cut(mt), _region_cut(cmt)
+        if _rc_t and _rc_c and (_rc_t & _rc_c):
+            model_match = True
+            _register_warning("код модели совпал после среза региона")
     st = size_tokens(title, tv)
     if st:
         cs = size_tokens(cand, tv)
@@ -2266,7 +2548,16 @@ def _similar(title: str, cand: str, cand_brand: str = "",
     # 4b. вариант-модификаторы (pro/plus/ultra/max…) — асимметрия = другая модель.
     # Только для КОРОТКИХ модельных кодов (S40 vs S40 Pro): у длинного уникального
     # индекса (VS20B75ADR5 ≡ «Jet 75B pro VS20B75ADR5») «pro» — маркетинг, не вариант.
-    if mt and min(len(x) for x in mt) <= 8 and _modifier_conflict(title, cand):
+    # Волна 38: если модельных токенов нет У ОБЕИХ сторон (RTX 4070 vs Ti —
+    # «rtx4070»tech-фильтр, кода в токенах нет), асимметрия модификатора —
+    # единственный различитель, гейт применяется и без mt (golden g004).
+    if ((mt and min(len(x) for x in mt) <= 8) or (not mt and not cmt)) \
+            and _modifier_conflict(title, cand):
+        return False
+    # 4b2. сетевое поколение как маркер варианта (волна 38): «Galaxy A15 5G»
+    # ≠ «Galaxy A15» — другой SKU (golden g248). Однобокое указание не
+    # конфликтует (кандидат без 5G — обычная потеря площадки).
+    if _net_gen_conflict(full, cand):
         return False
     # 4c. цвет как SKU/идентичность: для категорий с color_affects_identity
     # (кроссовки/куртки) разные цвета — разные модели (правило из YAML).

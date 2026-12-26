@@ -466,8 +466,9 @@ TARGET_PRICE_MAX_U = int(os.getenv("TARGET_PRICE_MAX_U", "10000000000"))
 FEEDBACK_ENABLED = os.getenv("FEEDBACK_ENABLED", "1").strip().lower() not in (
     "0", "false", "no", "off")
 FEEDBACK_REVIEW_INTERVAL_S = int(os.getenv("FEEDBACK_REVIEW_INTERVAL_S", "604800"))
-# Дайджест подписок (раз в сутки; 0 — выключить).
-DIGEST_ENABLED = os.getenv("DIGEST_ENABLED", "0").strip().lower() in (
+# Дайджест подписок (раз в сутки; 0 — выключить). Волна 30 (26.12.2026,
+# решение владельца): включён по умолчанию.
+DIGEST_ENABLED = os.getenv("DIGEST_ENABLED", "1").strip().lower() in (
     "1", "true", "yes", "on")
 DIGEST_INTERVAL_S = int(os.getenv("DIGEST_INTERVAL_S", "86400"))
 DIGEST_MIN_PCT = float(os.getenv("DIGEST_MIN_PCT", "5"))
@@ -604,6 +605,42 @@ SEMANTIC_CALIBRATE = os.getenv("SEMANTIC_CALIBRATE", "1").strip().lower() not in
 SEMANTIC_CALIBRATE_MIN_N = int(os.getenv("SEMANTIC_CALIBRATE_MIN_N", "20"))
 # Двухступенчатый выбор no-name: порог сходства для «тождество не подтверждено».
 NO_NAME_MIN_SIM = float(os.getenv("NO_NAME_MIN_SIM", "0.55"))
+
+# --- Волна 30 (26.12.2026): UX-ручки (решения владельца) ---
+# Доставка: "separate" (дефолт) — доставка всегда отдельной строкой и никогда
+# не смешивается с ценой лучшего выбора; "merged" — прежнее поведение (если
+# когда-либо понадобится).
+DELIVERY_DISPLAY = os.getenv("DELIVERY_DISPLAY", "separate").strip().lower()
+# Авито б/у: "1" (дефолт) — б/у-офферы показываются отдельным блоком
+# «дешевле, но б/у» и никогда не скрываются; "0" — скрыть.
+AVITO_USED_BLOCK = os.getenv("AVITO_USED_BLOCK", "1").strip().lower() in (
+    "1", "true", "yes", "on")
+# Таймауты площадок при параллельном сборе офферов, сек. Ozon дефолт совмещён
+# с OZON_FETCH_TIMEOUT (60); остальные 25. PLATFORM_TIMEOUT_S остаётся общим
+# фолбэком для площадок без явного таймаута (старое поведение не меняется).
+PLATFORM_TIMEOUT_WB = float(os.getenv("PLATFORM_TIMEOUT_WB", "25"))
+PLATFORM_TIMEOUT_OZON = float(
+    os.getenv("PLATFORM_TIMEOUT_OZON", str(OZON_FETCH_TIMEOUT)))
+PLATFORM_TIMEOUT_AVITO = float(os.getenv("PLATFORM_TIMEOUT_AVITO", "25"))
+PLATFORM_TIMEOUT_YANDEX = float(os.getenv("PLATFORM_TIMEOUT_YANDEX", "25"))
+# TTL кэша вердиктов мэтчинга «тот же товар», сек (20 минут по решению 26.12).
+VERDICT_CACHE_TTL_S = int(os.getenv("VERDICT_CACHE_TTL_S", "1200"))
+
+# --- Волна 35 (26.12.2026): env-хуки kill-switch для per-site locks релея ---
+# relay.py читает эти клубы через getattr(config, ...) с теми же дефолтами
+# (True / 3 / OZON_FETCH_TIMEOUT). Без этих строк env-переопределение было
+# инертным (kill-switch не работал — ревью relay/growth MAJOR #1). Дефолты
+# НЕ меняют поведение: при непустом env RELAY_PER_SITE_LOCKS=0 релея вернётся
+# к глобальному локу; RELAY_MAX_TABS и RELAY_SITE_TIMEOUT_<SITE> — бюджеты.
+RELAY_PER_SITE_LOCKS = os.getenv("RELAY_PER_SITE_LOCKS", "1").strip().lower() in (
+    "1", "true", "yes", "on")
+RELAY_MAX_TABS = int(os.getenv("RELAY_MAX_TABS", "3"))
+RELAY_SITE_TIMEOUT_OZON = float(
+    os.getenv("RELAY_SITE_TIMEOUT_OZON", str(OZON_FETCH_TIMEOUT)))
+RELAY_SITE_TIMEOUT_AVITO = float(
+    os.getenv("RELAY_SITE_TIMEOUT_AVITO", str(OZON_FETCH_TIMEOUT)))
+RELAY_SITE_TIMEOUT_YANDEX = float(
+    os.getenv("RELAY_SITE_TIMEOUT_YANDEX", str(OZON_FETCH_TIMEOUT)))
 
 
 # --- веб-панель администратора (17.12.2026, запрос владельца) ---

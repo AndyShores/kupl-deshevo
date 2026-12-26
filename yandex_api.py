@@ -5,6 +5,11 @@
 страницу «Вы не робот?». Живой Edge релея проходит (карточки товаров —
 стабильно, поиск — с переменным успехом; при капче бросаем YandexError).
 Данные берём из отрисованного DOM по data-auto-маркерам Маркета.
+
+Волна 33 — добавочные поля карточки (существующие ключи не меняются):
+  delivery_text — исходный текст блока доставки (одной строкой);
+  delivery_days — срок в днях, если текст распознан («завтра»→1, «3 дня»→3,
+    «сегодня»→0); не распознан → None (не угадываем). Ключ delivery сохранён.
 """
 from __future__ import annotations
 
@@ -164,6 +169,34 @@ def _delivery_short(text) -> str:
     s = _oneline(text)
     s = re.split(r"Москва|Укажите адрес|О возвратах|7 дней на возврат", s)[0]
     return s.strip(" ·")[:140]
+
+
+_DAYS_RE = re.compile(
+    r"(\d{1,2})\s*(?:[-—–]\s*\d{1,2}\s*)?(?:день|дня|дней|дн)", re.IGNORECASE)
+
+
+def _delivery_days(text) -> int | None:
+    """Срок доставки из текста: «завтра»→1, «послезавтра»→2, «сегодня»→0,
+    «3 дня»/«3-5 дней»→3 (первое число). Не распознано → None: не угадываем.
+    """
+    s = str(text or "").lower()
+    if not s:
+        return None
+    if "послезавтра" in s:
+        return 2
+    if "завтра" in s:
+        return 1
+    if "сегодня" in s:
+        return 0
+    m = _DAYS_RE.search(s)
+    return int(m.group(1)) if m else None
+
+
+def _ensure_item_keys(data: dict) -> dict:
+    """Старые записи кэша могут не содержать новых полей — добавляем честно."""
+    data.setdefault("delivery_text", None)
+    data.setdefault("delivery_days", None)
+    return data
 
 
 def url_id(url: str) -> str | None:
@@ -335,7 +368,7 @@ async def item(url: str, force: bool = False) -> dict:
         hit = store.cache_get("yandex_item_cache", "key", key,
                               config.YANDEX_ITEM_TTL)
         if hit:
-            return hit[1]
+            return _ensure_item_keys(hit[1])
     val = await _relay_dom(url, ITEM_JS, 9000)
     try:
         raw = json.loads(val)
@@ -370,6 +403,7 @@ async def item(url: str, force: bool = False) -> dict:
                 old_u = _rub_to_u(raw.get("old_price"))
         except (YandexError, ValueError):
             pass
+    _dtext = html.unescape(_oneline(raw.get("delivery")))
     data = {
         "id": raw.get("id") or tid or "",
         "title": title,
@@ -384,6 +418,8 @@ async def item(url: str, force: bool = False) -> dict:
         "seller": html.unescape(_oneline(raw.get("seller"))),
         "seller_rating": _oneline(raw.get("seller_rating"))[:120],
         "delivery": _delivery_short(raw.get("delivery")),
+        "delivery_text": _dtext[:200] or None,
+        "delivery_days": _delivery_days(_dtext),
         "specs": html.unescape(_oneline(raw.get("specs"))),
         "buy_now": bool(raw.get("buy_now")),
         "url": url,

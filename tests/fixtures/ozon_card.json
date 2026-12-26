@@ -1,0 +1,10 @@
+{
+  "widgetStates": {
+    "webProductHeading-1-default-1": "{\"title\": \"Пылесос Roborock Q7 Max\"}",
+    "webPrice-1-default-1": "{\"price\": \"25 000 ₽\", \"cardPrice\": \"24 500 ₽\", \"isAvailable\": true}",
+    "webDelivery-1-default-1": "{\"text\": \"Доставка завтра, бесплатно\"}",
+    "webSellerCard-1-default-1": "{\"name\": \"Roborock Official\", \"rating\": 4.7}"
+  },
+  "pageInfo": {"pageType": "pdp"},
+  "seo": {"script": []}
+}

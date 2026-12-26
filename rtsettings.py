@@ -111,6 +111,21 @@ SCALARS = {
                           "Партнёрские ссылки ТакПродам (только подтверждённый тот же товар)"),
     "YM_PARTNER_ENABLED": ("bool", None, None, "bot",
                            "Реферальные ссылки Яндекс Маркета (с маркировкой ЕРИР)"),
+    # --- Волна 36 (26.12.2026): UX-ручки и кэш вердиктов ---
+    "DELIVERY_DISPLAY": ("str", None, None, "bot",
+                         "Отображение доставки: separate (отдельно) / merged"),
+    "AVITO_USED_BLOCK": ("bool", None, None, "bot",
+                         "Блок «дешевле, но б/у» на Авито"),
+    "PLATFORM_TIMEOUT_WB": ("float", 1, 300, "bot",
+                            "Таймаут WB при сравнении, с"),
+    "PLATFORM_TIMEOUT_OZON": ("float", 1, 300, "bot",
+                              "Таймаут Ozon при сравнении, с"),
+    "PLATFORM_TIMEOUT_AVITO": ("float", 1, 300, "bot",
+                               "Таймаут Авито при сравнении, с"),
+    "PLATFORM_TIMEOUT_YANDEX": ("float", 1, 300, "bot",
+                                "Таймаут Яндекс Маркета при сравнении, с"),
+    "VERDICT_CACHE_TTL_S": ("int", 0, 86400, "bot",
+                            "TTL кэша вердиктов мэтчинга «тот же товар», с"),
     "HEALTH_ALERT_ENABLED": ("bool", None, None, "bot",
                              "Алерт админу о падении /health"),
     "HEALTH_COMPARE_MIN_SHARE": ("float", 0, 1, "bot",
@@ -121,6 +136,7 @@ SCALARS = {
 CHOICES = {
     "effort": ["", "off", "low", "medium", "high"],
     "busy_when": ["any", "all"],
+    "DELIVERY_DISPLAY": ["separate", "merged"],
 }
 
 _NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{1,31}$")
@@ -169,6 +185,12 @@ def _coerce(name: str, value):
         if hi is not None and v > hi:
             raise ValueError("максимум %s" % hi)
         return v
+    if typ == "str":
+        s = str(value).strip().lower()
+        allowed = CHOICES.get(name)
+        if allowed is not None and s not in allowed:
+            raise ValueError("допустимо: %s" % ", ".join(allowed))
+        return s
     return str(value)
 
 
@@ -333,6 +355,8 @@ def get_state() -> dict:
     for k, (typ, lo, hi, grp, lbl) in SCALARS.items():
         meta[k] = {"type": typ, "min": lo, "max": hi, "group": grp,
                    "label": lbl, "value": getattr(config, k, None)}
+        if typ == "str" and k in CHOICES:
+            meta[k]["choices"] = list(CHOICES[k])
     return {
         "scalars": {k: getattr(config, k, None) for k in SCALARS},
         "meta": meta,

@@ -5,6 +5,15 @@
 same-origin fetch из живой вкладки Edge (см. relay.py), потому что сырые
 HTTP-клиенты Ozon режет по отпечатку/челленджу. Форматы — см.
 research/ozon-api-factsheet-2026-12.md §5.
+
+Волна 33 — добавочные поля карточки (существующие ключи не меняются):
+  seller_name / seller_rating — продавец основной карточки (виджет продавца
+    или JSON-LD offers.seller); нет данных → None (не угадываем).
+  in_stock — честный признак наличия: True/False по isAvailable, None если
+    поле отсутствует (старый ключ available сохранён как был).
+  delivery_text / delivery_days / delivery_cost_u — доставка отдельной строкой:
+    текст, срок в днях (None если не распознан), стоимость в копейках
+    (0 при «бесплатно», None если неизвестно). В цену товара не сливается.
 """
 from __future__ import annotations
 
@@ -209,13 +218,141 @@ def _jsonld(page: dict) -> dict:
     return {}
 
 
+# ---------------- волна 33: продавец, наличие, доставка ----------------
+
+_SELLER_WIDGET_PREFIXES = ("webSellerCard", "webProductSeller", "webSellerInfo",
+                           "webSellerBlock", "webOfferSeller", "webSeller")
+
+# Ключи с текстом в виджетах доставки (остальное не трогаем — не выдумываем).
+_DELIVERY_TEXT_KEYS = ("text", "deliveryText", "caption", "title", "subtitle",
+                       "message", "deliveryDescription")
+
+
+def _num_or_none(value):
+    try:
+        if value is None or isinstance(value, bool):
+            return None
+        return float(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _extract_seller(widgets: dict, ld: dict) -> tuple[str | None, float | None]:
+    """Продавец основной карточки: (имя, рейтинг) или (None, None).
+
+    Ищем виджет продавца и JSON-LD (offers.seller / seller). Нет данных →
+    None: рейтинг товара из aggregateRating НЕ выдаём за рейтинг продавца.
+    """
+    name: str | None = None
+    rating: float | None = None
+    w = _by_prefix(widgets, *_SELLER_WIDGET_PREFIXES) or {}
+    if w:
+        cand = w.get("seller") if isinstance(w.get("seller"), dict) else w
+        name = _rich_text(cand.get("name") or cand.get("sellerName")
+                          or cand.get("title")) or None
+        for rk in ("rating", "sellerRating", "totalScore", "score", "ratingValue"):
+            r = cand.get(rk)
+            if isinstance(r, dict):
+                r = r.get("totalScore") or r.get("value") or r.get("rating")
+            rt = _num_or_none(r)
+            if rt is not None:
+                rating = rt
+                break
+    if not name or rating is None:
+        offers = ld.get("offers") if isinstance(ld.get("offers"), dict) else {}
+        seller = offers.get("seller") or ld.get("seller")
+        if isinstance(seller, dict):
+            if not name:
+                name = _rich_text(seller.get("name")) or None
+            if rating is None:
+                rating = _num_or_none(seller.get("ratingValue")
+                                      or seller.get("rating"))
+        elif isinstance(seller, str) and not name:
+            name = seller
+    return (name or None, rating)
+
+
+def _collect_delivery_text(node, depth: int = 0) -> str:
+    """Рекурсивно собирает текст из виджета доставки (только текстовые ключи)."""
+    if depth > 4:
+        return ""
+    if isinstance(node, str):
+        return node
+    parts: list[str] = []
+    if isinstance(node, dict):
+        for key in _DELIVERY_TEXT_KEYS:
+            if key in node:
+                parts.append(_collect_delivery_text(node[key], depth + 1))
+        if not parts:
+            for v in node.values():
+                if isinstance(v, (dict, list)):
+                    parts.append(_collect_delivery_text(v, depth + 1))
+    elif isinstance(node, (list, tuple)):
+        for v in node:
+            parts.append(_collect_delivery_text(v, depth + 1))
+    return " ".join(p for p in parts if p).strip()
+
+
+def _parse_delivery(text) -> tuple[int | None, int | None]:
+    """Текст доставки → (дней, стоимость в копейках). Не распознано → None.
+
+    «завтра»→1, «послезавтра»→2, «сегодня»→0, «N дней»→N;
+    «бесплатно»→0 ₽, «N ₽»→копейки. Ничего не выдумываем.
+    """
+    s = str(text or "").lower()
+    days: int | None = None
+    if "послезавтра" in s:
+        days = 2
+    elif "завтра" in s:
+        days = 1
+    elif "сегодня" in s:
+        days = 0
+    else:
+        m = re.search(r"(\d{1,2})\s*(?:[-—–]\s*\d{1,2}\s*)?(?:день|дня|дней|дн)", s)
+        if m:
+            days = int(m.group(1))
+    cost: int | None = None
+    if re.search(r"бесплатн", s):
+        cost = 0
+    else:
+        m = re.search(r"(\d[\d\s\u00a0]*)\s*₽", s)
+        if m:
+            cost = int(re.sub(r"\D", "", m.group(1))) * 100
+    return days, cost
+
+
+def _extract_delivery(widgets: dict) -> dict:
+    """Доставка из виджетов Ozon: текст/срок/стоимость. Нет данных → None'ы."""
+    text = ""
+    for k, v in (widgets or {}).items():
+        if "delivery" not in str(k).lower():
+            continue
+        t = _collect_delivery_text(v)
+        if t and len(t) > len(text):
+            text = t
+    text = re.sub(r"\s+", " ", text).strip()[:200] or None
+    days, cost = _parse_delivery(text)
+    return {"delivery_text": text, "delivery_days": days, "delivery_cost_u": cost}
+
+
+def _ensure_card_keys(data: dict) -> dict:
+    """Старые записи кэша могут не содержать новых полей — добавляем честно."""
+    data.setdefault("in_stock", None)
+    data.setdefault("seller_name", None)
+    data.setdefault("seller_rating", None)
+    data.setdefault("delivery_text", None)
+    data.setdefault("delivery_days", None)
+    data.setdefault("delivery_cost_u", None)
+    return data
+
+
 # ---------------- карточка ----------------
 
 async def card(sku: int, force: bool = False) -> dict:
     if not force:
         hit = store.cache_get("ozon_card_cache", "sku", sku, config.OZON_CARD_TTL)
         if hit:
-            return hit[1]
+            return _ensure_card_keys(hit[1])
     page = await _page(f"/product/{sku}/")
     w = _widgets(page)
     ld = _jsonld(page)
@@ -303,6 +440,12 @@ async def card(sku: int, force: bool = False) -> dict:
         elif isinstance(li, str):
             photo = li
 
+    # Волна 33: продавец карточки, честное наличие, доставка отдельной строкой.
+    seller_name, seller_rating = _extract_seller(w, ld)
+    delivery = _extract_delivery(w)
+    is_available = price_w.get("isAvailable")
+    in_stock = None if is_available is None else bool(is_available)
+
     data = {
         "sku": int(card_sku) if str(card_sku or "").isdigit() else sku,
         "name": name,
@@ -311,6 +454,12 @@ async def card(sku: int, force: bool = False) -> dict:
         "card_price_u": card_price_u,
         "original_price_u": orig_u,
         "available": price_w.get("isAvailable") is not False,
+        "in_stock": in_stock,
+        "seller_name": seller_name,
+        "seller_rating": seller_rating,
+        "delivery_text": delivery["delivery_text"],
+        "delivery_days": delivery["delivery_days"],
+        "delivery_cost_u": delivery["delivery_cost_u"],
         "rating": rating,
         "feedbacks": feedbacks,
         "photo": photo or None,

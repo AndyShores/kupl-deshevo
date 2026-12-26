@@ -1,0 +1,23 @@
+{
+  "captcha": false,
+  "not_found": false,
+  "age_gate": false,
+  "sold_out": false,
+  "ready": true,
+  "id": "123456789",
+  "title": "Пылесос Roborock Q7 Max",
+  "photo": null,
+  "price": "25 000 ₽",
+  "pay_badge": false,
+  "old_price": null,
+  "rating": "4.9",
+  "rating_count": "120",
+  "reviews_text": "120 отзывов",
+  "seller": "Roborock",
+  "seller_rating": "4.8",
+  "delivery": "Доставка завтра — 0 ₽",
+  "specs": "",
+  "brand": "Roborock",
+  "buy_now": true,
+  "url": "https://market.yandex.ru/card/roborock/123456789"
+}

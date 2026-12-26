@@ -1,0 +1,5 @@
+{
+  "products": [
+    {"id": 888, "sizes": [{"price": {"product": 50000, "basic": 60000}}]}
+  ]
+}

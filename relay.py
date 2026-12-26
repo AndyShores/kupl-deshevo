@@ -44,8 +44,78 @@ _cdp = None
 _client = None
 _tabs: dict[str, dict] = {}
 _ready_lock = asyncio.Lock()
-_tab_lock = asyncio.Lock()
+_tab_lock = asyncio.Lock()  # глобальный лок — фолбэк при RELAY_PER_SITE_LOCKS=False
 _SUPERVISOR_TASK = None
+
+# ---------------- wave 35: per-site locks + global tab cap + метрики ----------------
+# Один Edge: ws сериализуется локком Cdp, поэтому разные сайты можно гонять
+# параллельно; один и тот же сайт — строго последовательно (риск блока).
+# Клубы читаются через getattr(config, ...) с дефолтами в модуле:
+#   RELAY_PER_SITE_LOCKS   (default True)  — per-site локи вместо глобального
+#   RELAY_MAX_TABS         (default 3)     — глобальный кап на одновременные вкладки
+#   RELAY_SITE_TIMEOUT_<SITE> (default OZON_FETCH_TIMEOUT) — таймаут evaluate по сайту
+
+_SITE_STATS: dict[str, dict] = {s: {"attempts": 0, "ok": 0, "blocked": 0,
+                                    "captcha": 0, "timeout": 0,
+                                    "seconds_total": 0.0, "tab_waits": 0}
+                                for s in ("ozon", "avito", "yandex")}
+_site_locks: dict[str, asyncio.Lock] = {}
+_tab_sem: asyncio.Semaphore | None = None
+
+
+def _st(site: str) -> dict:
+    st = _SITE_STATS.get(site)
+    if st is None:
+        st = _SITE_STATS[site] = {"attempts": 0, "ok": 0, "blocked": 0,
+                                  "captcha": 0, "timeout": 0,
+                                  "seconds_total": 0.0, "tab_waits": 0}
+    return st
+
+
+def _per_site_locks_enabled() -> bool:
+    return bool(getattr(config, "RELAY_PER_SITE_LOCKS", True))
+
+
+def _site_lock(site: str) -> asyncio.Lock:
+    lock = _site_locks.get(site)
+    if lock is None:
+        lock = _site_locks[site] = asyncio.Lock()
+    return lock
+
+
+def _tab_semaphore() -> asyncio.Semaphore:
+    global _tab_sem
+    if _tab_sem is None:
+        cap = int(getattr(config, "RELAY_MAX_TABS", 3))
+        _tab_sem = asyncio.Semaphore(max(1, cap))
+    return _tab_sem
+
+
+def _site_timeout(site: str) -> float:
+    return float(getattr(config, f"RELAY_SITE_TIMEOUT_{site.upper()}",
+                         config.OZON_FETCH_TIMEOUT))
+
+
+def relay_stats() -> dict:
+    """Снимок метрик по сайтам (копии; внутренние счётчики не отдаём)."""
+    out: dict = {}
+    for site, st in _SITE_STATS.items():
+        a = st["attempts"]
+        out[site] = {"attempts": a, "ok": st["ok"], "blocked": st["blocked"],
+                     "captcha": st["captcha"], "timeout": st["timeout"],
+                     "avg_seconds": round(st["seconds_total"] / a, 2)
+                     if a else 0.0,
+                     "tab_waits": st["tab_waits"]}
+    out["_meta"] = {"per_site_locks": _per_site_locks_enabled(),
+                    "max_tabs": int(getattr(config, "RELAY_MAX_TABS", 3)),
+                    "open_tabs": len(_tabs)}
+    return out
+
+
+def relay_stats_reset() -> None:
+    for st in _SITE_STATS.values():
+        st.update({"attempts": 0, "ok": 0, "blocked": 0, "captcha": 0,
+                   "timeout": 0, "seconds_total": 0.0, "tab_waits": 0})
 
 
 # ---------------- Edge / CDP ----------------
@@ -263,7 +333,7 @@ async def _evaluate_fetch(tab: dict, site: str, path: str) -> dict:
     r = await _cdp.send(
         "Runtime.evaluate",
         {"expression": expr, "awaitPromise": True, "returnByValue": True},
-        session_id=tab["session_id"], timeout=config.OZON_FETCH_TIMEOUT,
+        session_id=tab["session_id"], timeout=_site_timeout(site),
     )
     val = r.get("result", {}).get("value")
     if not val:
@@ -286,11 +356,29 @@ async def _renavigate(site: str) -> None:
 
 
 async def fetch_site(site: str, path: str) -> dict:
-    async with _tab_lock:
-        return await _fetch_site_locked(site, path)
+    """Публичный вход (сигнатура прежняя).
+
+    wave 35: один сайт — строго последовательно (пер-site лок), разные
+    сайты — параллельно; сверху глобальный кап на одновременные вкладки
+    (RELAY_MAX_TABS).
+    """
+    lock = _site_lock(site) if _per_site_locks_enabled() else _tab_lock
+    t0 = time.monotonic()
+    async with lock:
+        sem = _tab_semaphore()
+        tw = time.monotonic()
+        async with sem:
+            st = _st(site)
+            st["tab_waits"] += time.monotonic() - tw
+            res = await _fetch_site_locked(site, path)
+            st["seconds_total"] += time.monotonic() - t0
+            return res
 
 
 async def _fetch_site_locked(site: str, path: str) -> dict:
+    st = _st(site)
+    st["attempts"] += 1
+    timeout = _site_timeout(site)
     for attempt in (1, 2):
         await _ensure_ready()
         tab = _tabs.get(site)
@@ -299,17 +387,25 @@ async def _fetch_site_locked(site: str, path: str) -> dict:
             tab = _tabs.get(site)
         try:
             res = await _evaluate_fetch(tab, site, path)
+        except asyncio.TimeoutError:
+            st["timeout"] += 1
+            log.warning("timeout %s: fetch %s… > %.0fs (попытка %d)",
+                        site, path[:50], timeout, attempt)
+            await _ensure_ready(force=True)
+            continue
         except Exception as e:
             log.warning("fetch %s %s…: %s — перезапуск Edge", site, path[:50], e)
             await _ensure_ready(force=True)
             continue
         if not _is_blocked(site, res):
+            st["ok"] += 1
             return {"ok": True, "status": int(res.get("status") or 0),
                     "body": str(res.get("body") or "")}
-        log.info("blocked %s status=%s (попытка %d) — re-navigate",
-                 site, res.get("status"), attempt)
+        log.warning("blocked %s status=%s (попытка %d) — re-navigate",
+                    site, res.get("status"), attempt)
         await _renavigate(site)
         await asyncio.sleep(10 if site == "ozon" else 6)
+    st["blocked"] += 1
     return {"ok": False, "error": "blocked"}
 
 
@@ -482,73 +578,96 @@ async def dom_site(site: str, url: str, js: str, wait_ms: int,
                    cookies: list[dict] | None = None) -> dict:
     """Навигация вкладки на url + выполнение JS в отрисованном DOM.
 
-    Для Яндекса: вкладка создаётся лениво сразу с нужным URL; при SmartCaptcha
-    пробуем решить чекбокс кликом (низкорисковые сессии проходят); если капча
-    осталась — второй заход с перенавигацией (прогретые куки сессии часто
-    отпускают со второго раза).
+    wave 35: per-site лок (один сайт последовательно, разные — параллельно)
+    + глобальный кап вкладок RELAY_MAX_TABS. Сигнатура прежняя.
     """
-    async with _tab_lock:
-        for attempt in (1, 2):
-            await _ensure_ready()
-            tab = _tabs.get(site)
-            fresh = False
-            if site == "yandex":
-                # Вкладка ленивая; после любого рестарта Edge её сессия мертва.
-                # Перепривязываемся каждый раз (getTargets → attach), чтобы не
-                # ловить «Session with given id not found» и не рестартить Edge.
-                try:
-                    fresh = await _ensure_tab("yandex", url)
-                except Exception as e:
-                    log.warning("yandex tab: %s", e)
-                tab = _tabs.get("yandex")
-                if fresh and tab:
-                    await asyncio.sleep(max(3.0, wait_ms / 1000.0))
-            if not tab:
-                await _ensure_ready(force=True)
-                tab = _tabs.get(site)
-                if not tab:
-                    return {"ok": False, "error": "no tab"}
-            if cookies:
-                try:
-                    await _apply_dom_cookies(tab, cookies)
-                except Exception as e:
-                    log.warning("не удалось применить куки (%s)", e)
+    lock = _site_lock(site) if _per_site_locks_enabled() else _tab_lock
+    t0 = time.monotonic()
+    async with lock:
+        sem = _tab_semaphore()
+        tw = time.monotonic()
+        async with sem:
+            st = _st(site)
+            st["tab_waits"] += time.monotonic() - tw
+            res = await _dom_site_locked(site, url, js, wait_ms, cookies)
+            st["seconds_total"] += time.monotonic() - t0
+            return res
+
+
+async def _dom_site_locked(site: str, url: str, js: str, wait_ms: int,
+                           cookies: list[dict] | None) -> dict:
+    st = _st(site)
+    st["attempts"] += 1
+    for attempt in (1, 2):
+        await _ensure_ready()
+        tab = _tabs.get(site)
+        fresh = False
+        if site == "yandex":
+            # Вкладка ленивая; после любого рестарта Edge её сессия мертва.
+            # Перепривязываемся каждый раз (getTargets → attach), чтобы не
+            # ловить «Session with given id not found» и не рестартить Edge.
             try:
-                if not fresh:
-                    await _cdp.send("Page.navigate", {"url": url},
-                                    session_id=tab["session_id"], timeout=45)
-                    await asyncio.sleep(max(1.0, wait_ms / 1000.0))
+                fresh = await _ensure_tab("yandex", url)
+            except Exception as e:
+                log.warning("yandex tab: %s", e)
+            tab = _tabs.get("yandex")
+            if fresh and tab:
+                await asyncio.sleep(max(3.0, wait_ms / 1000.0))
+        if not tab:
+            await _ensure_ready(force=True)
+            tab = _tabs.get(site)
+            if not tab:
+                return {"ok": False, "error": "no tab"}
+        if cookies:
+            try:
+                await _apply_dom_cookies(tab, cookies)
+            except Exception as e:
+                log.warning("не удалось применить куки (%s)", e)
+        try:
+            if not fresh:
+                await _cdp.send("Page.navigate", {"url": url},
+                                session_id=tab["session_id"], timeout=45)
+                await asyncio.sleep(max(1.0, wait_ms / 1000.0))
+            r = await _cdp.send(
+                "Runtime.evaluate",
+                {"expression": js, "awaitPromise": True,
+                 "returnByValue": True},
+                session_id=tab["session_id"], timeout=30)
+        except asyncio.TimeoutError:
+            st["timeout"] += 1
+            log.warning("timeout %s: dom eval %s… > 30s (попытка %d)",
+                        site, url[:80], attempt)
+            await _ensure_ready(force=True)
+            continue
+        except Exception as e:
+            log.warning("dom eval %s: %s — рестарт Edge", site, e)
+            await _ensure_ready(force=True)
+            continue
+        val = r.get("result", {}).get("value")
+        if site == "yandex" and val and '"captcha":true' in str(val):
+            st["captcha"] += 1
+            log.warning("captcha %s: SmartCaptcha — пробую чекбокс (попытка %d)",
+                        site, attempt)
+            if await _try_solve_yandex_captcha(tab):
                 r = await _cdp.send(
                     "Runtime.evaluate",
                     {"expression": js, "awaitPromise": True,
                      "returnByValue": True},
                     session_id=tab["session_id"], timeout=30)
-            except Exception as e:
-                log.warning("dom eval %s: %s — рестарт Edge", site, e)
-                await _ensure_ready(force=True)
+                val = r.get("result", {}).get("value")
+            if val and '"captcha":true' in str(val):
+                # Чекбокс не помог — не возвращаем отказ сразу: второй
+                # заход делает перенавигацию, с прогретыми куки сессии
+                # SmartCaptcha часто отпускает со второго раза.
+                log.warning("captcha %s: капча осталась — второй заход "
+                            "с перенавигацией", site)
+                await asyncio.sleep(3)
                 continue
-            val = r.get("result", {}).get("value")
-            if site == "yandex" and val and '"captcha":true' in str(val):
-                log.info("yandex: SmartCaptcha — пробую чекбокс")
-                if await _try_solve_yandex_captcha(tab):
-                    r = await _cdp.send(
-                        "Runtime.evaluate",
-                        {"expression": js, "awaitPromise": True,
-                         "returnByValue": True},
-                        session_id=tab["session_id"], timeout=30)
-                    val = r.get("result", {}).get("value")
-                if val and '"captcha":true' in str(val):
-                    # Чекбокс не помог — не возвращаем отказ сразу: второй
-                    # заход делает перенавигацию, с прогретыми куки сессии
-                    # SmartCaptcha часто отпускает со второго раза.
-                    log.info("yandex: капча осталась — второй заход "
-                             "с перенавигацией")
-                    await asyncio.sleep(3)
-                    continue
-            if val is not None:
-                return {"ok": True, "value": val}
-            await asyncio.sleep(3)
-        return {"ok": False, "error": "dom failed"}
+        if val is not None:
+            st["ok"] += 1
+            return {"ok": True, "value": val}
+        await asyncio.sleep(3)
+    return {"ok": False, "error": "dom failed"}
 
 
 async def handle_dom(request: web.Request) -> web.Response:

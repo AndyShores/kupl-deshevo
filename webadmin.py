@@ -20,8 +20,12 @@ import hmac
 import html
 import json
 import logging
+import os
+import re
 import secrets
 import struct
+import subprocess
+import sys
 import time
 import urllib.parse
 import zlib
@@ -639,6 +643,7 @@ def _layout(title: str, active: str, body: str, script: str = "") -> str:
         '<a href="%s" class="%s">%s</a>' % (href, "on" if key == active else "", label)
         for key, href, label in (("analytics", "/analytics", "Аналитика"),
                                  ("growth", "/growth", "Продвижение"),
+                                 ("quality", "/quality", "Качество и скорость"),
                                  ("providers", "/providers", "Провайдеры и очередь"),
                                  ("settings", "/settings", "Настройки")))
     return (
@@ -893,6 +898,8 @@ function renderScalars(group){
     if(x.type==='bool')return `<div><label>${esc(x.label)}</label>
       <select data-sk="${k}"><option value="1" ${v?'selected':''}>да</option>
       <option value="0" ${!v?'selected':''}>нет</option></select></div>`;
+    if(x.choices&&x.choices.length)return `<div><label>${esc(x.label)}</label>
+      <select data-sk="${k}">${x.choices.map(c=>`<option value="${esc(c)}" ${v===c?'selected':''}>${esc(c)}</option>`).join('')}</select></div>`;
     return `<div><label>${esc(x.label)} ${x.min!=null?`<span class="mut">(${x.min}…${x.max})</span>`:''}</label>
       <input data-sk="${k}" type="${x.type==='int'?'number':'text'}" value="${esc(v)}"></div>`;
   }).join('')+'</div>';
@@ -1013,6 +1020,8 @@ function renderScalars(group){
     if(x.type==='bool')return `<div><label>${esc(x.label)}</label>
       <select data-sk="${k}"><option value="1" ${v?'selected':''}>да</option>
       <option value="0" ${!v?'selected':''}>нет</option></select></div>`;
+    if(x.choices&&x.choices.length)return `<div><label>${esc(x.label)}</label>
+      <select data-sk="${k}">${x.choices.map(c=>`<option value="${esc(c)}" ${v===c?'selected':''}>${esc(c)}</option>`).join('')}</select></div>`;
     return `<div><label>${esc(x.label)} ${x.min!=null?`<span class="mut">(${x.min}…${x.max})</span>`:''}</label>
       <input data-sk="${k}" type="${x.type==='int'?'number':'text'}" value="${esc(v)}"></div>`;
   }).join('')+'</div>';
@@ -1042,6 +1051,98 @@ async function changePw(){
     show('Пароль изменён',true);}catch(e){show('Ошибка: '+e.message);}
 }
 reload().catch(e=>show('Ошибка: '+e.message));
+"""
+
+_QUALITY_BODY = r"""
+<div class="row" style="justify-content:space-between">
+  <h1>Качество и скорость</h1>
+  <button class="btn" onclick="loadQuality()">Обновить</button>
+</div>
+<div id="err" class="msg err"></div><div id="ok" class="msg okc"></div>
+<div class="grid g2">
+  <div class="card"><h2>Скорость стадий (p50 / p90, мс)</h2><div id="timings"></div>
+    <div class="mut" style="font-size:12px;margin-top:8px">Окно 7 дней (stage_timings).</div></div>
+  <div class="card"><h2>Здоровье площадок (релей)</h2><div id="relay"></div>
+    <div class="mut" style="font-size:12px;margin-top:8px">Счётчики relay_stats(); «нет данных», если релей недоступен.</div></div>
+</div>
+<div class="grid g2" style="margin-top:14px">
+  <div class="card"><h2>Точность мэтчинга (match-golden)</h2><div id="golden"></div>
+    <div class="row" style="margin-top:12px">
+      <button class="btn ok" onclick="runGolden()">Пересчитать сейчас</button>
+      <span class="mut" style="font-size:12px">Запуск offline-раннера eval/match_golden.py (до ~2 мин).</span>
+    </div>
+    <div id="golden_run" style="margin-top:10px"></div></div>
+  <div class="card"><h2>Подписки без имени</h2><div id="empty_names"></div>
+    <div class="mut" style="font-size:12px;margin-top:8px">Пустые имена — повод запустить backfill_watch_names() из store.</div></div>
+</div>
+"""
+
+_QUALITY_JS = r"""
+function qshow(msg,ok){document.getElementById(ok?'ok':'err').textContent=msg||'';
+  document.getElementById(ok?'err':'ok').textContent='';}
+function fmtMs(v){return Number(v||0).toLocaleString('ru-RU');}
+function renderTimings(t){
+  const el=document.getElementById('timings');
+  const keys=Object.keys(t||{});
+  if(!keys.length){el.innerHTML='<div class="mut">нет данных</div>';return;}
+  el.innerHTML='<table><tr><th>Стадия</th><th class="num">n</th>'+
+    '<th class="num">p50</th><th class="num">p90</th><th class="num">avg</th></tr>'+
+    keys.map(k=>{const v=t[k];return `<tr><td>${esc(k)}</td><td class="num">${fmtNum(v.n)}</td>`+
+      `<td class="num">${fmtMs(v.p50)}</td><td class="num">${fmtMs(v.p90)}</td>`+
+      `<td class="num">${fmtMs(v.avg)}</td></tr>`;}).join('')+'</table>';
+}
+function renderRelay(r){
+  const el=document.getElementById('relay');
+  if(!r){el.innerHTML='<div class="mut">нет данных</div>';return;}
+  const sites=Object.keys(r).filter(k=>!k.startsWith('_'));
+  if(!sites.length){el.innerHTML='<div class="mut">нет данных</div>';return;}
+  el.innerHTML='<table><tr><th>Площадка</th><th class="num">попыток</th><th class="num">ok</th>'+
+    '<th class="num">blocked</th><th class="num">captcha</th><th class="num">timeout</th>'+
+    '<th class="num">avg, с</th><th class="num">tab waits</th></tr>'+
+    sites.map(s=>{const v=r[s];return `<tr><td>${esc(s)}</td><td class="num">${fmtNum(v.attempts)}</td>`+
+      `<td class="num">${fmtNum(v.ok)}</td><td class="num">${fmtNum(v.blocked)}</td>`+
+      `<td class="num">${fmtNum(v.captcha)}</td><td class="num">${fmtNum(v.timeout)}</td>`+
+      `<td class="num">${esc(v.avg_seconds)}</td><td class="num">${fmtNum(v.tab_waits)}</td></tr>`;}).join('')+'</table>';
+}
+function renderGolden(g){
+  const el=document.getElementById('golden');
+  if(!g){el.innerHTML='<div class="mut">нет baseline-файла (eval/match_golden_baseline.json)</div>';return;}
+  const row=(name,m)=>m?`<tr><td>${esc(name)}</td><td class="num">P ${esc(m.precision)}</td>`+
+    `<td class="num">R ${esc(m.recall)}</td><td class="num">F0.5 ${esc(m.f05)}</td></tr>`:
+    `<tr><td>${esc(name)}</td><td class="mut">—</td></tr>`;
+  el.innerHTML=`<div class="mut" style="font-size:12px">${esc(g.label||'')} · `+
+    `создан ${esc(g.created||'—')} · записей ${fmtNum(g.set_count||0)}</div>`+
+    '<table><tr><th>Цель</th><th class="num">Precision</th><th class="num">Recall</th><th class="num">F0.5</th></tr>'+
+    row('similar',g.similar)+row('query_conflict',g.query_conflict)+'</table>';
+}
+function renderEmptyNames(e){
+  const el=document.getElementById('empty_names');
+  if(!e){el.innerHTML='<div class="mut">нет данных</div>';return;}
+  const total=Object.values(e).reduce((a,b)=>a+b,0);
+  el.innerHTML='<table><tr><th>Площадка</th><th class="num">без имени</th></tr>'+
+    Object.entries(e).map(([k,v])=>`<tr><td>${esc(k)}</td><td class="num">${fmtNum(v)}</td></tr>`).join('')+
+    `</table><div class="mut" style="margin-top:8px">Всего без имени: ${fmtNum(total)}</div>`;
+}
+async function loadQuality(){
+  try{
+    const d=await api('/api/quality');
+    renderTimings(d.timings);renderRelay(d.relay);
+    renderGolden(d.golden);renderEmptyNames(d.empty_names);
+  }catch(e){qshow('Ошибка: '+e.message);}
+}
+async function runGolden(){
+  const el=document.getElementById('golden_run');el.textContent='пересчёт…';
+  try{
+    const d=await api('/api/quality/match_golden/run','POST',{});
+    if(d.ok){
+      el.innerHTML='<div class="badge ok">пересчёт выполнен</div>'+
+        (d.result&&d.result.similar?`<div class="mut" style="margin-top:6px">similar F0.5 ${esc(d.result.similar.f05)} · `+
+        `query_conflict F0.5 ${esc((d.result.query_conflict||{}).f05)}</div>`:'');
+      qshow('Пересчёт завершён',true);
+    }else{el.innerHTML='<div class="mut">'+esc(d.error||'ошибка пересчёта')+'</div>';}
+  }catch(e){el.innerHTML='<div class="mut">Ошибка: '+esc(e.message)+'</div>';}
+}
+loadQuality().catch(e=>qshow('Ошибка: '+e.message));
 """
 
 
@@ -1429,6 +1530,110 @@ async def api_settings(request: web.Request) -> web.Response:
         if not ok:
             return _json({"ok": False, "error": err}, 400)
     return _json({"ok": True, "state": rtsettings.get_state()})
+
+
+# ---------------- Качество и скорость (волна 36, 26.12.2026) ----------------
+
+_GOLDEN_BASELINE = os.path.join(config.PROJECT_DIR, "eval",
+                                "match_golden_baseline.json")
+_GOLDEN_RUNNER = os.path.join(config.PROJECT_DIR, "eval", "match_golden.py")
+
+_METRICS_RE = re.compile(
+    r"TP=(\d+)\s+FP=(\d+)\s+FN=(\d+)\s+TN=(\d+)\s+"
+    r"Precision=([\d.]+)\s+Recall=([\d.]+)\s+F0\.5=([\d.]+)")
+
+
+def _relay_health() -> dict | None:
+    """Снимок relay_stats() или None, если релей/метод недоступен."""
+    try:
+        import relay  # noqa: PLC0415
+        fn = getattr(relay, "relay_stats", None)
+        if fn is None:
+            return None
+        snap = fn()
+        return snap if isinstance(snap, dict) else None
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _golden_baseline() -> dict | None:
+    """Прочитать eval/match_golden_baseline.json; None если файла нет."""
+    try:
+        with open(_GOLDEN_BASELINE, encoding="utf-8") as f:
+            doc = json.load(f)
+        return doc if isinstance(doc, dict) else None
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _empty_name_watches() -> dict | None:
+    """Число подписок с пустым именем по площадкам (read-only); None при сбое."""
+    out: dict = {}
+    try:
+        con = store.db()
+        try:
+            for table, key in (("watches", "wb"), ("ozon_watches", "ozon"),
+                               ("avito_watches", "avito"),
+                               ("yandex_watches", "yandex")):
+                n = con.execute(
+                    "SELECT COUNT(*) FROM %s WHERE name=''" % table
+                ).fetchone()[0]
+                out[key] = int(n or 0)
+        finally:
+            con.close()
+    except Exception:  # noqa: BLE001
+        return None
+    return out
+
+
+def _mk_metrics(m) -> dict:
+    return {"tp": int(m[0]), "fp": int(m[1]), "fn": int(m[2]),
+            "tn": int(m[3]), "precision": float(m[4]),
+            "recall": float(m[5]), "f05": float(m[6])}
+
+
+def _run_match_golden() -> dict:
+    """Запустить eval/match_golden.py (offline) и разобрать метрики. Бросает."""
+    if not os.path.exists(_GOLDEN_RUNNER):
+        raise RuntimeError("раннер не найден: %s" % _GOLDEN_RUNNER)
+    proc = subprocess.run(
+        [sys.executable, _GOLDEN_RUNNER, "--top", "0"],
+        capture_output=True, text=True, timeout=150,
+        encoding="utf-8", errors="replace")
+    if proc.returncode != 0:
+        tail = (proc.stderr or proc.stdout or "").strip()[-300:]
+        raise RuntimeError("раннер вернул %d: %s" % (proc.returncode, tail))
+    found = _METRICS_RE.findall(proc.stdout)
+    if len(found) < 2:
+        raise RuntimeError("не удалось разобрать метрики раннера")
+    return {"similar": _mk_metrics(found[0]),
+            "query_conflict": _mk_metrics(found[1])}
+
+
+async def api_quality(request: web.Request) -> web.Response:
+    if not _authed(request):
+        return _unauth(request)
+    try:
+        timings = store.stage_stats(7)
+    except Exception:  # noqa: BLE001
+        timings = {}
+    return _json({"ok": True, "timings": timings,
+                  "relay": _relay_health(),
+                  "golden": _golden_baseline(),
+                  "empty_names": _empty_name_watches()})
+
+
+async def api_quality_golden_run(request: web.Request) -> web.Response:
+    if not _authed(request):
+        return _unauth(request)
+    try:
+        res = await asyncio.to_thread(_run_match_golden)
+    except Exception as e:  # noqa: BLE001
+        log.exception("match_golden run")
+        return _json({"ok": False,
+                      "error": "%s: %s" % (type(e).__name__, str(e)[:200])},
+                     500)
+    return _json({"ok": True, "result": res})
 
 
 async def api_password(request: web.Request) -> web.Response:
@@ -2302,6 +2507,9 @@ def make_app() -> web.Application:
     app.router.add_get("/growth", _page_handler(_GROWTH_BODY, _GROWTH_JS,
                                                 "growth",
                                                 "Продвижение"))
+    app.router.add_get("/quality", _page_handler(_QUALITY_BODY, _QUALITY_JS,
+                                                 "quality",
+                                                 "Качество и скорость"))
     app.router.add_get("/providers", _page_handler(_PROV_BODY, _PROV_JS,
                                                    "providers",
                                                    "Провайдеры и очередь"))
@@ -2317,6 +2525,9 @@ def make_app() -> web.Application:
     app.router.add_post("/api/queue", api_queue)
     app.router.add_post("/api/queue/reset", api_queue_reset)
     app.router.add_post("/api/settings", api_settings)
+    app.router.add_get("/api/quality", api_quality)
+    app.router.add_post("/api/quality/match_golden/run",
+                        api_quality_golden_run)
     app.router.add_post("/api/password", api_password)
     app.router.add_get("/api/growth", api_growth)
     app.router.add_post("/api/growth/campaigns", api_growth_campaign)

@@ -60,6 +60,12 @@ _MEM_CONTEXT_RE = re.compile(
 _CAP_RUN_RE = re.compile(
     rf"(?<![a-zа-я])({_NUM}(?:[\s,+/]?{_NUM})*)\s*([тt][бb]|[гg][бb]|[гg])",
     re.I)
+# Волна 29 (fix 6a): склейка числа с накопителем БЕЗ юнита — «512ssd»,
+# «512 SSD», «1tb ssd» («tb» ловит _CAP_RUN_RE, а «512ssd» — только здесь).
+# Значение трактуем как ГБ: накопители пишутся в ГБ/ТБ-шкале, «512» в
+# контексте ssd/hdd/nvme/emmc — объём, не дюймы/частота.
+_CAP_GLUE_RE = re.compile(
+    r"(?<![a-zа-я])(\d{2,4})\s*(ssd|hdd|nvme|emmc)(?![a-zа-я0-9])", re.I)
 # кит-множители: «2x32GB», «2×32 ГБ», «2х16», «16gb*2», «8 гб x 4»
 _KIT_A_RE = re.compile(
     rf"(\d{{1,3}})\s*[xх×✕*]\s*({_NUM})\s*([тt][бb]|[гg][бb]|[гg])?",
@@ -104,6 +110,9 @@ def _capacities(text: str, ctx_ok: bool) -> set[float]:
                 if not ctx_ok or v != int(v):
                     continue  # одиночный г/g — только память-контекст, целые
             vals.add(v * mult)
+    # Волна 29 (fix 6a): «512ssd»/«512 SSD» — число со склейкой на накопитель.
+    for num, _dev in _CAP_GLUE_RE.findall(text):
+        vals.add(float(num))
     for a, b, unit in _KIT_A_RE.findall(text):
         mult = _unit_gb(unit)
         if unit and mult is None:
@@ -153,6 +162,45 @@ def _set_conflict(q: set[float], t: set[float], tol: float) -> bool:
             if abs(a - b) <= tol * max(a, b):
                 return False
     return True
+
+
+# --- накопительные ёмкости отдельно от ОЗУ (волна 29, fix 6a) ---
+# «ноутбук 16gb 512ssd» против «16gb 1tb ssd»: ОЗУ совпадает и спасает
+# общий _set_conflict, а накопитель 512≠1000 — конфликт. Ёмкость считается
+# накопительной, если склеена со словом накопителя («512ssd») либо стоит
+# РЯДОМ с ним («1tb ssd», «960gb nvme»): ОЗУ («16gb 512ssd» — после 16gb
+# идёт число, а не слово накопителя) в множество не попадает.
+_STORAGE_WORDS = r"(?:ssd|hdd|nvme|emmc|накопит\w*|флеш\w*|microsd)"
+_STORAGE_UNIT = r"(?:[тt][бb]|[гg][бb]|[гg])"
+_STORAGE_RUN_RE = re.compile(
+    rf"(?<![a-zа-я])({_NUM})\s*({_STORAGE_UNIT})\s*{_STORAGE_WORDS}\b", re.I)
+_STORAGE_PRE_RE = re.compile(
+    rf"(?:{_STORAGE_WORDS})\b[^0-9]{{0,4}}({_NUM})\s*({_STORAGE_UNIT})?", re.I)
+
+
+def _storage_caps(text: str) -> set[float]:
+    """Ёмкости накопителей: склейки («512ssd») + запуски рядом со словом
+    накопителя («1tb ssd», «ssd 960gb»). Единицы приводятся к ГБ."""
+    vals: set[float] = set()
+    for num, _dev in _CAP_GLUE_RE.findall(text):
+        vals.add(float(num))
+    for num, unit in _STORAGE_RUN_RE.findall(text):
+        mult = _unit_gb(unit)
+        if mult is not None:
+            vals.add(float(num.replace(",", ".")) * mult)
+    for num, unit in _STORAGE_PRE_RE.findall(text):
+        mult = _unit_gb(unit) or 1.0  # «ssd 512» без юнита — ГБ
+        vals.add(float(num.replace(",", ".")) * mult)
+    return vals
+
+
+def _storage_conflict(q: str, t: str, ctx_ok: bool) -> bool:
+    """Конфликт накопителей: множества непусты с обеих сторон и ни одна
+    пара не в 2.5% (960GB ≠ 1TB; 1024 vs 1000 — допуск реального ТБ)."""
+    if not ctx_ok:
+        return False
+    sq, st = _storage_caps(q), _storage_caps(t)
+    return _set_conflict(sq, st, 0.025)
 
 
 # --- мощность / объём-литры / частота / вес ---
@@ -293,6 +341,22 @@ def query_conflict(query: str, title: str) -> bool:
         q_caps = _capacities(q, ctx_ok)
         t_caps = _capacities(t, ctx_ok)
         if _set_conflict(q_caps, t_caps, 0.04):
+            return True
+        # Волна 29 (fix 6b): накопители — маркетинговые значения не
+        # равноценны (960GB ≠ 1TB: реальный резерв ~890 ГБ против 1000).
+        # Для пар «накопитель против накопителя» допуск сужаем 4% → 2.5%:
+        # 1000 vs 960 = 4% → конфликт; 1024 vs 1000 (реальный объём ТБ,
+        # 2.3%) и 512 vs 500 остаются допустимыми. Кноб: 0.025 здесь.
+        _sto_q = any(w in q for w in ("ssd", "hdd", "nvme", "emmc", "накопит"))
+        _sto_t = any(w in t for w in ("ssd", "hdd", "nvme", "emmc", "накопит"))
+        if _sto_q and _sto_t and _set_conflict(q_caps, t_caps, 0.025):
+            return True
+        # Волна 29 (fix 6a): накопительные ёмкости отдельно от ОЗУ —
+        # «ноутбук 16gb 512ssd» против «16gb 1tb ssd»: ОЗУ совпадает
+        # (16≡16) и спасает общий _set_conflict, а накопитель 512≠1000 —
+        # это конфликт. Сравниваем только ёмкости, связанные со словом
+        # накопителя (см. _storage_caps).
+        if _storage_conflict(q, t, ctx_ok):
             return True
 
         # строгое правило: запрос памяти/накопителя с явной ёмкостью,

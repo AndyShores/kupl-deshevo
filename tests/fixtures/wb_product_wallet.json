@@ -1,0 +1,11 @@
+{
+  "products": [
+    {
+      "id": 777,
+      "nm": 777,
+      "sizes": [
+        {"price": {"product": 99900, "basic": 129900, "walletPrice": 96900}}
+      ]
+    }
+  ]
+}

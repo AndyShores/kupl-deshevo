@@ -1,0 +1,3092 @@
+{
+ "version": 1,
+ "date": "2026-12-26",
+ "purpose": "offline golden set for match accuracy (TP/FP/FN/P/R/F0.5) of cross._similar and search_spec.query_conflict",
+ "label_rules": {
+  "same": "the two titles denote one SKU: identical title, alias/translit variant, regional suffix on identical base code, brandless candidate with identical model code",
+  "diff": "different SKU: changed capacity/RAM/diagonal, variant modifier (+/Pro/Ultra/FE/Ti/SE/generation), different category, replica/по мотивам, explicit attribute conflict",
+  "accessory": "candidate is an accessory for the queried device (case/cover/film/strap/battery/holder), never the device itself",
+  "qc_expect": "optional; expected search_spec.query_conflict verdict (True=conflict). Entries without it are excluded from query_conflict scoring"
+ },
+ "sources": [
+  "eval/golden_corpus.json human labels kind_expected=accessory (source a)",
+  "deterministic constructions (source b): identical/alias/suffix/capacity/variant/category/accessory/replica rules",
+  "01-accuracy.md §3-§4 probe table + probe_acc.py want labels (source c)",
+  "waved_selftest.py acceptance cases owner 25.12 (source c)"
+ ],
+ "notes": "cand_brand is \"\" everywhere (probe convention; ozon/avito/ym pass empty brand in the live pipeline). Labels never produced by running the matcher.",
+ "count": 333,
+ "items": [
+  {
+   "id": "g001",
+   "query": "Samsung Galaxy S24",
+   "cand_title": "Samsung Galaxy S24 FE",
+   "cand_brand": "",
+   "platform": "wb",
+   "label": "diff",
+   "why": "01-accuracy.md §3 probe (probe_acc.py, human want labels); variant/alias per SKU identity"
+  },
+  {
+   "id": "g002",
+   "query": "Samsung Galaxy S24",
+   "cand_title": "Samsung Galaxy S24+",
+   "cand_brand": "",
+   "platform": "wb",
+   "label": "diff",
+   "why": "01-accuracy.md §3 probe (probe_acc.py, human want labels); variant/alias per SKU identity"
+  },
+  {
+   "id": "g003",
+   "query": "Apple iPhone 15",
+   "cand_title": "Apple iPhone 15 Plus",
+   "cand_brand": "",
+   "platform": "wb",
+   "label": "diff",
+   "why": "01-accuracy.md §3 probe (probe_acc.py, human want labels); variant/alias per SKU identity"
+  },
+  {
+   "id": "g004",
+   "query": "NVIDIA GeForce RTX 4070",
+   "cand_title": "NVIDIA GeForce RTX 4070 Ti",
+   "cand_brand": "",
+   "platform": "wb",
+   "label": "diff",
+   "why": "01-accuracy.md §3 probe (probe_acc.py, human want labels); variant/alias per SKU identity"
+  },
+  {
+   "id": "g005",
+   "query": "Dyson V15",
+   "cand_title": "Dyson V15 Detect Absolute",
+   "cand_brand": "",
+   "platform": "wb",
+   "label": "diff",
+   "why": "01-accuracy.md §3 probe (probe_acc.py, human want labels); variant/alias per SKU identity"
+  },
+  {
+   "id": "g006",
+   "query": "PlayStation 5",
+   "cand_title": "PlayStation 5 Pro",
+   "cand_brand": "",
+   "platform": "wb",
+   "label": "diff",
+   "why": "01-accuracy.md §3 probe (probe_acc.py, human want labels); variant/alias per SKU identity"
+  },
+  {
+   "id": "g007",
+   "query": "Samsung Galaxy Tab S9",
+   "cand_title": "Samsung Galaxy Tab S9 FE",
+   "cand_brand": "",
+   "platform": "wb",
+   "label": "diff",
+   "why": "01-accuracy.md §3 probe (probe_acc.py, human want labels); variant/alias per SKU identity"
+  },
+  {
+   "id": "g008",
+   "query": "Apple AirPods Pro 2",
+   "cand_title": "Apple AirPods Pro 2 replica",
+   "cand_brand": "",
+   "platform": "wb",
+   "label": "diff",
+   "why": "01-accuracy.md §3 probe (probe_acc.py, human want labels); variant/alias per SKU identity"
+  },
+  {
+   "id": "g009",
+   "query": "Samsung Galaxy S24 Ultra 256GB",
+   "cand_title": "Смартфон Samsung Галакси S24 Ультра 256 ГБ",
+   "cand_brand": "",
+   "platform": "wb",
+   "label": "same",
+   "why": "01-accuracy.md §3 probe (probe_acc.py, human want labels); variant/alias per SKU identity"
+  },
+  {
+   "id": "g010",
+   "query": "Nike Air Max 270",
+   "cand_title": "Кроссовки Nike Air Max 270",
+   "cand_brand": "",
+   "platform": "wb",
+   "label": "same",
+   "why": "01-accuracy.md §3 probe (probe_acc.py, human want labels); variant/alias per SKU identity"
+  },
+  {
+   "id": "g011",
+   "query": "Apple Watch Series 9 45 мм",
+   "cand_title": "Apple Watch Series 9 45mm GPS",
+   "cand_brand": "",
+   "platform": "wb",
+   "label": "same",
+   "why": "01-accuracy.md §3 probe (probe_acc.py, human want labels); variant/alias per SKU identity"
+  },
+  {
+   "id": "g012",
+   "query": "Dell XPS 13 9310",
+   "cand_title": "XPS 13 9310 ноутбук 13.3",
+   "cand_brand": "",
+   "platform": "wb",
+   "label": "same",
+   "why": "01-accuracy.md §3 probe (probe_acc.py, human want labels); variant/alias per SKU identity"
+  },
+  {
+   "id": "g013",
+   "query": "Часы Лакоста Polo",
+   "cand_title": "Lacoste Polo наручные часы",
+   "cand_brand": "",
+   "platform": "wb",
+   "label": "same",
+   "why": "01-accuracy.md §3 probe (probe_acc.py, human want labels); variant/alias per SKU identity"
+  },
+  {
+   "id": "g014",
+   "query": "JBL Tune 510BT",
+   "cand_title": "Беспроводные наушники JBL Tune 510BT",
+   "cand_brand": "",
+   "platform": "wb",
+   "label": "same",
+   "why": "01-accuracy.md §3 probe (probe_acc.py, human want labels); variant/alias per SKU identity"
+  },
+  {
+   "id": "g015",
+   "query": "iPhone 15 Pro Max 256GB",
+   "cand_title": "iPhone 15 Pro Max 512GB",
+   "cand_brand": "",
+   "platform": "wb",
+   "label": "diff",
+   "why": "01-accuracy.md §3 probe (probe_acc.py, human want labels); variant/alias per SKU identity"
+  },
+  {
+   "id": "g016",
+   "query": "Xiaomi Redmi Note 13",
+   "cand_title": "Xiaomi Redmi Note 13 Pro",
+   "cand_brand": "",
+   "platform": "wb",
+   "label": "diff",
+   "why": "01-accuracy.md §3 probe (probe_acc.py, human want labels); variant/alias per SKU identity"
+  },
+  {
+   "id": "g017",
+   "query": "LG 43NU800B6LC",
+   "cand_title": "LG 43NU800B6LC.71",
+   "cand_brand": "",
+   "platform": "wb",
+   "label": "same",
+   "why": "01-accuracy.md §3 probe (probe_acc.py, human want labels); variant/alias per SKU identity"
+  },
+  {
+   "id": "g018",
+   "query": "Samsung Galaxy A15 4/128",
+   "cand_title": "Samsung Galaxy A15 6/128",
+   "cand_brand": "",
+   "platform": "wb",
+   "label": "diff",
+   "why": "01-accuracy.md §3 probe (probe_acc.py, human want labels); variant/alias per SKU identity"
+  },
+  {
+   "id": "g019",
+   "query": "Телевизор LG 55OLED85",
+   "cand_title": "LG 55OLED85LA",
+   "cand_brand": "",
+   "platform": "wb",
+   "label": "same",
+   "why": "01-accuracy.md §3 probe (probe_acc.py, human want labels); variant/alias per SKU identity"
+  },
+  {
+   "id": "g020",
+   "query": "Apple MacBook Air 13 M2 256GB",
+   "cand_title": "MacBook Air 13 M2 256GB",
+   "cand_brand": "",
+   "platform": "wb",
+   "label": "same",
+   "why": "01-accuracy.md §3 probe (probe_acc.py, human want labels); variant/alias per SKU identity"
+  },
+  {
+   "id": "g021",
+   "query": "Xiaomi TV S Pro Mini LED 55",
+   "cand_title": "Xiaomi TV S Pro 55",
+   "cand_brand": "",
+   "platform": "wb",
+   "label": "diff",
+   "why": "01-accuracy.md §3 probe (probe_acc.py, human want labels); variant/alias per SKU identity"
+  },
+  {
+   "id": "g022",
+   "query": "Dior Sauvage EDT 100 мл",
+   "cand_title": "Dior Sauvage EDP 100 мл",
+   "cand_brand": "",
+   "platform": "wb",
+   "label": "diff",
+   "why": "01-accuracy.md §3 probe (probe_acc.py, human want labels); variant/alias per SKU identity"
+  },
+  {
+   "id": "g023",
+   "query": "ssd 1tb nvme",
+   "cand_title": "SSD 960GB NVMe",
+   "cand_brand": "",
+   "platform": "wb",
+   "label": "diff",
+   "why": "01-accuracy.md §3 probe (probe_acc.py, human want labels); explicit attribute conflict",
+   "qc_expect": true
+  },
+  {
+   "id": "g024",
+   "query": "ssd 1tb nvme",
+   "cand_title": "SSD 500GB NVMe",
+   "cand_brand": "",
+   "platform": "wb",
+   "label": "diff",
+   "why": "01-accuracy.md §3 probe (probe_acc.py, human want labels); explicit attribute conflict",
+   "qc_expect": true
+  },
+  {
+   "id": "g025",
+   "query": "кроссовки мужские 44",
+   "cand_title": "Кроссовки женские 44",
+   "cand_brand": "",
+   "platform": "wb",
+   "label": "diff",
+   "why": "01-accuracy.md §3 probe (probe_acc.py, human want labels); explicit attribute conflict",
+   "qc_expect": true
+  },
+  {
+   "id": "g026",
+   "query": "телевизор 55 4k",
+   "cand_title": "Телевизор 50 4K",
+   "cand_brand": "",
+   "platform": "wb",
+   "label": "diff",
+   "why": "01-accuracy.md §3 probe (probe_acc.py, human want labels); explicit attribute conflict",
+   "qc_expect": true
+  },
+  {
+   "id": "g027",
+   "query": "оперативная память ddr5 64gb",
+   "cand_title": "GUDGA DDR4 2x32GB",
+   "cand_brand": "",
+   "platform": "wb",
+   "label": "diff",
+   "why": "01-accuracy.md §3 probe (probe_acc.py, human want labels); explicit attribute conflict",
+   "qc_expect": true
+  },
+  {
+   "id": "g028",
+   "query": "ноутбук 16gb 512ssd",
+   "cand_title": "Ноутбук 16GB 1TB SSD",
+   "cand_brand": "",
+   "platform": "wb",
+   "label": "diff",
+   "why": "01-accuracy.md §3 probe (probe_acc.py, human want labels); explicit attribute conflict",
+   "qc_expect": true
+  },
+  {
+   "id": "g029",
+   "query": "iPhone 15 Pro Max",
+   "cand_title": "Чехол для iPhone 15 Pro Max",
+   "cand_brand": "",
+   "platform": "wb",
+   "label": "accessory",
+   "why": "01-accuracy.md §3 probe (probe_acc.py, human want labels); accessory-for-device is not the device"
+  },
+  {
+   "id": "g030",
+   "query": "iPhone 15",
+   "cand_title": "Защитное стекло для iPhone 15",
+   "cand_brand": "",
+   "platform": "wb",
+   "label": "accessory",
+   "why": "01-accuracy.md §3 probe (probe_acc.py, human want labels); accessory-for-device is not the device"
+  },
+  {
+   "id": "g031",
+   "query": "Samsung Galaxy A54",
+   "cand_title": "Пленка Hydrogel Galaxy A54",
+   "cand_brand": "",
+   "platform": "wb",
+   "label": "accessory",
+   "why": "01-accuracy.md §3 probe (probe_acc.py, human want labels); film without «для» is still an accessory (01-accuracy §4.4 #12)"
+  },
+  {
+   "id": "g032",
+   "query": "iPhone 15",
+   "cand_title": "Пленка Hydrogel для iPhone 15",
+   "cand_brand": "",
+   "platform": "wb",
+   "label": "accessory",
+   "why": "required case (task spec); accessory-for-device"
+  },
+  {
+   "id": "g033",
+   "query": "Samsung Jet 85S",
+   "cand_title": "Аккумулятор для пылесоса Samsung",
+   "cand_brand": "",
+   "platform": "wb",
+   "label": "accessory",
+   "why": "01-accuracy.md §3 probe (probe_acc.py, human want labels); battery is an accessory for the vacuum"
+  },
+  {
+   "id": "g034",
+   "query": "Versace Eros EDT 100 мл",
+   "cand_title": "Духи по мотивам Versace Eros",
+   "cand_brand": "",
+   "platform": "wb",
+   "label": "diff",
+   "why": "01-accuracy.md §3 probe (probe_acc.py, human want labels); replica is a different product"
+  },
+  {
+   "id": "g035",
+   "query": "Rolex Submariner",
+   "cand_title": "Часы реплика Rolex",
+   "cand_brand": "",
+   "platform": "wb",
+   "label": "diff",
+   "why": "01-accuracy.md §3 probe (probe_acc.py, human want labels); replica is a different product"
+  },
+  {
+   "id": "g036",
+   "query": "Apple AirPods Pro 2",
+   "cand_title": "Реплика AirPods Pro 2",
+   "cand_brand": "",
+   "platform": "wb",
+   "label": "diff",
+   "why": "01-accuracy.md §3 probe (probe_acc.py, human want labels); replica is a different product"
+  },
+  {
+   "id": "g037",
+   "query": "43\" Телевизор DLED 43NU800B6LC, 4K UHD Smart TV",
+   "cand_title": "LG Телевизор 43NU800B6LC 43″ 4K UHD",
+   "cand_brand": "",
+   "platform": "wb",
+   "label": "same",
+   "why": "waved_selftest.py acceptance case (owner 25.12) win3: identical model code, brand missing on one side"
+  },
+  {
+   "id": "g038",
+   "query": "Жилет Patagonia утеплённый,черный",
+   "cand_title": "Жилет Patagonia",
+   "cand_brand": "",
+   "platform": "wb",
+   "label": "same",
+   "why": "waved_selftest.py acceptance case (owner 25.12) win4: generic target without modifiers"
+  },
+  {
+   "id": "g039",
+   "query": "Куртка The North Face зимняя двухсторонняя",
+   "cand_title": "Пуховик The North Face Мука",
+   "cand_brand": "",
+   "platform": "wb",
+   "label": "diff",
+   "why": "waved_selftest.py acceptance case (owner 25.12) win4-fix FP case"
+  },
+  {
+   "id": "g040",
+   "query": "Крем для лица Olay сияющая и ухоженная кожа, ниацинамид, вит…",
+   "cand_title": "Olay ночной крем regenerist retinol24",
+   "cand_brand": "",
+   "platform": "wb",
+   "label": "diff",
+   "why": "waved_selftest.py acceptance case (owner 25.12) win4-fix FP case: different line"
+  },
+  {
+   "id": "g041",
+   "query": "Samba Og Детские Повседневные Кроссовки",
+   "cand_title": "Кроссовки SAMBA OG B75807",
+   "cand_brand": "",
+   "platform": "wb",
+   "label": "diff",
+   "why": "waved_selftest.py acceptance case (owner 25.12) win4-fix FP case"
+  },
+  {
+   "id": "g042",
+   "query": "Soft Крем для лица, рук и тела Интенсивный увлажняющий, 200м…",
+   "cand_title": "Nivea Soft Увлажняющий крем 200 мл",
+   "cand_brand": "",
+   "platform": "wb",
+   "label": "same",
+   "why": "waved_selftest.py acceptance case (owner 25.12) win4-fix: honest pair preserved"
+  },
+  {
+   "id": "g043",
+   "query": "Умный чайник Smart Electric Kettle 2 EU",
+   "cand_title": "Чайник электрический Xiaomi Mi Electric Kettle 2",
+   "cand_brand": "",
+   "platform": "wb",
+   "label": "same",
+   "why": "waved_selftest.py acceptance case (owner 25.12) win4-fix: honest pair preserved"
+  },
+  {
+   "id": "g044",
+   "query": "Эспрессо кофемашина Magnifica S ECAM 22.110.B",
+   "cand_title": "Кофемашина автоматическая DeLonghi ECAM 22.110.B",
+   "cand_brand": "",
+   "platform": "wb",
+   "label": "same",
+   "why": "waved_selftest.py acceptance case (owner 25.12) win4-fix: identical model code ECAM 22.110.B"
+  },
+  {
+   "id": "g045",
+   "query": "Кроссовки детские New Balance 530",
+   "cand_title": "Кроссовки New Balance 530",
+   "cand_brand": "",
+   "platform": "wb",
+   "label": "same",
+   "why": "waved_selftest.py acceptance case (owner 25.12) win4-fix: kids vs generic accepted"
+  },
+  {
+   "id": "g046",
+   "query": "Кроссовки Nike детские",
+   "cand_title": "Кроссовки Nike взрослые",
+   "cand_brand": "",
+   "platform": "wb",
+   "label": "diff",
+   "why": "waved_selftest.py acceptance case (owner 25.12) agefix: kids vs adults is a different SKU"
+  },
+  {
+   "id": "g047",
+   "query": "телефон",
+   "cand_title": "Держатель для телефона автомобильный в машину CRONER на присоске на стекло на панель",
+   "cand_brand": "",
+   "platform": "wb",
+   "label": "accessory",
+   "why": "eval/golden_corpus.json human label kind_expected=accessory; candidate is accessory, query is device"
+  },
+  {
+   "id": "g048",
+   "query": "смартфон",
+   "cand_title": "Быстрое зарядное устройство COMMO Core Plus 67W с двумя выдвижными кабелями USB-C, серо-зелёный, Яндекс Фабрика",
+   "cand_brand": "",
+   "platform": "wb",
+   "label": "accessory",
+   "why": "eval/golden_corpus.json human label kind_expected=accessory; candidate is accessory, query is device"
+  },
+  {
+   "id": "g049",
+   "query": "iPhone 16 Pro",
+   "cand_title": "Защитное стекло противоударное на iPhone 16 Pro / 17",
+   "cand_brand": "",
+   "platform": "wb",
+   "label": "accessory",
+   "why": "eval/golden_corpus.json human label kind_expected=accessory; candidate is accessory, query is device"
+  },
+  {
+   "id": "g050",
+   "query": "Apple iPhone 15 Pro",
+   "cand_title": "Защитный чехол COMMO Shield для Apple iPhone (Айфон) 15 Pro, с магнитным кольцом MagSafe, Clear (прозрачный), Яндекс Фабрика",
+   "cand_brand": "",
+   "platform": "wb",
+   "label": "accessory",
+   "why": "eval/golden_corpus.json human label kind_expected=accessory; candidate is accessory, query is device"
+  },
+  {
+   "id": "g051",
+   "query": "часы RL300",
+   "cand_title": "Ремешок для часов RL300 коричневый 22мм (натуральная кожа, застежка-бабочка)",
+   "cand_brand": "",
+   "platform": "wb",
+   "label": "accessory",
+   "why": "eval/golden_corpus.json human label kind_expected=accessory; candidate is accessory, query is device"
+  },
+  {
+   "id": "g052",
+   "query": "iPhone",
+   "cand_title": "Магнитная беспроводная зарядка для iPhone. MagSafe 3",
+   "cand_brand": "",
+   "platform": "wb",
+   "label": "accessory",
+   "why": "eval/golden_corpus.json human label kind_expected=accessory; candidate is accessory, query is device"
+  },
+  {
+   "id": "g053",
+   "query": "iPhone 15",
+   "cand_title": "Зарядка type-c быстрая для андроид IPhone 15 16 17 18 Pro",
+   "cand_brand": "",
+   "platform": "wb",
+   "label": "accessory",
+   "why": "eval/golden_corpus.json human label kind_expected=accessory; candidate is accessory, query is device"
+  },
+  {
+   "id": "g054",
+   "query": "Samsung Galaxy A27",
+   "cand_title": "защитное стекло на samsung galaxy a27",
+   "cand_brand": "",
+   "platform": "wb",
+   "label": "accessory",
+   "why": "eval/golden_corpus.json human label kind_expected=accessory; candidate is accessory, query is device"
+  },
+  {
+   "id": "g055",
+   "query": "фотоаппарат",
+   "cand_title": "Сумка для фотоаппарата компактная с перегородкой",
+   "cand_brand": "",
+   "platform": "wb",
+   "label": "accessory",
+   "why": "eval/golden_corpus.json human label kind_expected=accessory; candidate is accessory, query is device"
+  },
+  {
+   "id": "g056",
+   "query": "Xiaomi Redmi 10",
+   "cand_title": "Чехол на Xiaomi Redmi 10 книжка",
+   "cand_brand": "",
+   "platform": "wb",
+   "label": "accessory",
+   "why": "eval/golden_corpus.json human label kind_expected=accessory; candidate is accessory, query is device"
+  },
+  {
+   "id": "g057",
+   "query": "смарт часы",
+   "cand_title": "Ремешок силиконовый для смарт часов 20 мм",
+   "cand_brand": "",
+   "platform": "wb",
+   "label": "accessory",
+   "why": "eval/golden_corpus.json human label kind_expected=accessory; candidate is accessory, query is device"
+  },
+  {
+   "id": "g058",
+   "query": "iPhone",
+   "cand_title": "Беспроводная зарядка Qi для iPhone и Android до 20 Вт",
+   "cand_brand": "",
+   "platform": "wb",
+   "label": "accessory",
+   "why": "eval/golden_corpus.json human label kind_expected=accessory; candidate is accessory, query is device"
+  },
+  {
+   "id": "g059",
+   "query": "телефон",
+   "cand_title": "Магнитный держатель для телефона в машину",
+   "cand_brand": "",
+   "platform": "wb",
+   "label": "accessory",
+   "why": "eval/golden_corpus.json human label kind_expected=accessory; candidate is accessory, query is device"
+  },
+  {
+   "id": "g060",
+   "query": "аккумулятор автомобиля",
+   "cand_title": "Умное зарядное устройство для аккумуляторов автомобиля, мотоцикла, 12В 6А, автоматическое импульсное",
+   "cand_brand": "",
+   "platform": "wb",
+   "label": "accessory",
+   "why": "eval/golden_corpus.json human label kind_expected=accessory; candidate is accessory, query is device"
+  },
+  {
+   "id": "g061",
+   "query": "Samsung Galaxy S25 FE",
+   "cand_title": "Защитное стекло Samsung Galaxy A57/S25 FE, автоматическая установка",
+   "cand_brand": "",
+   "platform": "wb",
+   "label": "accessory",
+   "why": "eval/golden_corpus.json human label kind_expected=accessory; candidate is accessory, query is device"
+  },
+  {
+   "id": "g062",
+   "query": "смартфон",
+   "cand_title": "Экранирующий чехол Фарадея для смартфона универсальный",
+   "cand_brand": "",
+   "platform": "wb",
+   "label": "accessory",
+   "why": "eval/golden_corpus.json human label kind_expected=accessory; candidate is accessory, query is device"
+  },
+  {
+   "id": "g063",
+   "query": "Huawei Watch GT 4",
+   "cand_title": "Кожанный ремешок 18мм для Huawei watch gt 4, Galaxy Watch белый",
+   "cand_brand": "",
+   "platform": "wb",
+   "label": "accessory",
+   "why": "eval/golden_corpus.json human label kind_expected=accessory; candidate is accessory, query is device"
+  },
+  {
+   "id": "g064",
+   "query": "iPhone",
+   "cand_title": "Беспроводная зарядка Nillkin Magic Disk 3, черный",
+   "cand_brand": "",
+   "platform": "wb",
+   "label": "accessory",
+   "why": "eval/golden_corpus.json human label kind_expected=accessory; candidate is accessory, query is device"
+  },
+  {
+   "id": "g065",
+   "query": "Samsung Galaxy S24 Ultra 256GB",
+   "cand_title": "Samsung Galaxy S24 Ultra 256GB",
+   "cand_brand": "",
+   "platform": "wb",
+   "label": "same",
+   "why": "deterministic construction: identical title on both sides = same SKU"
+  },
+  {
+   "id": "g066",
+   "query": "Samsung Galaxy S23 FE 128GB",
+   "cand_title": "Samsung Galaxy S23 FE 128GB",
+   "cand_brand": "",
+   "platform": "ozon",
+   "label": "same",
+   "why": "deterministic construction: identical title on both sides = same SKU"
+  },
+  {
+   "id": "g067",
+   "query": "Samsung Galaxy A55 8/128",
+   "cand_title": "Samsung Galaxy A55 8/128",
+   "cand_brand": "",
+   "platform": "avito",
+   "label": "same",
+   "why": "deterministic construction: identical title on both sides = same SKU"
+  },
+  {
+   "id": "g068",
+   "query": "Apple iPhone 15 128GB",
+   "cand_title": "Apple iPhone 15 128GB",
+   "cand_brand": "",
+   "platform": "ym",
+   "label": "same",
+   "why": "deterministic construction: identical title on both sides = same SKU"
+  },
+  {
+   "id": "g069",
+   "query": "Apple iPhone 15 Pro Max 512GB",
+   "cand_title": "Apple iPhone 15 Pro Max 512GB",
+   "cand_brand": "",
+   "platform": "wb",
+   "label": "same",
+   "why": "deterministic construction: identical title on both sides = same SKU"
+  },
+  {
+   "id": "g070",
+   "query": "Apple iPhone 14 128GB",
+   "cand_title": "Apple iPhone 14 128GB",
+   "cand_brand": "",
+   "platform": "ozon",
+   "label": "same",
+   "why": "deterministic construction: identical title on both sides = same SKU"
+  },
+  {
+   "id": "g071",
+   "query": "Xiaomi Redmi Note 13 Pro 8/256",
+   "cand_title": "Xiaomi Redmi Note 13 Pro 8/256",
+   "cand_brand": "",
+   "platform": "avito",
+   "label": "same",
+   "why": "deterministic construction: identical title on both sides = same SKU"
+  },
+  {
+   "id": "g072",
+   "query": "Xiaomi Poco X6 Pro 12/512",
+   "cand_title": "Xiaomi Poco X6 Pro 12/512",
+   "cand_brand": "",
+   "platform": "ym",
+   "label": "same",
+   "why": "deterministic construction: identical title on both sides = same SKU"
+  },
+  {
+   "id": "g073",
+   "query": "Xiaomi 13T 8/256",
+   "cand_title": "Xiaomi 13T 8/256",
+   "cand_brand": "",
+   "platform": "wb",
+   "label": "same",
+   "why": "deterministic construction: identical title on both sides = same SKU"
+  },
+  {
+   "id": "g074",
+   "query": "Google Pixel 8 128GB",
+   "cand_title": "Google Pixel 8 128GB",
+   "cand_brand": "",
+   "platform": "ozon",
+   "label": "same",
+   "why": "deterministic construction: identical title on both sides = same SKU"
+  },
+  {
+   "id": "g075",
+   "query": "Apple MacBook Air 13 M2 256GB",
+   "cand_title": "Apple MacBook Air 13 M2 256GB",
+   "cand_brand": "",
+   "platform": "avito",
+   "label": "same",
+   "why": "deterministic construction: identical title on both sides = same SKU"
+  },
+  {
+   "id": "g076",
+   "query": "Apple MacBook Air 15 M3 512GB",
+   "cand_title": "Apple MacBook Air 15 M3 512GB",
+   "cand_brand": "",
+   "platform": "ym",
+   "label": "same",
+   "why": "deterministic construction: identical title on both sides = same SKU"
+  },
+  {
+   "id": "g077",
+   "query": "Apple MacBook Pro 14 M3 512GB",
+   "cand_title": "Apple MacBook Pro 14 M3 512GB",
+   "cand_brand": "",
+   "platform": "wb",
+   "label": "same",
+   "why": "deterministic construction: identical title on both sides = same SKU"
+  },
+  {
+   "id": "g078",
+   "query": "Dell XPS 13 9310 16/512",
+   "cand_title": "Dell XPS 13 9310 16/512",
+   "cand_brand": "",
+   "platform": "ozon",
+   "label": "same",
+   "why": "deterministic construction: identical title on both sides = same SKU"
+  },
+  {
+   "id": "g079",
+   "query": "Dell XPS 15 9520 16/512",
+   "cand_title": "Dell XPS 15 9520 16/512",
+   "cand_brand": "",
+   "platform": "avito",
+   "label": "same",
+   "why": "deterministic construction: identical title on both sides = same SKU"
+  },
+  {
+   "id": "g080",
+   "query": "Honor MagicBook X16 2024 16/512",
+   "cand_title": "Honor MagicBook X16 2024 16/512",
+   "cand_brand": "",
+   "platform": "ym",
+   "label": "same",
+   "why": "deterministic construction: identical title on both sides = same SKU"
+  },
+  {
+   "id": "g081",
+   "query": "ASUS ROG Strix G16 2024 16/1024",
+   "cand_title": "ASUS ROG Strix G16 2024 16/1024",
+   "cand_brand": "",
+   "platform": "wb",
+   "label": "same",
+   "why": "deterministic construction: identical title on both sides = same SKU"
+  },
+  {
+   "id": "g082",
+   "query": "Lenovo IdeaPad Pro 5 16/512",
+   "cand_title": "Lenovo IdeaPad Pro 5 16/512",
+   "cand_brand": "",
+   "platform": "ozon",
+   "label": "same",
+   "why": "deterministic construction: identical title on both sides = same SKU"
+  },
+  {
+   "id": "g083",
+   "query": "LG 55OLED85",
+   "cand_title": "LG 55OLED85",
+   "cand_brand": "",
+   "platform": "avito",
+   "label": "same",
+   "why": "deterministic construction: identical title on both sides = same SKU"
+  },
+  {
+   "id": "g084",
+   "query": "LG 65OLED85",
+   "cand_title": "LG 65OLED85",
+   "cand_brand": "",
+   "platform": "ym",
+   "label": "same",
+   "why": "deterministic construction: identical title on both sides = same SKU"
+  },
+  {
+   "id": "g085",
+   "query": "LG 55QNED82A6B",
+   "cand_title": "LG 55QNED82A6B",
+   "cand_brand": "",
+   "platform": "wb",
+   "label": "same",
+   "why": "deterministic construction: identical title on both sides = same SKU"
+  },
+  {
+   "id": "g086",
+   "query": "Samsung 55QN90C",
+   "cand_title": "Samsung 55QN90C",
+   "cand_brand": "",
+   "platform": "ozon",
+   "label": "same",
+   "why": "deterministic construction: identical title on both sides = same SKU"
+  },
+  {
+   "id": "g087",
+   "query": "Samsung 43Q60C",
+   "cand_title": "Samsung 43Q60C",
+   "cand_brand": "",
+   "platform": "avito",
+   "label": "same",
+   "why": "deterministic construction: identical title on both sides = same SKU"
+  },
+  {
+   "id": "g088",
+   "query": "TCL 55C645",
+   "cand_title": "TCL 55C645",
+   "cand_brand": "",
+   "platform": "ym",
+   "label": "same",
+   "why": "deterministic construction: identical title on both sides = same SKU"
+  },
+  {
+   "id": "g089",
+   "query": "Sony WH-1000XM5",
+   "cand_title": "Sony WH-1000XM5",
+   "cand_brand": "",
+   "platform": "wb",
+   "label": "same",
+   "why": "deterministic construction: identical title on both sides = same SKU"
+  },
+  {
+   "id": "g090",
+   "query": "Sony WF-1000XM5",
+   "cand_title": "Sony WF-1000XM5",
+   "cand_brand": "",
+   "platform": "ozon",
+   "label": "same",
+   "why": "deterministic construction: identical title on both sides = same SKU"
+  },
+  {
+   "id": "g091",
+   "query": "JBL Tune 510BT",
+   "cand_title": "JBL Tune 510BT",
+   "cand_brand": "",
+   "platform": "avito",
+   "label": "same",
+   "why": "deterministic construction: identical title on both sides = same SKU"
+  },
+  {
+   "id": "g092",
+   "query": "JBL Charge 5",
+   "cand_title": "JBL Charge 5",
+   "cand_brand": "",
+   "platform": "ym",
+   "label": "same",
+   "why": "deterministic construction: identical title on both sides = same SKU"
+  },
+  {
+   "id": "g093",
+   "query": "Apple AirPods Pro 2",
+   "cand_title": "Apple AirPods Pro 2",
+   "cand_brand": "",
+   "platform": "wb",
+   "label": "same",
+   "why": "deterministic construction: identical title on both sides = same SKU"
+  },
+  {
+   "id": "g094",
+   "query": "Apple AirPods Max",
+   "cand_title": "Apple AirPods Max",
+   "cand_brand": "",
+   "platform": "ozon",
+   "label": "same",
+   "why": "deterministic construction: identical title on both sides = same SKU"
+  },
+  {
+   "id": "g095",
+   "query": "Dyson V15 Detect",
+   "cand_title": "Dyson V15 Detect",
+   "cand_brand": "",
+   "platform": "avito",
+   "label": "same",
+   "why": "deterministic construction: identical title on both sides = same SKU"
+  },
+  {
+   "id": "g096",
+   "query": "Dyson V11 Total Clean",
+   "cand_title": "Dyson V11 Total Clean",
+   "cand_brand": "",
+   "platform": "ym",
+   "label": "same",
+   "why": "deterministic construction: identical title on both sides = same SKU"
+  },
+  {
+   "id": "g097",
+   "query": "Samsung Jet 85S",
+   "cand_title": "Samsung Jet 85S",
+   "cand_brand": "",
+   "platform": "wb",
+   "label": "same",
+   "why": "deterministic construction: identical title on both sides = same SKU"
+  },
+  {
+   "id": "g098",
+   "query": "Philips Airfryer HD9252/90",
+   "cand_title": "Philips Airfryer HD9252/90",
+   "cand_brand": "",
+   "platform": "ozon",
+   "label": "same",
+   "why": "deterministic construction: identical title on both sides = same SKU"
+  },
+  {
+   "id": "g099",
+   "query": "DeLonghi ECAM 22.110.B",
+   "cand_title": "DeLonghi ECAM 22.110.B",
+   "cand_brand": "",
+   "platform": "avito",
+   "label": "same",
+   "why": "deterministic construction: identical title on both sides = same SKU"
+  },
+  {
+   "id": "g100",
+   "query": "Xiaomi Mi Electric Kettle 2",
+   "cand_title": "Xiaomi Mi Electric Kettle 2",
+   "cand_brand": "",
+   "platform": "ym",
+   "label": "same",
+   "why": "deterministic construction: identical title on both sides = same SKU"
+  },
+  {
+   "id": "g101",
+   "query": "PlayStation 5",
+   "cand_title": "PlayStation 5",
+   "cand_brand": "",
+   "platform": "wb",
+   "label": "same",
+   "why": "deterministic construction: identical title on both sides = same SKU"
+  },
+  {
+   "id": "g102",
+   "query": "PlayStation 5 Slim",
+   "cand_title": "PlayStation 5 Slim",
+   "cand_brand": "",
+   "platform": "ozon",
+   "label": "same",
+   "why": "deterministic construction: identical title on both sides = same SKU"
+  },
+  {
+   "id": "g103",
+   "query": "Xbox Series X",
+   "cand_title": "Xbox Series X",
+   "cand_brand": "",
+   "platform": "avito",
+   "label": "same",
+   "why": "deterministic construction: identical title on both sides = same SKU"
+  },
+  {
+   "id": "g104",
+   "query": "Xbox Series S",
+   "cand_title": "Xbox Series S",
+   "cand_brand": "",
+   "platform": "ym",
+   "label": "same",
+   "why": "deterministic construction: identical title on both sides = same SKU"
+  },
+  {
+   "id": "g105",
+   "query": "Nintendo Switch OLED",
+   "cand_title": "Nintendo Switch OLED",
+   "cand_brand": "",
+   "platform": "wb",
+   "label": "same",
+   "why": "deterministic construction: identical title on both sides = same SKU"
+  },
+  {
+   "id": "g106",
+   "query": "Nintendo Switch",
+   "cand_title": "Nintendo Switch",
+   "cand_brand": "",
+   "platform": "ozon",
+   "label": "same",
+   "why": "deterministic construction: identical title on both sides = same SKU"
+  },
+  {
+   "id": "g107",
+   "query": "Apple Watch Series 9 45mm",
+   "cand_title": "Apple Watch Series 9 45mm",
+   "cand_brand": "",
+   "platform": "avito",
+   "label": "same",
+   "why": "deterministic construction: identical title on both sides = same SKU"
+  },
+  {
+   "id": "g108",
+   "query": "Apple Watch SE 44mm",
+   "cand_title": "Apple Watch SE 44mm",
+   "cand_brand": "",
+   "platform": "ym",
+   "label": "same",
+   "why": "deterministic construction: identical title on both sides = same SKU"
+  },
+  {
+   "id": "g109",
+   "query": "Samsung Galaxy Watch6 44mm",
+   "cand_title": "Samsung Galaxy Watch6 44mm",
+   "cand_brand": "",
+   "platform": "wb",
+   "label": "same",
+   "why": "deterministic construction: identical title on both sides = same SKU"
+  },
+  {
+   "id": "g110",
+   "query": "Garmin Forerunner 265",
+   "cand_title": "Garmin Forerunner 265",
+   "cand_brand": "",
+   "platform": "ozon",
+   "label": "same",
+   "why": "deterministic construction: identical title on both sides = same SKU"
+  },
+  {
+   "id": "g111",
+   "query": "Logitech MX Master 3S",
+   "cand_title": "Logitech MX Master 3S",
+   "cand_brand": "",
+   "platform": "avito",
+   "label": "same",
+   "why": "deterministic construction: identical title on both sides = same SKU"
+  },
+  {
+   "id": "g112",
+   "query": "Logitech K380",
+   "cand_title": "Logitech K380",
+   "cand_brand": "",
+   "platform": "ym",
+   "label": "same",
+   "why": "deterministic construction: identical title on both sides = same SKU"
+  },
+  {
+   "id": "g113",
+   "query": "Logitech C920",
+   "cand_title": "Logitech C920",
+   "cand_brand": "",
+   "platform": "wb",
+   "label": "same",
+   "why": "deterministic construction: identical title on both sides = same SKU"
+  },
+  {
+   "id": "g114",
+   "query": "Dell P2422H",
+   "cand_title": "Dell P2422H",
+   "cand_brand": "",
+   "platform": "ozon",
+   "label": "same",
+   "why": "deterministic construction: identical title on both sides = same SKU"
+  },
+  {
+   "id": "g115",
+   "query": "LG 27UP850",
+   "cand_title": "LG 27UP850",
+   "cand_brand": "",
+   "platform": "avito",
+   "label": "same",
+   "why": "deterministic construction: identical title on both sides = same SKU"
+  },
+  {
+   "id": "g116",
+   "query": "Samsung 970 EVO Plus 1TB",
+   "cand_title": "Samsung 970 EVO Plus 1TB",
+   "cand_brand": "",
+   "platform": "ym",
+   "label": "same",
+   "why": "deterministic construction: identical title on both sides = same SKU"
+  },
+  {
+   "id": "g117",
+   "query": "Kingston NV2 500GB",
+   "cand_title": "Kingston NV2 500GB",
+   "cand_brand": "",
+   "platform": "wb",
+   "label": "same",
+   "why": "deterministic construction: identical title on both sides = same SKU"
+  },
+  {
+   "id": "g118",
+   "query": "WD Blue 2TB",
+   "cand_title": "WD Blue 2TB",
+   "cand_brand": "",
+   "platform": "ozon",
+   "label": "same",
+   "why": "deterministic construction: identical title on both sides = same SKU"
+  },
+  {
+   "id": "g119",
+   "query": "Kingston Fury Beast 16GB DDR4",
+   "cand_title": "Kingston Fury Beast 16GB DDR4",
+   "cand_brand": "",
+   "platform": "avito",
+   "label": "same",
+   "why": "deterministic construction: identical title on both sides = same SKU"
+  },
+  {
+   "id": "g120",
+   "query": "NVIDIA GeForce RTX 4070",
+   "cand_title": "NVIDIA GeForce RTX 4070",
+   "cand_brand": "",
+   "platform": "ym",
+   "label": "same",
+   "why": "deterministic construction: identical title on both sides = same SKU"
+  },
+  {
+   "id": "g121",
+   "query": "NVIDIA GeForce RTX 4060 Ti 16GB",
+   "cand_title": "NVIDIA GeForce RTX 4060 Ti 16GB",
+   "cand_brand": "",
+   "platform": "wb",
+   "label": "same",
+   "why": "deterministic construction: identical title on both sides = same SKU"
+  },
+  {
+   "id": "g122",
+   "query": "AMD Radeon RX 7900 XTX",
+   "cand_title": "AMD Radeon RX 7900 XTX",
+   "cand_brand": "",
+   "platform": "ozon",
+   "label": "same",
+   "why": "deterministic construction: identical title on both sides = same SKU"
+  },
+  {
+   "id": "g123",
+   "query": "Nike Air Max 270",
+   "cand_title": "Nike Air Max 270",
+   "cand_brand": "",
+   "platform": "avito",
+   "label": "same",
+   "why": "deterministic construction: identical title on both sides = same SKU"
+  },
+  {
+   "id": "g124",
+   "query": "Nike Air Force 1",
+   "cand_title": "Nike Air Force 1",
+   "cand_brand": "",
+   "platform": "ym",
+   "label": "same",
+   "why": "deterministic construction: identical title on both sides = same SKU"
+  },
+  {
+   "id": "g125",
+   "query": "The North Face Nuptse 1996",
+   "cand_title": "The North Face Nuptse 1996",
+   "cand_brand": "",
+   "platform": "wb",
+   "label": "same",
+   "why": "deterministic construction: identical title on both sides = same SKU"
+  },
+  {
+   "id": "g126",
+   "query": "Apple iPad Air 11 M2 128GB",
+   "cand_title": "Apple iPad Air 11 M2 128GB",
+   "cand_brand": "",
+   "platform": "ozon",
+   "label": "same",
+   "why": "deterministic construction: identical title on both sides = same SKU"
+  },
+  {
+   "id": "g127",
+   "query": "Apple iPad Pro 11 2024",
+   "cand_title": "Apple iPad Pro 11 2024",
+   "cand_brand": "",
+   "platform": "avito",
+   "label": "same",
+   "why": "deterministic construction: identical title on both sides = same SKU"
+  },
+  {
+   "id": "g128",
+   "query": "Samsung Galaxy Tab S9 8/128",
+   "cand_title": "Samsung Galaxy Tab S9 8/128",
+   "cand_brand": "",
+   "platform": "ym",
+   "label": "same",
+   "why": "deterministic construction: identical title on both sides = same SKU"
+  },
+  {
+   "id": "g129",
+   "query": "Xiaomi Pad 6 6/128",
+   "cand_title": "Xiaomi Pad 6 6/128",
+   "cand_brand": "",
+   "platform": "wb",
+   "label": "same",
+   "why": "deterministic construction: identical title on both sides = same SKU"
+  },
+  {
+   "id": "g130",
+   "query": "Samsung Galaxy S24 Ultra",
+   "cand_title": "Самсунг Галакси S24 Ультра",
+   "cand_brand": "",
+   "platform": "ozon",
+   "label": "same",
+   "why": "deterministic construction: alias/translit = same product (01-accuracy §4.2 #7, §5 prop 4)"
+  },
+  {
+   "id": "g131",
+   "query": "Samsung Galaxy S23",
+   "cand_title": "Самсунг Галакси S23",
+   "cand_brand": "",
+   "platform": "avito",
+   "label": "same",
+   "why": "deterministic construction: alias/translit = same product (01-accuracy §4.2 #7, §5 prop 4)"
+  },
+  {
+   "id": "g132",
+   "query": "Apple AirPods Pro 2",
+   "cand_title": "Эйрпотс Про 2",
+   "cand_brand": "",
+   "platform": "ym",
+   "label": "same",
+   "why": "deterministic construction: alias/translit = same product (01-accuracy §4.2 #7, §5 prop 4)"
+  },
+  {
+   "id": "g133",
+   "query": "Honor MagicBook X16",
+   "cand_title": "Хонор MagicBook X16",
+   "cand_brand": "",
+   "platform": "wb",
+   "label": "same",
+   "why": "deterministic construction: alias/translit = same product (01-accuracy §4.2 #7, §5 prop 4)"
+  },
+  {
+   "id": "g134",
+   "query": "Apple iPhone 15",
+   "cand_title": "Айфон 15",
+   "cand_brand": "",
+   "platform": "ozon",
+   "label": "same",
+   "why": "deterministic construction: alias/translit = same product (01-accuracy §4.2 #7, §5 prop 4)"
+  },
+  {
+   "id": "g135",
+   "query": "Samsung Galaxy A55",
+   "cand_title": "Самсунг Галакси A55",
+   "cand_brand": "",
+   "platform": "avito",
+   "label": "same",
+   "why": "deterministic construction: alias/translit = same product (01-accuracy §4.2 #7, §5 prop 4)"
+  },
+  {
+   "id": "g136",
+   "query": "Xiaomi Redmi Note 13 Pro",
+   "cand_title": "Ксяоми Редми Нот 13 Про",
+   "cand_brand": "",
+   "platform": "ym",
+   "label": "same",
+   "why": "deterministic construction: alias/translit = same product (01-accuracy §4.2 #7, §5 prop 4)"
+  },
+  {
+   "id": "g137",
+   "query": "Dyson V15",
+   "cand_title": "Дайсон V15",
+   "cand_brand": "",
+   "platform": "wb",
+   "label": "same",
+   "why": "deterministic construction: alias/translit = same product (01-accuracy §4.2 #7, §5 prop 4)"
+  },
+  {
+   "id": "g138",
+   "query": "Nike Air Max 270",
+   "cand_title": "Найк Эйр Макс 270",
+   "cand_brand": "",
+   "platform": "ozon",
+   "label": "same",
+   "why": "deterministic construction: alias/translit = same product (01-accuracy §4.2 #7, §5 prop 4)"
+  },
+  {
+   "id": "g139",
+   "query": "PlayStation 5",
+   "cand_title": "Плейстейшн 5",
+   "cand_brand": "",
+   "platform": "avito",
+   "label": "same",
+   "why": "deterministic construction: alias/translit = same product (01-accuracy §4.2 #7, §5 prop 4)"
+  },
+  {
+   "id": "g140",
+   "query": "Samsung Galaxy Tab S9",
+   "cand_title": "Галакси Таб S9",
+   "cand_brand": "",
+   "platform": "ym",
+   "label": "same",
+   "why": "deterministic construction: alias/translit = same product (01-accuracy §4.2 #7, §5 prop 4)"
+  },
+  {
+   "id": "g141",
+   "query": "Apple iPad Air 11",
+   "cand_title": "Айпад Эйр 11",
+   "cand_brand": "",
+   "platform": "wb",
+   "label": "same",
+   "why": "deterministic construction: alias/translit = same product (01-accuracy §4.2 #7, §5 prop 4)"
+  },
+  {
+   "id": "g142",
+   "query": "Honor 600 Lite",
+   "cand_title": "Хонор 600 Lite",
+   "cand_brand": "",
+   "platform": "ozon",
+   "label": "same",
+   "why": "deterministic construction: alias/translit = same product (01-accuracy §4.2 #7, §5 prop 4)"
+  },
+  {
+   "id": "g143",
+   "query": "Ноутбук Honor MagicBook X16 2024",
+   "cand_title": "Ноутбук Хонор MagicBook X16 2024",
+   "cand_brand": "",
+   "platform": "avito",
+   "label": "same",
+   "why": "deterministic construction: alias/translit = same product (01-accuracy §4.2 #7, §5 prop 4)"
+  },
+  {
+   "id": "g144",
+   "query": "PlayStation 5 Slim",
+   "cand_title": "Плейстейшн 5 Slim",
+   "cand_brand": "",
+   "platform": "ym",
+   "label": "same",
+   "why": "deterministic construction: alias/translit = same product (01-accuracy §4.2 #7, §5 prop 4)"
+  },
+  {
+   "id": "g145",
+   "query": "Nintendo Switch OLED",
+   "cand_title": "Нинтендо Свитч OLED",
+   "cand_brand": "",
+   "platform": "wb",
+   "label": "same",
+   "why": "deterministic construction: alias/translit = same product (01-accuracy §4.2 #7, §5 prop 4)"
+  },
+  {
+   "id": "g146",
+   "query": "Xbox Series X",
+   "cand_title": "Икс-Бокс Series X",
+   "cand_brand": "",
+   "platform": "ozon",
+   "label": "same",
+   "why": "deterministic construction: alias/translit = same product (01-accuracy §4.2 #7, §5 prop 4)"
+  },
+  {
+   "id": "g147",
+   "query": "Apple iPad Pro 11 2024",
+   "cand_title": "Айпад Про 11 2024",
+   "cand_brand": "",
+   "platform": "avito",
+   "label": "same",
+   "why": "deterministic construction: alias/translit = same product (01-accuracy §4.2 #7, §5 prop 4)"
+  },
+  {
+   "id": "g148",
+   "query": "Apple MacBook Air 13 M2",
+   "cand_title": "Макбук Эйр 13 M2",
+   "cand_brand": "",
+   "platform": "ym",
+   "label": "same",
+   "why": "deterministic construction: alias/translit = same product (01-accuracy §4.2 #7, §5 prop 4)"
+  },
+  {
+   "id": "g149",
+   "query": "Samsung Galaxy Watch6 44mm",
+   "cand_title": "Галакси Вотч6 44 мм",
+   "cand_brand": "",
+   "platform": "wb",
+   "label": "same",
+   "why": "deterministic construction: alias/translit = same product (01-accuracy §4.2 #7, §5 prop 4)"
+  },
+  {
+   "id": "g150",
+   "query": "Apple AirPods Max",
+   "cand_title": "Эйрпотс Макс",
+   "cand_brand": "",
+   "platform": "ozon",
+   "label": "same",
+   "why": "deterministic construction: alias/translit = same product (01-accuracy §4.2 #7, §5 prop 4)"
+  },
+  {
+   "id": "g151",
+   "query": "Телевизор LG 55OLED83",
+   "cand_title": "LG 55OLED83LA",
+   "cand_brand": "",
+   "platform": "avito",
+   "label": "same",
+   "why": "deterministic construction: regional suffix on identical base code = same TV (01-accuracy §4.2 #9, §5 prop 2)"
+  },
+  {
+   "id": "g152",
+   "query": "LG 48OLED83",
+   "cand_title": "LG 48OLED83LA",
+   "cand_brand": "",
+   "platform": "ym",
+   "label": "same",
+   "why": "deterministic construction: regional suffix on identical base code = same TV (01-accuracy §4.2 #9, §5 prop 2)"
+  },
+  {
+   "id": "g153",
+   "query": "Телевизор LG 77OLED77",
+   "cand_title": "LG 77OLED77LA",
+   "cand_brand": "",
+   "platform": "wb",
+   "label": "same",
+   "why": "deterministic construction: regional suffix on identical base code = same TV (01-accuracy §4.2 #9, §5 prop 2)"
+  },
+  {
+   "id": "g154",
+   "query": "LG 55OLED85",
+   "cand_title": "LG 55OLED85 RU",
+   "cand_brand": "",
+   "platform": "ozon",
+   "label": "same",
+   "why": "deterministic construction: regional suffix on identical base code = same TV (01-accuracy §4.2 #9, §5 prop 2)"
+  },
+  {
+   "id": "g155",
+   "query": "Samsung Galaxy Tab S9",
+   "cand_title": "Планшет Galaxy Tab S9 8/128",
+   "cand_brand": "",
+   "platform": "avito",
+   "label": "same",
+   "why": "deterministic construction: brandless candidate with identical model code/name = same product (01-accuracy §4.2 #8, §5 prop 3; waved win3)"
+  },
+  {
+   "id": "g156",
+   "query": "Apple AirPods Pro 2",
+   "cand_title": "Беспроводные наушники AirPods Pro 2",
+   "cand_brand": "",
+   "platform": "ym",
+   "label": "same",
+   "why": "deterministic construction: brandless candidate with identical model code/name = same product (01-accuracy §4.2 #8, §5 prop 3; waved win3)"
+  },
+  {
+   "id": "g157",
+   "query": "JBL Tune 510BT",
+   "cand_title": "Беспроводные наушники Tune 510BT",
+   "cand_brand": "",
+   "platform": "wb",
+   "label": "same",
+   "why": "deterministic construction: brandless candidate with identical model code/name = same product (01-accuracy §4.2 #8, §5 prop 3; waved win3)"
+  },
+  {
+   "id": "g158",
+   "query": "Apple Watch Series 9 45mm",
+   "cand_title": "Умные часы Watch Series 9 45mm GPS",
+   "cand_brand": "",
+   "platform": "ozon",
+   "label": "same",
+   "why": "deterministic construction: brandless candidate with identical model code/name = same product (01-accuracy §4.2 #8, §5 prop 3; waved win3)"
+  },
+  {
+   "id": "g159",
+   "query": "Xiaomi Redmi Note 13 Pro",
+   "cand_title": "Смартфон Redmi Note 13 Pro 8/256",
+   "cand_brand": "",
+   "platform": "avito",
+   "label": "same",
+   "why": "deterministic construction: brandless candidate with identical model code/name = same product (01-accuracy §4.2 #8, §5 prop 3; waved win3)"
+  },
+  {
+   "id": "g160",
+   "query": "Dell XPS 15 9520",
+   "cand_title": "XPS 15 9520 ноутбук 15.6",
+   "cand_brand": "",
+   "platform": "ym",
+   "label": "same",
+   "why": "deterministic construction: brandless candidate with identical model code/name = same product (01-accuracy §4.2 #8, §5 prop 3; waved win3)"
+  },
+  {
+   "id": "g161",
+   "query": "LG 43NU800B6LC",
+   "cand_title": "Телевизор 43NU800B6LC 4K",
+   "cand_brand": "",
+   "platform": "wb",
+   "label": "same",
+   "why": "deterministic construction: brandless candidate with identical model code/name = same product (01-accuracy §4.2 #8, §5 prop 3; waved win3)"
+  },
+  {
+   "id": "g162",
+   "query": "Apple iPhone 15 128GB",
+   "cand_title": "Смартфон iPhone 15 128GB",
+   "cand_brand": "",
+   "platform": "ozon",
+   "label": "same",
+   "why": "deterministic construction: brandless candidate with identical model code/name = same product (01-accuracy §4.2 #8, §5 prop 3; waved win3)"
+  },
+  {
+   "id": "g163",
+   "query": "Samsung Galaxy Watch6 44mm",
+   "cand_title": "Умные часы Galaxy Watch6 44mm",
+   "cand_brand": "",
+   "platform": "avito",
+   "label": "same",
+   "why": "deterministic construction: brandless candidate with identical model code/name = same product (01-accuracy §4.2 #8, §5 prop 3; waved win3)"
+  },
+  {
+   "id": "g164",
+   "query": "Sony WH-1000XM5",
+   "cand_title": "Беспроводные наушники WH-1000XM5",
+   "cand_brand": "",
+   "platform": "ym",
+   "label": "same",
+   "why": "deterministic construction: brandless candidate with identical model code/name = same product (01-accuracy §4.2 #8, §5 prop 3; waved win3)"
+  },
+  {
+   "id": "g165",
+   "query": "Dell XPS 13 Plus 9320",
+   "cand_title": "XPS 13 Plus 9320 ноутбук 13.4",
+   "cand_brand": "",
+   "platform": "wb",
+   "label": "same",
+   "why": "deterministic construction: brandless candidate with identical model code/name = same product (01-accuracy §4.2 #8, §5 prop 3; waved win3)"
+  },
+  {
+   "id": "g166",
+   "query": "Apple AirPods Max",
+   "cand_title": "Наушники AirPods Max",
+   "cand_brand": "",
+   "platform": "ozon",
+   "label": "same",
+   "why": "deterministic construction: brandless candidate with identical model code/name = same product (01-accuracy §4.2 #8, §5 prop 3; waved win3)"
+  },
+  {
+   "id": "g167",
+   "query": "Apple iPhone 15 128GB",
+   "cand_title": "Apple iPhone 15 256GB",
+   "cand_brand": "",
+   "platform": "avito",
+   "label": "diff",
+   "why": "deterministic construction: different storage/RAM/diagonal = different SKU",
+   "qc_expect": true
+  },
+  {
+   "id": "g168",
+   "query": "Apple iPhone 15 128GB",
+   "cand_title": "Apple iPhone 15 512GB",
+   "cand_brand": "",
+   "platform": "ym",
+   "label": "diff",
+   "why": "deterministic construction: different storage/RAM/diagonal = different SKU",
+   "qc_expect": true
+  },
+  {
+   "id": "g169",
+   "query": "Apple iPhone 15 Pro 256GB",
+   "cand_title": "Apple iPhone 15 Pro 1TB",
+   "cand_brand": "",
+   "platform": "wb",
+   "label": "diff",
+   "why": "deterministic construction: different storage/RAM/diagonal = different SKU",
+   "qc_expect": true
+  },
+  {
+   "id": "g170",
+   "query": "Samsung Galaxy S24 256GB",
+   "cand_title": "Samsung Galaxy S24 512GB",
+   "cand_brand": "",
+   "platform": "ozon",
+   "label": "diff",
+   "why": "deterministic construction: different storage/RAM/diagonal = different SKU",
+   "qc_expect": true
+  },
+  {
+   "id": "g171",
+   "query": "Samsung Galaxy S24 Ultra 256GB",
+   "cand_title": "Samsung Galaxy S24 Ultra 1TB",
+   "cand_brand": "",
+   "platform": "avito",
+   "label": "diff",
+   "why": "deterministic construction: different storage/RAM/diagonal = different SKU",
+   "qc_expect": true
+  },
+  {
+   "id": "g172",
+   "query": "Samsung Galaxy S24 Ultra 512GB",
+   "cand_title": "Samsung Galaxy S24 Ultra 1TB",
+   "cand_brand": "",
+   "platform": "ym",
+   "label": "diff",
+   "why": "deterministic construction: different storage/RAM/diagonal = different SKU",
+   "qc_expect": true
+  },
+  {
+   "id": "g173",
+   "query": "Samsung Galaxy A55 8/128",
+   "cand_title": "Samsung Galaxy A55 8/256",
+   "cand_brand": "",
+   "platform": "wb",
+   "label": "diff",
+   "why": "deterministic construction: different storage/RAM/diagonal = different SKU",
+   "qc_expect": true
+  },
+  {
+   "id": "g174",
+   "query": "Samsung Galaxy A35 6/128",
+   "cand_title": "Samsung Galaxy A35 8/128",
+   "cand_brand": "",
+   "platform": "ozon",
+   "label": "diff",
+   "why": "deterministic construction: different storage/RAM/diagonal = different SKU",
+   "qc_expect": true
+  },
+  {
+   "id": "g175",
+   "query": "Samsung Galaxy A15 6/128",
+   "cand_title": "Samsung Galaxy A15 8/256",
+   "cand_brand": "",
+   "platform": "avito",
+   "label": "diff",
+   "why": "deterministic construction: different storage/RAM/diagonal = different SKU",
+   "qc_expect": true
+  },
+  {
+   "id": "g176",
+   "query": "Xiaomi Redmi Note 13 6/128",
+   "cand_title": "Xiaomi Redmi Note 13 8/256",
+   "cand_brand": "",
+   "platform": "ym",
+   "label": "diff",
+   "why": "deterministic construction: different storage/RAM/diagonal = different SKU",
+   "qc_expect": true
+  },
+  {
+   "id": "g177",
+   "query": "Xiaomi Redmi Note 13 Pro 8/128",
+   "cand_title": "Xiaomi Redmi Note 13 Pro 8/256",
+   "cand_brand": "",
+   "platform": "wb",
+   "label": "diff",
+   "why": "deterministic construction: different storage/RAM/diagonal = different SKU",
+   "qc_expect": true
+  },
+  {
+   "id": "g178",
+   "query": "Xiaomi Redmi Note 13 Pro 12/512",
+   "cand_title": "Xiaomi Redmi Note 13 Pro 8/256",
+   "cand_brand": "",
+   "platform": "ozon",
+   "label": "diff",
+   "why": "deterministic construction: different storage/RAM/diagonal = different SKU",
+   "qc_expect": true
+  },
+  {
+   "id": "g179",
+   "query": "Google Pixel 8 128GB",
+   "cand_title": "Google Pixel 8 256GB",
+   "cand_brand": "",
+   "platform": "avito",
+   "label": "diff",
+   "why": "deterministic construction: different storage/RAM/diagonal = different SKU",
+   "qc_expect": true
+  },
+  {
+   "id": "g180",
+   "query": "Apple iPhone 15 Plus 128GB",
+   "cand_title": "Apple iPhone 15 Plus 256GB",
+   "cand_brand": "",
+   "platform": "ym",
+   "label": "diff",
+   "why": "deterministic construction: different storage/RAM/diagonal = different SKU",
+   "qc_expect": true
+  },
+  {
+   "id": "g181",
+   "query": "Apple iPhone 16 128GB",
+   "cand_title": "Apple iPhone 16 256GB",
+   "cand_brand": "",
+   "platform": "wb",
+   "label": "diff",
+   "why": "deterministic construction: different storage/RAM/diagonal = different SKU",
+   "qc_expect": true
+  },
+  {
+   "id": "g182",
+   "query": "Samsung Galaxy S23 128GB",
+   "cand_title": "Samsung Galaxy S23 256GB",
+   "cand_brand": "",
+   "platform": "ozon",
+   "label": "diff",
+   "why": "deterministic construction: different storage/RAM/diagonal = different SKU",
+   "qc_expect": true
+  },
+  {
+   "id": "g183",
+   "query": "Samsung Galaxy Tab S9 8/128",
+   "cand_title": "Samsung Galaxy Tab S9 12/256",
+   "cand_brand": "",
+   "platform": "avito",
+   "label": "diff",
+   "why": "deterministic construction: different storage/RAM/diagonal = different SKU",
+   "qc_expect": true
+  },
+  {
+   "id": "g184",
+   "query": "Xiaomi Pad 6 6/128",
+   "cand_title": "Xiaomi Pad 6 8/256",
+   "cand_brand": "",
+   "platform": "ym",
+   "label": "diff",
+   "why": "deterministic construction: different storage/RAM/diagonal = different SKU",
+   "qc_expect": true
+  },
+  {
+   "id": "g185",
+   "query": "Apple iPad Air 11 128GB",
+   "cand_title": "Apple iPad Air 11 256GB",
+   "cand_brand": "",
+   "platform": "wb",
+   "label": "diff",
+   "why": "deterministic construction: different storage/RAM/diagonal = different SKU",
+   "qc_expect": true
+  },
+  {
+   "id": "g186",
+   "query": "Apple iPad Pro 11 256GB",
+   "cand_title": "Apple iPad Pro 11 512GB",
+   "cand_brand": "",
+   "platform": "ozon",
+   "label": "diff",
+   "why": "deterministic construction: different storage/RAM/diagonal = different SKU",
+   "qc_expect": true
+  },
+  {
+   "id": "g187",
+   "query": "Apple MacBook Air 13 M2 256GB",
+   "cand_title": "Apple MacBook Air 13 M2 512GB",
+   "cand_brand": "",
+   "platform": "avito",
+   "label": "diff",
+   "why": "deterministic construction: different storage/RAM/diagonal = different SKU",
+   "qc_expect": true
+  },
+  {
+   "id": "g188",
+   "query": "Apple MacBook Air 15 M3 256GB",
+   "cand_title": "Apple MacBook Air 15 M3 512GB",
+   "cand_brand": "",
+   "platform": "ym",
+   "label": "diff",
+   "why": "deterministic construction: different storage/RAM/diagonal = different SKU",
+   "qc_expect": true
+  },
+  {
+   "id": "g189",
+   "query": "Apple MacBook Pro 14 M3 512GB",
+   "cand_title": "Apple MacBook Pro 14 M3 1TB",
+   "cand_brand": "",
+   "platform": "wb",
+   "label": "diff",
+   "why": "deterministic construction: different storage/RAM/diagonal = different SKU",
+   "qc_expect": true
+  },
+  {
+   "id": "g190",
+   "query": "Dell XPS 13 9310 16/512",
+   "cand_title": "Dell XPS 13 9310 16/1024",
+   "cand_brand": "",
+   "platform": "ozon",
+   "label": "diff",
+   "why": "deterministic construction: different storage/RAM/diagonal = different SKU",
+   "qc_expect": true
+  },
+  {
+   "id": "g191",
+   "query": "Dell XPS 13 9310 8/256",
+   "cand_title": "Dell XPS 13 9310 16/512",
+   "cand_brand": "",
+   "platform": "avito",
+   "label": "diff",
+   "why": "deterministic construction: different storage/RAM/diagonal = different SKU",
+   "qc_expect": true
+  },
+  {
+   "id": "g192",
+   "query": "Honor MagicBook X16 2024 16/512",
+   "cand_title": "Honor MagicBook X16 2024 16/1024",
+   "cand_brand": "",
+   "platform": "ym",
+   "label": "diff",
+   "why": "deterministic construction: different storage/RAM/diagonal = different SKU",
+   "qc_expect": true
+  },
+  {
+   "id": "g193",
+   "query": "Honor MagicBook X16 2024 8/512",
+   "cand_title": "Honor MagicBook X16 2024 16/512",
+   "cand_brand": "",
+   "platform": "wb",
+   "label": "diff",
+   "why": "deterministic construction: different storage/RAM/diagonal = different SKU",
+   "qc_expect": true
+  },
+  {
+   "id": "g194",
+   "query": "Ноутбук ASUS Vivobook 16/512",
+   "cand_title": "Ноутбук ASUS Vivobook 16/1024",
+   "cand_brand": "",
+   "platform": "ozon",
+   "label": "diff",
+   "why": "deterministic construction: different storage/RAM/diagonal = different SKU",
+   "qc_expect": true
+  },
+  {
+   "id": "g195",
+   "query": "SSD 1TB NVMe",
+   "cand_title": "SSD 2TB NVMe",
+   "cand_brand": "",
+   "platform": "avito",
+   "label": "diff",
+   "why": "deterministic construction: different storage/RAM/diagonal = different SKU",
+   "qc_expect": true
+  },
+  {
+   "id": "g196",
+   "query": "SSD 500GB NVMe",
+   "cand_title": "SSD 1TB NVMe",
+   "cand_brand": "",
+   "platform": "ym",
+   "label": "diff",
+   "why": "deterministic construction: different storage/RAM/diagonal = different SKU",
+   "qc_expect": true
+  },
+  {
+   "id": "g197",
+   "query": "SSD Samsung 970 EVO Plus 500GB",
+   "cand_title": "SSD Samsung 970 EVO Plus 1TB",
+   "cand_brand": "",
+   "platform": "wb",
+   "label": "diff",
+   "why": "deterministic construction: different storage/RAM/diagonal = different SKU",
+   "qc_expect": true
+  },
+  {
+   "id": "g198",
+   "query": "SSD Kingston NV2 250GB",
+   "cand_title": "SSD Kingston NV2 500GB",
+   "cand_brand": "",
+   "platform": "ozon",
+   "label": "diff",
+   "why": "deterministic construction: different storage/RAM/diagonal = different SKU",
+   "qc_expect": true
+  },
+  {
+   "id": "g199",
+   "query": "HDD WD Blue 1TB",
+   "cand_title": "HDD WD Blue 2TB",
+   "cand_brand": "",
+   "platform": "avito",
+   "label": "diff",
+   "why": "deterministic construction: different storage/RAM/diagonal = different SKU",
+   "qc_expect": true
+  },
+  {
+   "id": "g200",
+   "query": "ОЗУ Kingston Fury Beast 16GB",
+   "cand_title": "ОЗУ Kingston Fury Beast 32GB",
+   "cand_brand": "",
+   "platform": "ym",
+   "label": "diff",
+   "why": "deterministic construction: different storage/RAM/diagonal = different SKU",
+   "qc_expect": true
+  },
+  {
+   "id": "g201",
+   "query": "ОЗУ DDR5 16GB",
+   "cand_title": "ОЗУ DDR5 32GB",
+   "cand_brand": "",
+   "platform": "wb",
+   "label": "diff",
+   "why": "deterministic construction: different storage/RAM/diagonal = different SKU",
+   "qc_expect": true
+  },
+  {
+   "id": "g202",
+   "query": "ОЗУ DDR4 16GB 2x8",
+   "cand_title": "ОЗУ DDR4 32GB 2x16",
+   "cand_brand": "",
+   "platform": "ozon",
+   "label": "diff",
+   "why": "deterministic construction: different storage/RAM/diagonal = different SKU",
+   "qc_expect": true
+  },
+  {
+   "id": "g203",
+   "query": "NVIDIA GeForce RTX 4060 Ti 8GB",
+   "cand_title": "NVIDIA GeForce RTX 4060 Ti 16GB",
+   "cand_brand": "",
+   "platform": "avito",
+   "label": "diff",
+   "why": "deterministic construction: different storage/RAM/diagonal = different SKU",
+   "qc_expect": true
+  },
+  {
+   "id": "g204",
+   "query": "Телевизор LG 55OLED85",
+   "cand_title": "Телевизор LG 65OLED85",
+   "cand_brand": "",
+   "platform": "ym",
+   "label": "diff",
+   "why": "deterministic construction: different storage/RAM/diagonal = different SKU",
+   "qc_expect": true
+  },
+  {
+   "id": "g205",
+   "query": "Телевизор LG 55QNED82",
+   "cand_title": "Телевизор LG 65QNED82",
+   "cand_brand": "",
+   "platform": "wb",
+   "label": "diff",
+   "why": "deterministic construction: different storage/RAM/diagonal = different SKU",
+   "qc_expect": true
+  },
+  {
+   "id": "g206",
+   "query": "Телевизор Samsung 55QN90C",
+   "cand_title": "Телевизор Samsung 65QN90C",
+   "cand_brand": "",
+   "platform": "ozon",
+   "label": "diff",
+   "why": "deterministic construction: different storage/RAM/diagonal = different SKU",
+   "qc_expect": true
+  },
+  {
+   "id": "g207",
+   "query": "Телевизор TCL 55C645",
+   "cand_title": "Телевизор TCL 43C645",
+   "cand_brand": "",
+   "platform": "avito",
+   "label": "diff",
+   "why": "deterministic construction: different storage/RAM/diagonal = different SKU",
+   "qc_expect": true
+  },
+  {
+   "id": "g208",
+   "query": "Apple Watch Series 9 45mm",
+   "cand_title": "Apple Watch Series 9 41mm",
+   "cand_brand": "",
+   "platform": "ym",
+   "label": "diff",
+   "why": "deterministic construction: different storage/RAM/diagonal = different SKU"
+  },
+  {
+   "id": "g209",
+   "query": "Samsung Galaxy S23",
+   "cand_title": "Samsung Galaxy S23 FE",
+   "cand_brand": "",
+   "platform": "wb",
+   "label": "diff",
+   "why": "deterministic construction: variant modifier (+/Pro/Ultra/Max/FE/Ti/SE/generation) = different model (01-accuracy §5 prop 1)"
+  },
+  {
+   "id": "g210",
+   "query": "Samsung Galaxy S23",
+   "cand_title": "Samsung Galaxy S23+",
+   "cand_brand": "",
+   "platform": "ozon",
+   "label": "diff",
+   "why": "deterministic construction: variant modifier (+/Pro/Ultra/Max/FE/Ti/SE/generation) = different model (01-accuracy §5 prop 1)"
+  },
+  {
+   "id": "g211",
+   "query": "Samsung Galaxy S24",
+   "cand_title": "Samsung Galaxy S24 Ultra",
+   "cand_brand": "",
+   "platform": "avito",
+   "label": "diff",
+   "why": "deterministic construction: variant modifier (+/Pro/Ultra/Max/FE/Ti/SE/generation) = different model (01-accuracy §5 prop 1)"
+  },
+  {
+   "id": "g212",
+   "query": "Xiaomi Redmi Note 13",
+   "cand_title": "Xiaomi Redmi Note 13 Pro+",
+   "cand_brand": "",
+   "platform": "ym",
+   "label": "diff",
+   "why": "deterministic construction: variant modifier (+/Pro/Ultra/Max/FE/Ti/SE/generation) = different model (01-accuracy §5 prop 1)"
+  },
+  {
+   "id": "g213",
+   "query": "Xiaomi Redmi Note 13 Pro",
+   "cand_title": "Xiaomi Redmi Note 13 Pro+",
+   "cand_brand": "",
+   "platform": "wb",
+   "label": "diff",
+   "why": "deterministic construction: variant modifier (+/Pro/Ultra/Max/FE/Ti/SE/generation) = different model (01-accuracy §5 prop 1)"
+  },
+  {
+   "id": "g214",
+   "query": "NVIDIA GeForce RTX 4060",
+   "cand_title": "NVIDIA GeForce RTX 4060 Ti",
+   "cand_brand": "",
+   "platform": "ozon",
+   "label": "diff",
+   "why": "deterministic construction: variant modifier (+/Pro/Ultra/Max/FE/Ti/SE/generation) = different model (01-accuracy §5 prop 1)"
+  },
+  {
+   "id": "g215",
+   "query": "NVIDIA GeForce RTX 4070 Super",
+   "cand_title": "NVIDIA GeForce RTX 4070 Ti Super",
+   "cand_brand": "",
+   "platform": "avito",
+   "label": "diff",
+   "why": "deterministic construction: variant modifier (+/Pro/Ultra/Max/FE/Ti/SE/generation) = different model (01-accuracy §5 prop 1)"
+  },
+  {
+   "id": "g216",
+   "query": "AMD Radeon RX 7900 XT",
+   "cand_title": "AMD Radeon RX 7900 XTX",
+   "cand_brand": "",
+   "platform": "ym",
+   "label": "diff",
+   "why": "deterministic construction: variant modifier (+/Pro/Ultra/Max/FE/Ti/SE/generation) = different model (01-accuracy §5 prop 1)"
+  },
+  {
+   "id": "g217",
+   "query": "NVIDIA GeForce RTX 4080",
+   "cand_title": "NVIDIA GeForce RTX 4090",
+   "cand_brand": "",
+   "platform": "wb",
+   "label": "diff",
+   "why": "deterministic construction: variant modifier (+/Pro/Ultra/Max/FE/Ti/SE/generation) = different model (01-accuracy §5 prop 1)"
+  },
+  {
+   "id": "g218",
+   "query": "NVIDIA GeForce RTX 4070",
+   "cand_title": "NVIDIA GeForce RTX 4080",
+   "cand_brand": "",
+   "platform": "ozon",
+   "label": "diff",
+   "why": "deterministic construction: variant modifier (+/Pro/Ultra/Max/FE/Ti/SE/generation) = different model (01-accuracy §5 prop 1)"
+  },
+  {
+   "id": "g219",
+   "query": "Apple AirPods Pro 2",
+   "cand_title": "Apple AirPods 3",
+   "cand_brand": "",
+   "platform": "avito",
+   "label": "diff",
+   "why": "deterministic construction: variant modifier (+/Pro/Ultra/Max/FE/Ti/SE/generation) = different model (01-accuracy §5 prop 1)"
+  },
+  {
+   "id": "g220",
+   "query": "Apple AirPods Max",
+   "cand_title": "Apple AirPods Pro 2",
+   "cand_brand": "",
+   "platform": "ym",
+   "label": "diff",
+   "why": "deterministic construction: variant modifier (+/Pro/Ultra/Max/FE/Ti/SE/generation) = different model (01-accuracy §5 prop 1)"
+  },
+  {
+   "id": "g221",
+   "query": "Apple Watch Series 9",
+   "cand_title": "Apple Watch Series 10",
+   "cand_brand": "",
+   "platform": "wb",
+   "label": "diff",
+   "why": "deterministic construction: variant modifier (+/Pro/Ultra/Max/FE/Ti/SE/generation) = different model (01-accuracy §5 prop 1)"
+  },
+  {
+   "id": "g222",
+   "query": "Apple Watch Series 9",
+   "cand_title": "Apple Watch SE",
+   "cand_brand": "",
+   "platform": "ozon",
+   "label": "diff",
+   "why": "deterministic construction: variant modifier (+/Pro/Ultra/Max/FE/Ti/SE/generation) = different model (01-accuracy §5 prop 1)"
+  },
+  {
+   "id": "g223",
+   "query": "Apple Watch Ultra 2",
+   "cand_title": "Apple Watch Series 9",
+   "cand_brand": "",
+   "platform": "avito",
+   "label": "diff",
+   "why": "deterministic construction: variant modifier (+/Pro/Ultra/Max/FE/Ti/SE/generation) = different model (01-accuracy §5 prop 1)"
+  },
+  {
+   "id": "g224",
+   "query": "Samsung Galaxy Tab S9",
+   "cand_title": "Samsung Galaxy Tab S9 Ultra",
+   "cand_brand": "",
+   "platform": "ym",
+   "label": "diff",
+   "why": "deterministic construction: variant modifier (+/Pro/Ultra/Max/FE/Ti/SE/generation) = different model (01-accuracy §5 prop 1)"
+  },
+  {
+   "id": "g225",
+   "query": "Samsung Galaxy Tab A9",
+   "cand_title": "Samsung Galaxy Tab S9",
+   "cand_brand": "",
+   "platform": "wb",
+   "label": "diff",
+   "why": "deterministic construction: variant modifier (+/Pro/Ultra/Max/FE/Ti/SE/generation) = different model (01-accuracy §5 prop 1)"
+  },
+  {
+   "id": "g226",
+   "query": "Samsung Galaxy Watch SE",
+   "cand_title": "Samsung Galaxy Watch6",
+   "cand_brand": "",
+   "platform": "ozon",
+   "label": "diff",
+   "why": "deterministic construction: variant modifier (+/Pro/Ultra/Max/FE/Ti/SE/generation) = different model (01-accuracy §5 prop 1)"
+  },
+  {
+   "id": "g227",
+   "query": "Apple iPad Air",
+   "cand_title": "Apple iPad Pro 11",
+   "cand_brand": "",
+   "platform": "avito",
+   "label": "diff",
+   "why": "deterministic construction: variant modifier (+/Pro/Ultra/Max/FE/Ti/SE/generation) = different model (01-accuracy §5 prop 1)"
+  },
+  {
+   "id": "g228",
+   "query": "Apple iPad 10",
+   "cand_title": "Apple iPad Air 11",
+   "cand_brand": "",
+   "platform": "ym",
+   "label": "diff",
+   "why": "deterministic construction: variant modifier (+/Pro/Ultra/Max/FE/Ti/SE/generation) = different model (01-accuracy §5 prop 1)"
+  },
+  {
+   "id": "g229",
+   "query": "Dyson V15",
+   "cand_title": "Dyson V11",
+   "cand_brand": "",
+   "platform": "wb",
+   "label": "diff",
+   "why": "deterministic construction: variant modifier (+/Pro/Ultra/Max/FE/Ti/SE/generation) = different model (01-accuracy §5 prop 1)"
+  },
+  {
+   "id": "g230",
+   "query": "Dyson V15",
+   "cand_title": "Dyson V12 Detect Slim",
+   "cand_brand": "",
+   "platform": "ozon",
+   "label": "diff",
+   "why": "deterministic construction: variant modifier (+/Pro/Ultra/Max/FE/Ti/SE/generation) = different model (01-accuracy §5 prop 1)"
+  },
+  {
+   "id": "g231",
+   "query": "Dyson V15",
+   "cand_title": "Dyson V10",
+   "cand_brand": "",
+   "platform": "avito",
+   "label": "diff",
+   "why": "deterministic construction: variant modifier (+/Pro/Ultra/Max/FE/Ti/SE/generation) = different model (01-accuracy §5 prop 1)"
+  },
+  {
+   "id": "g232",
+   "query": "Samsung Jet 75",
+   "cand_title": "Samsung Jet 85",
+   "cand_brand": "",
+   "platform": "ym",
+   "label": "diff",
+   "why": "deterministic construction: variant modifier (+/Pro/Ultra/Max/FE/Ti/SE/generation) = different model (01-accuracy §5 prop 1)"
+  },
+  {
+   "id": "g233",
+   "query": "Apple MacBook Air M2",
+   "cand_title": "Apple MacBook Air M3",
+   "cand_brand": "",
+   "platform": "wb",
+   "label": "diff",
+   "why": "deterministic construction: variant modifier (+/Pro/Ultra/Max/FE/Ti/SE/generation) = different model (01-accuracy §5 prop 1)"
+  },
+  {
+   "id": "g234",
+   "query": "Apple MacBook Air 13 M2",
+   "cand_title": "Apple MacBook Air 13 M1",
+   "cand_brand": "",
+   "platform": "ozon",
+   "label": "diff",
+   "why": "deterministic construction: variant modifier (+/Pro/Ultra/Max/FE/Ti/SE/generation) = different model (01-accuracy §5 prop 1)"
+  },
+  {
+   "id": "g235",
+   "query": "Apple MacBook Pro 14 M3",
+   "cand_title": "Apple MacBook Pro 16 M3",
+   "cand_brand": "",
+   "platform": "avito",
+   "label": "diff",
+   "why": "deterministic construction: variant modifier (+/Pro/Ultra/Max/FE/Ti/SE/generation) = different model (01-accuracy §5 prop 1)"
+  },
+  {
+   "id": "g236",
+   "query": "Nintendo Switch",
+   "cand_title": "Nintendo Switch Lite",
+   "cand_brand": "",
+   "platform": "ym",
+   "label": "diff",
+   "why": "deterministic construction: variant modifier (+/Pro/Ultra/Max/FE/Ti/SE/generation) = different model (01-accuracy §5 prop 1)"
+  },
+  {
+   "id": "g237",
+   "query": "Sony WH-1000XM5",
+   "cand_title": "Sony WH-1000XM4",
+   "cand_brand": "",
+   "platform": "wb",
+   "label": "diff",
+   "why": "deterministic construction: variant modifier (+/Pro/Ultra/Max/FE/Ti/SE/generation) = different model (01-accuracy §5 prop 1)"
+  },
+  {
+   "id": "g238",
+   "query": "Sony WF-1000XM5",
+   "cand_title": "Sony WF-1000XM4",
+   "cand_brand": "",
+   "platform": "ozon",
+   "label": "diff",
+   "why": "deterministic construction: variant modifier (+/Pro/Ultra/Max/FE/Ti/SE/generation) = different model (01-accuracy §5 prop 1)"
+  },
+  {
+   "id": "g239",
+   "query": "JBL Tune 510BT",
+   "cand_title": "JBL Tune 710BT",
+   "cand_brand": "",
+   "platform": "avito",
+   "label": "diff",
+   "why": "deterministic construction: variant modifier (+/Pro/Ultra/Max/FE/Ti/SE/generation) = different model (01-accuracy §5 prop 1)"
+  },
+  {
+   "id": "g240",
+   "query": "Logitech MX Master 3",
+   "cand_title": "Logitech MX Master 3S",
+   "cand_brand": "",
+   "platform": "ym",
+   "label": "diff",
+   "why": "deterministic construction: variant modifier (+/Pro/Ultra/Max/FE/Ti/SE/generation) = different model (01-accuracy §5 prop 1)"
+  },
+  {
+   "id": "g241",
+   "query": "Apple iPhone 15",
+   "cand_title": "Apple iPhone 15 Pro",
+   "cand_brand": "",
+   "platform": "wb",
+   "label": "diff",
+   "why": "deterministic construction: variant modifier (+/Pro/Ultra/Max/FE/Ti/SE/generation) = different model (01-accuracy §5 prop 1)"
+  },
+  {
+   "id": "g242",
+   "query": "Apple iPhone 14",
+   "cand_title": "Apple iPhone 15",
+   "cand_brand": "",
+   "platform": "ozon",
+   "label": "diff",
+   "why": "deterministic construction: variant modifier (+/Pro/Ultra/Max/FE/Ti/SE/generation) = different model (01-accuracy §5 prop 1)"
+  },
+  {
+   "id": "g243",
+   "query": "Apple iPhone 16",
+   "cand_title": "Apple iPhone 16 Pro",
+   "cand_brand": "",
+   "platform": "avito",
+   "label": "diff",
+   "why": "deterministic construction: variant modifier (+/Pro/Ultra/Max/FE/Ti/SE/generation) = different model (01-accuracy §5 prop 1)"
+  },
+  {
+   "id": "g244",
+   "query": "Apple iPhone 16",
+   "cand_title": "Apple iPhone 16 Pro Max",
+   "cand_brand": "",
+   "platform": "ym",
+   "label": "diff",
+   "why": "deterministic construction: variant modifier (+/Pro/Ultra/Max/FE/Ti/SE/generation) = different model (01-accuracy §5 prop 1)"
+  },
+  {
+   "id": "g245",
+   "query": "Apple iPhone 16 Pro",
+   "cand_title": "Apple iPhone 16 Pro Max",
+   "cand_brand": "",
+   "platform": "wb",
+   "label": "diff",
+   "why": "deterministic construction: variant modifier (+/Pro/Ultra/Max/FE/Ti/SE/generation) = different model (01-accuracy §5 prop 1)"
+  },
+  {
+   "id": "g246",
+   "query": "PlayStation 5",
+   "cand_title": "PlayStation 5 Digital Edition",
+   "cand_brand": "",
+   "platform": "ozon",
+   "label": "diff",
+   "why": "deterministic construction: variant modifier (+/Pro/Ultra/Max/FE/Ti/SE/generation) = different model (01-accuracy §5 prop 1)"
+  },
+  {
+   "id": "g247",
+   "query": "Xbox Series X",
+   "cand_title": "Xbox Series S",
+   "cand_brand": "",
+   "platform": "avito",
+   "label": "diff",
+   "why": "deterministic construction: variant modifier (+/Pro/Ultra/Max/FE/Ti/SE/generation) = different model (01-accuracy §5 prop 1)"
+  },
+  {
+   "id": "g248",
+   "query": "Samsung Galaxy A15 5G",
+   "cand_title": "Samsung Galaxy A15",
+   "cand_brand": "",
+   "platform": "ym",
+   "label": "diff",
+   "why": "deterministic construction: variant modifier (+/Pro/Ultra/Max/FE/Ti/SE/generation) = different model (01-accuracy §5 prop 1)"
+  },
+  {
+   "id": "g249",
+   "query": "Apple iPhone 15",
+   "cand_title": "Samsung Galaxy S24",
+   "cand_brand": "",
+   "platform": "wb",
+   "label": "diff",
+   "why": "deterministic construction: different product category = different product"
+  },
+  {
+   "id": "g250",
+   "query": "Телевизор LG 55OLED85",
+   "cand_title": "Холодильник Bosch",
+   "cand_brand": "",
+   "platform": "ozon",
+   "label": "diff",
+   "why": "deterministic construction: different product category = different product"
+  },
+  {
+   "id": "g251",
+   "query": "Смартфон Samsung Galaxy A55",
+   "cand_title": "Ноутбук Honor MagicBook X16",
+   "cand_brand": "",
+   "platform": "avito",
+   "label": "diff",
+   "why": "deterministic construction: different product category = different product"
+  },
+  {
+   "id": "g252",
+   "query": "Кроссовки Nike Air Max 270",
+   "cand_title": "Куртка The North Face Nuptse",
+   "cand_brand": "",
+   "platform": "ym",
+   "label": "diff",
+   "why": "deterministic construction: different product category = different product"
+  },
+  {
+   "id": "g253",
+   "query": "Наушники Sony WH-1000XM5",
+   "cand_title": "Колонка JBL Charge 5",
+   "cand_brand": "",
+   "platform": "wb",
+   "label": "diff",
+   "why": "deterministic construction: different product category = different product"
+  },
+  {
+   "id": "g254",
+   "query": "Пылесос Dyson V15",
+   "cand_title": "Микроволновая печь Samsung",
+   "cand_brand": "",
+   "platform": "ozon",
+   "label": "diff",
+   "why": "deterministic construction: different product category = different product"
+  },
+  {
+   "id": "g255",
+   "query": "Кофемашина DeLonghi ECAM 22.110.B",
+   "cand_title": "Чайник Xiaomi Mi Electric Kettle 2",
+   "cand_brand": "",
+   "platform": "avito",
+   "label": "diff",
+   "why": "deterministic construction: different product category = different product"
+  },
+  {
+   "id": "g256",
+   "query": "Игровая консоль PlayStation 5",
+   "cand_title": "Ноутбук Dell XPS 13",
+   "cand_brand": "",
+   "platform": "ym",
+   "label": "diff",
+   "why": "deterministic construction: different product category = different product"
+  },
+  {
+   "id": "g257",
+   "query": "Apple Watch Series 9",
+   "cand_title": "Apple AirPods Pro 2",
+   "cand_brand": "",
+   "platform": "wb",
+   "label": "diff",
+   "why": "deterministic construction: different product category = different product"
+  },
+  {
+   "id": "g258",
+   "query": "Монитор Dell P2422H",
+   "cand_title": "Телевизор LG 55OLED85",
+   "cand_brand": "",
+   "platform": "ozon",
+   "label": "diff",
+   "why": "deterministic construction: different product category = different product"
+  },
+  {
+   "id": "g259",
+   "query": "Клавиатура Logitech K380",
+   "cand_title": "Мышь Logitech MX Master 3S",
+   "cand_brand": "",
+   "platform": "avito",
+   "label": "diff",
+   "why": "deterministic construction: different product category = different product"
+  },
+  {
+   "id": "g260",
+   "query": "Видеокарта NVIDIA GeForce RTX 4070",
+   "cand_title": "Процессор Intel Core i5-13400",
+   "cand_brand": "",
+   "platform": "ym",
+   "label": "diff",
+   "why": "deterministic construction: different product category = different product"
+  },
+  {
+   "id": "g261",
+   "query": "Холодильник Bosch",
+   "cand_title": "Стиральная машина Bosch",
+   "cand_brand": "",
+   "platform": "wb",
+   "label": "diff",
+   "why": "deterministic construction: different product category = different product"
+  },
+  {
+   "id": "g262",
+   "query": "Пылесос Samsung Jet 85S",
+   "cand_title": "Телевизор Samsung 55QN90C",
+   "cand_brand": "",
+   "platform": "ozon",
+   "label": "diff",
+   "why": "deterministic construction: different product category = different product"
+  },
+  {
+   "id": "g263",
+   "query": "Apple iPad Air 11",
+   "cand_title": "Apple MacBook Air 13",
+   "cand_brand": "",
+   "platform": "avito",
+   "label": "diff",
+   "why": "deterministic construction: different product category = different product"
+  },
+  {
+   "id": "g264",
+   "query": "Nintendo Switch OLED",
+   "cand_title": "PlayStation 5",
+   "cand_brand": "",
+   "platform": "ym",
+   "label": "diff",
+   "why": "deterministic construction: different product category = different product"
+  },
+  {
+   "id": "g265",
+   "query": "Электронная книга Kindle Paperwhite",
+   "cand_title": "Планшет Samsung Galaxy Tab S9",
+   "cand_brand": "",
+   "platform": "wb",
+   "label": "diff",
+   "why": "deterministic construction: different product category = different product"
+  },
+  {
+   "id": "g266",
+   "query": "Apple iPhone 15",
+   "cand_title": "Пылесос Dyson V15",
+   "cand_brand": "",
+   "platform": "ozon",
+   "label": "diff",
+   "why": "deterministic construction: different product category = different product"
+  },
+  {
+   "id": "g267",
+   "query": "Ноутбук Dell XPS 13 9310",
+   "cand_title": "Телевизор LG 55OLED85",
+   "cand_brand": "",
+   "platform": "avito",
+   "label": "diff",
+   "why": "deterministic construction: different product category = different product"
+  },
+  {
+   "id": "g268",
+   "query": "Наушники Sony WH-1000XM5",
+   "cand_title": "Apple Watch Series 9",
+   "cand_brand": "",
+   "platform": "ym",
+   "label": "diff",
+   "why": "deterministic construction: different product category = different product"
+  },
+  {
+   "id": "g269",
+   "query": "Игровая консоль PlayStation 5",
+   "cand_title": "Видеокарта RTX 4070",
+   "cand_brand": "",
+   "platform": "wb",
+   "label": "diff",
+   "why": "deterministic construction: different product category = different product"
+  },
+  {
+   "id": "g270",
+   "query": "Кофемашина DeLonghi ECAM 22.110.B",
+   "cand_title": "Микроволновая печь Samsung",
+   "cand_brand": "",
+   "platform": "ozon",
+   "label": "diff",
+   "why": "deterministic construction: different product category = different product"
+  },
+  {
+   "id": "g271",
+   "query": "Холодильник Bosch",
+   "cand_title": "Пылесос Samsung Jet 85S",
+   "cand_brand": "",
+   "platform": "avito",
+   "label": "diff",
+   "why": "deterministic construction: different product category = different product"
+  },
+  {
+   "id": "g272",
+   "query": "Планшет Apple iPad Air 11",
+   "cand_title": "Электронная книга Kindle Paperwhite",
+   "cand_brand": "",
+   "platform": "ym",
+   "label": "diff",
+   "why": "deterministic construction: different product category = different product"
+  },
+  {
+   "id": "g273",
+   "query": "Смартфон Xiaomi Redmi Note 13 Pro",
+   "cand_title": "Монитор LG 27UP850",
+   "cand_brand": "",
+   "platform": "wb",
+   "label": "diff",
+   "why": "deterministic construction: different product category = different product"
+  },
+  {
+   "id": "g274",
+   "query": "Кроссовки Nike Air Force 1",
+   "cand_title": "Рюкзак The North Face",
+   "cand_brand": "",
+   "platform": "ozon",
+   "label": "diff",
+   "why": "deterministic construction: different product category = different product"
+  },
+  {
+   "id": "g275",
+   "query": "Видеокарта RTX 4070",
+   "cand_title": "ОЗУ DDR5 32GB",
+   "cand_brand": "",
+   "platform": "avito",
+   "label": "diff",
+   "why": "deterministic construction: different product category = different product"
+  },
+  {
+   "id": "g276",
+   "query": "Samsung Galaxy S24",
+   "cand_title": "Защитное стекло для Samsung Galaxy S24",
+   "cand_brand": "",
+   "platform": "ym",
+   "label": "accessory",
+   "why": "deterministic construction: accessory for a device is not the device"
+  },
+  {
+   "id": "g277",
+   "query": "Samsung Galaxy S24",
+   "cand_title": "Чехол для Samsung Galaxy S24",
+   "cand_brand": "",
+   "platform": "wb",
+   "label": "accessory",
+   "why": "deterministic construction: accessory for a device is not the device"
+  },
+  {
+   "id": "g278",
+   "query": "Apple Watch Series 9 45mm",
+   "cand_title": "Ремешок для Apple Watch 45 мм",
+   "cand_brand": "",
+   "platform": "ozon",
+   "label": "accessory",
+   "why": "deterministic construction: accessory for a device is not the device"
+  },
+  {
+   "id": "g279",
+   "query": "Dyson V15",
+   "cand_title": "Аккумулятор для пылесоса Dyson V15",
+   "cand_brand": "",
+   "platform": "avito",
+   "label": "accessory",
+   "why": "deterministic construction: accessory for a device is not the device"
+  },
+  {
+   "id": "g280",
+   "query": "Dyson V15",
+   "cand_title": "Фильтр для пылесоса Dyson V15",
+   "cand_brand": "",
+   "platform": "ym",
+   "label": "accessory",
+   "why": "deterministic construction: accessory for a device is not the device"
+  },
+  {
+   "id": "g281",
+   "query": "PlayStation 5",
+   "cand_title": "Джойстик DualSense для PlayStation 5",
+   "cand_brand": "",
+   "platform": "wb",
+   "label": "accessory",
+   "why": "deterministic construction: accessory for a device is not the device"
+  },
+  {
+   "id": "g282",
+   "query": "PlayStation 5",
+   "cand_title": "Подставка для PlayStation 5 с зарядкой",
+   "cand_brand": "",
+   "platform": "ozon",
+   "label": "accessory",
+   "why": "deterministic construction: accessory for a device is not the device"
+  },
+  {
+   "id": "g283",
+   "query": "Ноутбук Dell XPS 13 9310",
+   "cand_title": "Сумка для ноутбука 13.3",
+   "cand_brand": "",
+   "platform": "avito",
+   "label": "accessory",
+   "why": "deterministic construction: accessory for a device is not the device"
+  },
+  {
+   "id": "g284",
+   "query": "Ноутбук Dell XPS 13 9310",
+   "cand_title": "Подставка для ноутбука алюминиевая",
+   "cand_brand": "",
+   "platform": "ym",
+   "label": "accessory",
+   "why": "deterministic construction: accessory for a device is not the device"
+  },
+  {
+   "id": "g285",
+   "query": "Apple iPhone 15",
+   "cand_title": "Карта памяти microSD 128GB",
+   "cand_brand": "",
+   "platform": "wb",
+   "label": "accessory",
+   "why": "deterministic construction: accessory for a device is not the device"
+  },
+  {
+   "id": "g286",
+   "query": "Samsung Galaxy Tab S9",
+   "cand_title": "Стилус для Samsung Galaxy Tab S9",
+   "cand_brand": "",
+   "platform": "ozon",
+   "label": "accessory",
+   "why": "deterministic construction: accessory for a device is not the device"
+  },
+  {
+   "id": "g287",
+   "query": "Apple AirPods Pro 2",
+   "cand_title": "Чехол для AirPods Pro 2",
+   "cand_brand": "",
+   "platform": "avito",
+   "label": "accessory",
+   "why": "deterministic construction: accessory for a device is not the device"
+  },
+  {
+   "id": "g288",
+   "query": "Телевизор LG 55OLED85",
+   "cand_title": "Кронштейн для телевизора 43-55",
+   "cand_brand": "",
+   "platform": "ym",
+   "label": "accessory",
+   "why": "deterministic construction: accessory for a device is not the device"
+  },
+  {
+   "id": "g289",
+   "query": "Apple iPhone 15",
+   "cand_title": "Чехол-книжка для iPhone 15 с подставкой",
+   "cand_brand": "",
+   "platform": "wb",
+   "label": "accessory",
+   "why": "deterministic construction: accessory for a device is not the device"
+  },
+  {
+   "id": "g290",
+   "query": "Игровая консоль PlayStation 5",
+   "cand_title": "Гарнитура для PlayStation 5",
+   "cand_brand": "",
+   "platform": "ozon",
+   "label": "accessory",
+   "why": "deterministic construction: accessory for a device is not the device"
+  },
+  {
+   "id": "g291",
+   "query": "Samsung Galaxy A55",
+   "cand_title": "Чехол для Samsung Galaxy A55",
+   "cand_brand": "",
+   "platform": "avito",
+   "label": "accessory",
+   "why": "deterministic construction: accessory for a device is not the device"
+  },
+  {
+   "id": "g292",
+   "query": "Apple iPad Air 11",
+   "cand_title": "Чехол для iPad Air 11",
+   "cand_brand": "",
+   "platform": "ym",
+   "label": "accessory",
+   "why": "deterministic construction: accessory for a device is not the device"
+  },
+  {
+   "id": "g293",
+   "query": "Apple iPhone 15",
+   "cand_title": "Защитная плёнка для iPhone 15",
+   "cand_brand": "",
+   "platform": "wb",
+   "label": "accessory",
+   "why": "deterministic construction: accessory for a device is not the device"
+  },
+  {
+   "id": "g294",
+   "query": "Dyson V15",
+   "cand_title": "Насадка для пылесоса Dyson V15",
+   "cand_brand": "",
+   "platform": "ozon",
+   "label": "accessory",
+   "why": "deterministic construction: accessory for a device is not the device"
+  },
+  {
+   "id": "g295",
+   "query": "PlayStation 5",
+   "cand_title": "Охлаждающая подставка для PlayStation 5",
+   "cand_brand": "",
+   "platform": "avito",
+   "label": "accessory",
+   "why": "deterministic construction: accessory for a device is not the device"
+  },
+  {
+   "id": "g296",
+   "query": "Ноутбук ASUS Vivobook 15",
+   "cand_title": "Рюкзак для ноутбука 15.6",
+   "cand_brand": "",
+   "platform": "ym",
+   "label": "accessory",
+   "why": "deterministic construction: accessory for a device is not the device"
+  },
+  {
+   "id": "g297",
+   "query": "Apple Watch Series 9 45mm",
+   "cand_title": "Защитное стекло для Apple Watch 45 мм",
+   "cand_brand": "",
+   "platform": "wb",
+   "label": "accessory",
+   "why": "deterministic construction: accessory for a device is not the device"
+  },
+  {
+   "id": "g298",
+   "query": "Nintendo Switch OLED",
+   "cand_title": "Чехол для Nintendo Switch OLED",
+   "cand_brand": "",
+   "platform": "ozon",
+   "label": "accessory",
+   "why": "deterministic construction: accessory for a device is not the device"
+  },
+  {
+   "id": "g299",
+   "query": "Rolex Submariner",
+   "cand_title": "Часы реплика Rolex Submariner",
+   "cand_brand": "",
+   "platform": "avito",
+   "label": "diff",
+   "why": "deterministic construction: replica/по мотивам = different product (01-accuracy §4.4)"
+  },
+  {
+   "id": "g300",
+   "query": "The North Face Nuptse 1996",
+   "cand_title": "Куртка по мотивам The North Face Nuptse",
+   "cand_brand": "",
+   "platform": "ym",
+   "label": "diff",
+   "why": "deterministic construction: replica/по мотивам = different product (01-accuracy §4.4)"
+  },
+  {
+   "id": "g301",
+   "query": "Apple Watch Series 9",
+   "cand_title": "Часы реплика Apple Watch",
+   "cand_brand": "",
+   "platform": "wb",
+   "label": "diff",
+   "why": "deterministic construction: replica/по мотивам = different product (01-accuracy §4.4)"
+  },
+  {
+   "id": "g302",
+   "query": "Dyson V15",
+   "cand_title": "Пылесос реплика Dyson V15",
+   "cand_brand": "",
+   "platform": "ozon",
+   "label": "diff",
+   "why": "deterministic construction: replica/по мотивам = different product (01-accuracy §4.4)"
+  },
+  {
+   "id": "g303",
+   "query": "Samsung Galaxy S24",
+   "cand_title": "Смартфон копия Samsung Galaxy S24",
+   "cand_brand": "",
+   "platform": "avito",
+   "label": "diff",
+   "why": "deterministic construction: replica/по мотивам = different product (01-accuracy §4.4)"
+  },
+  {
+   "id": "g304",
+   "query": "Nike Air Max 270",
+   "cand_title": "Кроссовки реплика Nike Air Max 270",
+   "cand_brand": "",
+   "platform": "ym",
+   "label": "diff",
+   "why": "deterministic construction: replica/по мотивам = different product (01-accuracy §4.4)"
+  },
+  {
+   "id": "g305",
+   "query": "Apple iPhone 15 Pro",
+   "cand_title": "Смартфон реплика iPhone 15 Pro Max",
+   "cand_brand": "",
+   "platform": "wb",
+   "label": "diff",
+   "why": "deterministic construction: replica/по мотивам = different product (01-accuracy §4.4)"
+  },
+  {
+   "id": "g306",
+   "query": "Dior Sauvage EDT 100 мл",
+   "cand_title": "Духи по мотивам Dior Sauvage 100 мл",
+   "cand_brand": "",
+   "platform": "ozon",
+   "label": "diff",
+   "why": "deterministic construction: replica/по мотивам = different product (01-accuracy §4.4)"
+  },
+  {
+   "id": "g307",
+   "query": "телевизор 55 4k",
+   "cand_title": "Телевизор 55 4K",
+   "cand_brand": "",
+   "platform": "avito",
+   "label": "same",
+   "why": "deterministic construction: explicit attribute conflict / no conflict on both sides",
+   "qc_expect": false
+  },
+  {
+   "id": "g308",
+   "query": "телевизор 65 4k",
+   "cand_title": "Телевизор 65 FHD",
+   "cand_brand": "",
+   "platform": "ym",
+   "label": "diff",
+   "why": "deterministic construction: explicit attribute conflict / no conflict on both sides",
+   "qc_expect": true
+  },
+  {
+   "id": "g309",
+   "query": "оперативная память ddr5 32gb",
+   "cand_title": "ОЗУ DDR5 32GB 6000MHz",
+   "cand_brand": "",
+   "platform": "wb",
+   "label": "same",
+   "why": "deterministic construction: explicit attribute conflict / no conflict on both sides",
+   "qc_expect": false
+  },
+  {
+   "id": "g310",
+   "query": "оперативная память ddr5 64gb",
+   "cand_title": "ОЗУ DDR4 64GB 3200MHz",
+   "cand_brand": "",
+   "platform": "ozon",
+   "label": "diff",
+   "why": "deterministic construction: explicit attribute conflict / no conflict on both sides",
+   "qc_expect": true
+  },
+  {
+   "id": "g311",
+   "query": "монитор 27 4k 144 гц",
+   "cand_title": "Монитор 27 4K 144Hz",
+   "cand_brand": "",
+   "platform": "avito",
+   "label": "same",
+   "why": "deterministic construction: explicit attribute conflict / no conflict on both sides",
+   "qc_expect": false
+  },
+  {
+   "id": "g312",
+   "query": "монитор 27 4k 144 гц",
+   "cand_title": "Монитор 27 FHD 60 Гц",
+   "cand_brand": "",
+   "platform": "ym",
+   "label": "diff",
+   "why": "deterministic construction: explicit attribute conflict / no conflict on both sides",
+   "qc_expect": true
+  },
+  {
+   "id": "g313",
+   "query": "чайник 1 л",
+   "cand_title": "Чайник 1000 мл",
+   "cand_brand": "",
+   "platform": "wb",
+   "label": "same",
+   "why": "deterministic construction: explicit attribute conflict / no conflict on both sides",
+   "qc_expect": false
+  },
+  {
+   "id": "g314",
+   "query": "чайник 1 л",
+   "cand_title": "Чайник 1.7 л",
+   "cand_brand": "",
+   "platform": "ozon",
+   "label": "diff",
+   "why": "deterministic construction: explicit attribute conflict / no conflict on both sides",
+   "qc_expect": true
+  },
+  {
+   "id": "g315",
+   "query": "мука 1 кг",
+   "cand_title": "Мука 1000 г",
+   "cand_brand": "",
+   "platform": "avito",
+   "label": "same",
+   "why": "deterministic construction: explicit attribute conflict / no conflict on both sides",
+   "qc_expect": false
+  },
+  {
+   "id": "g316",
+   "query": "мука 1 кг",
+   "cand_title": "Мука 2 кг",
+   "cand_brand": "",
+   "platform": "ym",
+   "label": "diff",
+   "why": "deterministic construction: explicit attribute conflict / no conflict on both sides",
+   "qc_expect": true
+  },
+  {
+   "id": "g317",
+   "query": "пуховик мужской",
+   "cand_title": "Пуховик женский",
+   "cand_brand": "",
+   "platform": "wb",
+   "label": "diff",
+   "why": "deterministic construction: explicit attribute conflict / no conflict on both sides",
+   "qc_expect": true
+  },
+  {
+   "id": "g318",
+   "query": "пылесос 2000 вт",
+   "cand_title": "Пылесос 1500 Вт",
+   "cand_brand": "",
+   "platform": "ozon",
+   "label": "diff",
+   "why": "deterministic construction: explicit attribute conflict / no conflict on both sides",
+   "qc_expect": true
+  },
+  {
+   "id": "g319",
+   "query": "пылесос 2000 вт",
+   "cand_title": "Пылесос 2000 Вт",
+   "cand_brand": "",
+   "platform": "avito",
+   "label": "same",
+   "why": "deterministic construction: explicit attribute conflict / no conflict on both sides",
+   "qc_expect": false
+  },
+  {
+   "id": "g320",
+   "query": "смартфон 256gb",
+   "cand_title": "Смартфон Samsung Galaxy A15 4/128",
+   "cand_brand": "",
+   "platform": "ym",
+   "label": "diff",
+   "why": "deterministic construction: explicit attribute conflict / no conflict on both sides",
+   "qc_expect": true
+  },
+  {
+   "id": "g321",
+   "query": "смартфон 256gb",
+   "cand_title": "Смартфон Samsung Galaxy S24 256GB",
+   "cand_brand": "",
+   "platform": "wb",
+   "label": "same",
+   "why": "deterministic construction: explicit attribute conflict / no conflict on both sides",
+   "qc_expect": false
+  },
+  {
+   "id": "g322",
+   "query": "ноутбук 16gb 512ssd",
+   "cand_title": "Ноутбук 16GB 512GB SSD",
+   "cand_brand": "",
+   "platform": "ozon",
+   "label": "same",
+   "why": "deterministic construction: explicit attribute conflict / no conflict on both sides",
+   "qc_expect": false
+  },
+  {
+   "id": "g323",
+   "query": "ssd 500gb nvme",
+   "cand_title": "SSD 500GB M.2 NVMe",
+   "cand_brand": "",
+   "platform": "avito",
+   "label": "same",
+   "why": "deterministic construction: explicit attribute conflict / no conflict on both sides",
+   "qc_expect": false
+  },
+  {
+   "id": "g324",
+   "query": "ssd 1tb nvme",
+   "cand_title": "SSD 1TB SATA",
+   "cand_brand": "",
+   "platform": "ym",
+   "label": "diff",
+   "why": "deterministic construction: explicit attribute conflict / no conflict on both sides",
+   "qc_expect": true
+  },
+  {
+   "id": "g325",
+   "query": "холодильник 300 л",
+   "cand_title": "Холодильник 300 л",
+   "cand_brand": "",
+   "platform": "wb",
+   "label": "same",
+   "why": "deterministic construction: explicit attribute conflict / no conflict on both sides",
+   "qc_expect": false
+  },
+  {
+   "id": "g326",
+   "query": "стиральная машина 7 кг",
+   "cand_title": "Стиральная машина 7 кг",
+   "cand_brand": "",
+   "platform": "ozon",
+   "label": "same",
+   "why": "deterministic construction: explicit attribute conflict / no conflict on both sides",
+   "qc_expect": false
+  },
+  {
+   "id": "g327",
+   "query": "стиральная машина 7 кг",
+   "cand_title": "Стиральная машина 9 кг",
+   "cand_brand": "",
+   "platform": "avito",
+   "label": "diff",
+   "why": "deterministic construction: explicit attribute conflict / no conflict on both sides",
+   "qc_expect": true
+  },
+  {
+   "id": "g328",
+   "query": "телефон 128gb",
+   "cand_title": "Смартфон Samsung Galaxy A15 4/128",
+   "cand_brand": "",
+   "platform": "ym",
+   "label": "same",
+   "why": "deterministic construction: explicit attribute conflict / no conflict on both sides",
+   "qc_expect": false
+  },
+  {
+   "id": "g329",
+   "query": "ноутбук 16gb 1tb",
+   "cand_title": "Ноутбук 16GB 1TB SSD",
+   "cand_brand": "",
+   "platform": "wb",
+   "label": "same",
+   "why": "deterministic construction: explicit attribute conflict / no conflict on both sides",
+   "qc_expect": false
+  },
+  {
+   "id": "g330",
+   "query": "ssd 2tb",
+   "cand_title": "SSD 2TB NVMe",
+   "cand_brand": "",
+   "platform": "ozon",
+   "label": "same",
+   "why": "deterministic construction: explicit attribute conflict / no conflict on both sides",
+   "qc_expect": false
+  },
+  {
+   "id": "g331",
+   "query": "телевизор 43 4k",
+   "cand_title": "Телевизор 43\" 4K",
+   "cand_brand": "",
+   "platform": "avito",
+   "label": "same",
+   "why": "deterministic construction: explicit attribute conflict / no conflict on both sides",
+   "qc_expect": false
+  },
+  {
+   "id": "g332",
+   "query": "холодильник 300 л",
+   "cand_title": "Холодильник 300 литров",
+   "cand_brand": "",
+   "platform": "ym",
+   "label": "same",
+   "why": "deterministic construction: explicit attribute conflict / no conflict on both sides",
+   "qc_expect": false
+  },
+  {
+   "id": "g333",
+   "query": "пылесос 1800 вт",
+   "cand_title": "Пылесос 1800 Вт",
+   "cand_brand": "",
+   "platform": "wb",
+   "label": "same",
+   "why": "deterministic construction: explicit attribute conflict / no conflict on both sides",
+   "qc_expect": false
+  }
+ ]
+}

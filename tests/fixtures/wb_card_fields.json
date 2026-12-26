@@ -1,0 +1,14 @@
+{
+  "fields": {
+    "name": {"value": "Кастрюля Pragma"},
+    "brand": {"value": "Pragma"},
+    "supplier": {"value": "ООО Тест"},
+    "supplierId": 123,
+    "matchId": 456,
+    "root": 7890,
+    "rating": {"value": 4.8},
+    "feedbacks": {"value": 100},
+    "reviewRating": {"value": 4.7},
+    "weight": {"value": 1200}
+  }
+}

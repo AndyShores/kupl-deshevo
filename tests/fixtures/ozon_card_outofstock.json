@@ -1,0 +1,8 @@
+{
+  "widgetStates": {
+    "webProductHeading-1-default-1": "{\"title\": \"Товар\"}",
+    "webPrice-1-default-1": "{\"price\": \"1 000 ₽\", \"isAvailable\": false}"
+  },
+  "pageInfo": {"pageType": "pdp"},
+  "seo": {"script": []}
+}

@@ -7,6 +7,7 @@ app_settings. Фоновые циклы запускаются из bot.py main 
 from __future__ import annotations
 
 import asyncio
+import html
 import json
 import logging
 import re
@@ -763,3 +764,385 @@ async def feedback_triage_loop(bot) -> None:
         except Exception as e:  # noqa: BLE001
             log.warning("feedback_triage_loop: %s", type(e).__name__)
         await asyncio.sleep(interval)
+
+
+# ---------------- недельный дайджест, шеринг, экономия (волна 34, 26.12.2026) ----------------
+#
+# Дайджест «что подешевело» строится детерминированно из подписок
+# (base_price_u против last_price_u на всех 4 площадках). LLM-полировка
+# опциональна и выключена по умолчанию (DIGEST_LLM / digest.llm).
+# Флаги читаются через getattr: config.py может не содержать их.
+
+_WATCH_LIST_FUNCS = (
+    ("wb", "watch_list", "nm"),
+    ("ozon", "ozon_watch_list", "sku"),
+    ("avito", "avito_watch_list", "item_id"),
+    ("yandex", "yandex_watch_list", "item_id"),
+)
+
+_WATCH_FALLBACK_TITLE = {
+    "wb": "Товар WB {id}",
+    "ozon": "Товар Ozon {id}",
+    "avito": "Объявление Авито {id}",
+    "yandex": "Товар Маркета {id}",
+}
+
+
+def digest_enabled() -> bool:
+    """DIGEST_ENABLED из config; False, если флага нет (дефолт — выключено)."""
+    return bool(getattr(config, "DIGEST_ENABLED", False))
+
+
+def digest_min_pct() -> float:
+    try:
+        return float(getattr(config, "DIGEST_MIN_PCT", 5))
+    except (TypeError, ValueError):
+        return 5.0
+
+
+def digest_use_llm() -> bool:
+    """LLM-полировка дайджеста; выключена по умолчанию."""
+    return _get_bool("digest.llm", getattr(config, "DIGEST_LLM", False))
+
+
+def _money_u(u) -> str:
+    """Копейки → '1 240 ₽' (пробел-разделитель, как в остальном боте)."""
+    try:
+        v = round(int(u or 0) / 100.0)
+    except (TypeError, ValueError):
+        return "—"
+    return "{:,.0f}".format(v).replace(",", " ") + " ₽"
+
+
+def _fmt_pct(p) -> str:
+    try:
+        v = float(p)
+    except (TypeError, ValueError):
+        return "0 %"
+    if abs(v - round(v)) < 0.05:
+        return "%d %%" % int(round(v))
+    return ("%.1f" % v).replace(".", ",") + " %"
+
+
+def _plural_ru(n: int, one: str, few: str, many: str) -> str:
+    n = abs(int(n))
+    if 11 <= n % 100 <= 14:
+        return many
+    d = n % 10
+    if d == 1:
+        return one
+    if 2 <= d <= 4:
+        return few
+    return many
+
+
+def _watch_title(platform: str, uid: int | None, w: dict) -> str:
+    """Название подписки: name строки → watch_name_get → кеш карточки →
+    честный фолбэк с id. Ничего не выдумывает."""
+    name = str(w.get("name") or "").strip()
+    if name:
+        return name[:120]
+    item_id = w.get("nm") or w.get("sku") or w.get("item_id")
+    if uid and callable(getattr(store, "watch_name_get", None)):
+        try:
+            name = str(store.watch_name_get(uid, platform, item_id) or "")
+            if name.strip():
+                return name.strip()[:120]
+        except Exception:  # noqa: BLE001
+            pass
+    if platform == "wb" and callable(getattr(store, "cache_get_any", None)):
+        try:
+            got = store.cache_get_any("card_cache", "nm", item_id)
+            if got and isinstance(got[1], dict) and got[1].get("name"):
+                return str(got[1]["name"])[:120]
+        except Exception:  # noqa: BLE001
+            pass
+    if platform == "ozon" and callable(getattr(store, "cache_get_any", None)):
+        try:
+            got = store.cache_get_any("ozon_card_cache", "sku", item_id)
+            if got and isinstance(got[1], dict) and got[1].get("name"):
+                return str(got[1]["name"])[:120]
+        except Exception:  # noqa: BLE001
+            pass
+    return _WATCH_FALLBACK_TITLE[platform].format(id=item_id)
+
+
+def collect_watch_drops(uid: int | None = None) -> list[dict]:
+    """Снижения по подпискам: base_price_u против last_price_u (все площадки).
+
+    Read-only. uid=None — все пользователи. Сортировка: по экономии убыв.
+    """
+    out: list[dict] = []
+    for platform, list_fn_name, id_col in _WATCH_LIST_FUNCS:
+        list_fn = getattr(store, list_fn_name, None)
+        if not callable(list_fn):
+            continue
+        try:
+            rows = list_fn() or []
+        except Exception as e:  # noqa: BLE001
+            log.debug("collect_watch_drops %s: %s", platform, e)
+            continue
+        for w in rows:
+            try:
+                w_uid = int(w.get("user_id") or 0)
+            except (TypeError, ValueError):
+                w_uid = 0
+            if uid is not None and w_uid != int(uid):
+                continue
+            try:
+                base = int(w.get("base_price_u") or 0)
+                last = int(w.get("last_price_u") or 0)
+            except (TypeError, ValueError):
+                base = last = 0
+            if base <= 0 or last <= 0 or last >= base:
+                continue
+            saved_u = base - last
+            drop_pct = round((1 - last / base) * 100, 1)
+            out.append({
+                "platform": platform,
+                "item_id": w.get(id_col),
+                "name": _watch_title(platform, w_uid, w),
+                "base_u": base,
+                "last_u": last,
+                "saved_u": saved_u,
+                "drop_pct": drop_pct,
+                "url": str(w.get("url") or ""),
+            })
+    out.sort(key=lambda d: (-int(d["saved_u"]), -float(d["drop_pct"])))
+    return out
+
+
+def _watch_count(uid: int) -> int:
+    total = 0
+    for platform, list_fn_name, _id_col in _WATCH_LIST_FUNCS:
+        list_fn = getattr(store, list_fn_name, None)
+        if not callable(list_fn):
+            continue
+        try:
+            rows = list_fn() or []
+        except Exception:  # noqa: BLE001
+            continue
+        total += sum(1 for w in rows
+                     if int(w.get("user_id") or 0) == int(uid))
+    return total
+
+
+def build_digest_text(drops: list[dict], watch_total: int,
+                      compare_saved_u: int = 0,
+                      compare_count: int = 0,
+                      max_items: int = 10) -> str:
+    """Чистый билдер текста дайджеста (без store/сети) — тестируем вживую.
+
+    drops: [{'name','base_u','last_u','saved_u','drop_pct'}, ...] (любые).
+    Стиль: «ты», конкретные цифры, честно, когда данных нет.
+    """
+    lines = ["📊 <b>Твоя неделя по ценам</b>", ""]
+    if watch_total <= 0:
+        lines.append("Подписок пока нет — сообщать не о чем.")
+        lines.append("Скинь ссылку на товар и нажми «🔔 Следить за ценой» — "
+                     "сообщу, когда цена упадёт.")
+        return "\n".join(lines)
+    if not drops:
+        words = _plural_ru(watch_total, "товар", "товара", "товаров")
+        lines.append("За неделю ничего не подешевело. Слежу за %d %s."
+                     % (watch_total, words))
+        lines.append("Сообщу, как только цена упадёт.")
+        return "\n".join(lines)
+    total_saved = sum(int(d.get("saved_u") or 0) for d in drops)
+    lines.append("Против твоих баз цен подписки просели на <b>%s</b>."
+                 % _money_u(total_saved))
+    lines.append("")
+    lines.append("<b>Что подешевело:</b>")
+    for d in drops[:max_items]:
+        name = html.escape(str(d.get("name") or "Товар"))
+        lines.append("• %s — %s вместо %s (−%s, экономия %s)" % (
+            name, _money_u(d.get("last_u")), _money_u(d.get("base_u")),
+            _fmt_pct(d.get("drop_pct")), _money_u(d.get("saved_u"))))
+    if len(drops) > max_items:
+        more = len(drops) - max_items
+        words = _plural_ru(more, "товар", "товара", "товаров")
+        lines.append("…и ещё %d %s — смотри в подписках." % (more, words))
+    best = drops[0]
+    lines.append("")
+    lines.append("Самая выгодная находка: %s — %s." % (
+        html.escape(str(best.get("name") or "Товар")),
+        _money_u(best.get("last_u"))))
+    if compare_saved_u > 0:
+        words = _plural_ru(compare_count, "сравнение", "сравнения",
+                           "сравнений")
+        lines.append("На сравнениях ты уже сэкономил %s (%d %s)."
+                     % (_money_u(compare_saved_u), compare_count, words))
+    lines.append("")
+    lines.append("Дальше: открой подписки — если цена ещё держится, "
+                 "самое время купить.")
+    return "\n".join(lines)
+
+
+def weekly_digest_payload(uid: int, min_pct: float | None = None) -> dict:
+    """Персональный payload недельного дайджеста (детерминированный).
+
+    saved_u — сумма снижений по подпискам (base − last); drops — все
+    снижения, shown — с порогом min_pct (DIGEST_MIN_PCT); best — крупнейшее.
+    """
+    if min_pct is None:
+        min_pct = digest_min_pct()
+    drops = collect_watch_drops(uid)
+    watch_total = _watch_count(uid)
+    shown = [d for d in drops if float(d["drop_pct"]) >= min_pct]
+    try:
+        st = store.user_stats_get(uid) if callable(
+            getattr(store, "user_stats_get", None)) else {}
+    except Exception:  # noqa: BLE001
+        st = {}
+    compare_saved_u = int(st.get("saved_u") or 0)
+    compare_count = int(st.get("save_count") or 0)
+    text = build_digest_text(drops, watch_total, compare_saved_u,
+                             compare_count)
+    if drops:
+        next_action = ("Открой подписки и проверь цены — самое время купить.")
+    elif watch_total > 0:
+        next_action = "Ничего делать не нужно — сообщу при первом снижении."
+    else:
+        next_action = ("Добавь товар в подписки: кнопка «🔔 Следить за ценой» "
+                       "под карточкой.")
+    return {
+        "uid": int(uid),
+        "saved_u": sum(int(d["saved_u"]) for d in drops),
+        "drops": drops,
+        "shown": shown,
+        "best": drops[0] if drops else None,
+        "watch_total": watch_total,
+        "compare_saved_u": compare_saved_u,
+        "compare_count": compare_count,
+        "text": text,
+        "next_action": next_action,
+    }
+
+
+async def polish_digest_text(text: str) -> str:
+    """Опциональная LLM-полировка (DIGEST_LLM/digest.llm). Выключена по
+    умолчанию; при любой ошибке — исходный текст. Факты не добавляет."""
+    if not digest_use_llm() or not text:
+        return text
+    try:
+        import verdict  # noqa: PLC0415
+        if not verdict.llm_enabled():
+            return text
+        raw = await verdict.llm_chat(
+            "Перепиши дайджест в тоне бота «Купи дешевле»: обращение на «ты», "
+            "конкретные цифры, без пафоса и клише. Не добавляй фактов, "
+            "цен и цифр, которых нет в тексте. Верни только текст дайджеста, "
+            "без пояснений.\n\n" + text[:1500],
+            temperature=0.2, max_tokens=400, review=False, total_timeout=20)
+    except Exception as e:  # noqa: BLE001
+        log.info("digest llm polish: %s", type(e).__name__)
+        return text
+    return str(raw or "").strip() or text
+
+
+# ---------------- шеринг после N сравнений (волна 34) ----------------
+
+def share_prompt_n() -> int:
+    """После скольких завершённых сравнений показывать приглашение шеринга."""
+    try:
+        return max(1, int(getattr(config, "SHARE_PROMPT_AFTER_N", 3)))
+    except (TypeError, ValueError):
+        return 3
+
+
+def _latest_share(uid: int) -> dict | None:
+    """Read-only: последняя запись shares пользователя (для ссылки /p/<token>)."""
+    con = None
+    try:
+        con = store.db()
+        row = con.execute(
+            "SELECT id, name, save_u, pct, token FROM shares "
+            "WHERE user_id=? ORDER BY id DESC LIMIT 1", (int(uid),)
+        ).fetchone()
+    except Exception:  # noqa: BLE001
+        return None
+    finally:
+        if con is not None:
+            try:
+                con.close()
+            except Exception:  # noqa: BLE001
+                pass
+    if not row:
+        return None
+    sid = int(row[0])
+    token = str(row[4] or "")
+    if not token and callable(getattr(store, "share_token_ensure", None)):
+        try:
+            token = str(store.share_token_ensure(sid) or "")
+        except Exception:  # noqa: BLE001
+            token = ""
+    return {"id": sid, "name": str(row[1] or ""), "save_u": int(row[2] or 0),
+            "pct": int(row[3] or 0), "token": token}
+
+
+def share_prompt_payload(uid: int | None) -> dict:
+    """Payload приглашения шеринга после N сравнений. Только билдер —
+    ничего не отправляет и не пишет в store. Дедуп: событие share_prompt."""
+    out = {"should_prompt": False, "compares_done": 0, "n": share_prompt_n(),
+           "text": "", "link": "", "ref_link": ""}
+    if not uid:
+        return out
+    uid = int(uid)
+    count_fn = getattr(store, "user_event_count", None)
+    if callable(count_fn):
+        try:
+            out["compares_done"] = int(count_fn(uid, "compare_ok") or 0)
+            shown = int(count_fn(uid, "share_prompt") or 0)
+        except Exception:  # noqa: BLE001
+            return out
+    else:
+        return out
+    if out["compares_done"] < out["n"] or shown > 0:
+        return out
+    bot_u = str(getattr(config, "BOT_USERNAME", "") or "").strip().lstrip("@")
+    if bot_u:
+        out["ref_link"] = f"https://t.me/{bot_u}?start=ref_{uid}"
+    sh = _latest_share(uid)
+    base = str(getattr(config, "PUBLIC_BASE_URL", "") or "").rstrip("/")
+    if sh and sh.get("token") and base:
+        out["link"] = base + "/p/" + sh["token"]
+    n = out["compares_done"]
+    words = _plural_ru(n, "сравнение", "сравнения", "сравнений")
+    if out["link"]:
+        out["text"] = (
+            "📤 %d %s — ты уже знаешь, где дешевле. Показывай друзьям: "
+            "отправь им эту ссылку.\n%s" % (n, words, out["link"]))
+    elif out["ref_link"]:
+        out["text"] = (
+            "📤 %d %s — ты уже знаешь, где дешевле. Поделись ботом с другом: "
+            "пусть тоже найдёт, где дешевле.\n%s" % (n, words, out["ref_link"]))
+    else:
+        out["text"] = (
+            "📤 %d %s — ты уже знаешь, где дешевле. Расскажи о боте друзьям — "
+            "им это пригодится." % (n, words))
+    out["should_prompt"] = True
+    return out
+
+
+# ---------------- счётчик экономии (read-only, волна 34) ----------------
+
+def savings_summary(uid: int) -> dict:
+    """Агрегат экономии пользователя: сравнения (user_stats) + подписки
+    (base − last). Read-only; при отсутствии данных — нули."""
+    try:
+        st = store.user_stats_get(uid) if callable(
+            getattr(store, "user_stats_get", None)) else {}
+    except Exception:  # noqa: BLE001
+        st = {}
+    compare_saved_u = int(st.get("saved_u") or 0)
+    compare_count = int(st.get("save_count") or 0)
+    drops = collect_watch_drops(uid)
+    watch_saved_u = sum(int(d["saved_u"]) for d in drops)
+    return {
+        "uid": int(uid),
+        "compare_saved_u": compare_saved_u,
+        "compare_count": compare_count,
+        "watch_saved_u": watch_saved_u,
+        "watch_drops": len(drops),
+        "total_u": compare_saved_u + watch_saved_u,
+    }

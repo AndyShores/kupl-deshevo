@@ -6,6 +6,17 @@
   карточка    /__internal/u-card/cards/v4/detail   (цен в ответе НЕТ)
   дубликаты   /__internal/meta/duplicates/ru/common/v8/search
   отзывы      статика feedbackNN.wbbasket.ru (без куки)
+
+Волна 33 — добавочные ключи цены (существующие salePriceU/priceU не меняются):
+  price_kind    — откуда реально взята цена: "salePriceU" (старый формат),
+                  "sizes.product", "priceInfo.discounted", "priceInfo.price"
+                  или None (цен в ответе нет вовсе — например, card-эндпоинт);
+  price_source  — тот же источник подробнее (путь в JSON-ответе);
+  wallet_price_u — цена «по карте/кошельку», ТОЛЬКО если поле реально
+                  присутствует в ответе (sizes[].price/walletPrice и др.);
+                  никогда не вычисляется как скидка — фиктивной «-3% wallet»
+                  цены не существует (решение владельца).
+Базовая цена остаётся в priceU (копейки), sale-цена в salePriceU.
 """
 from __future__ import annotations
 
@@ -180,11 +191,44 @@ def _extract_products(payload: dict) -> list:
     return []
 
 
+# Возможные имена «цены по карте/кошельку» в ответах WB (волна 33). Проверяем
+# только НАЛИЧИЕ поля; нет поля — None. Выдуманную скидку не создаём.
+_WALLET_KEYS = ("walletPrice", "wallet_price", "cwalletPrice", "cardPrice",
+                "card_price", "priceWithCard", "price_with_card", "wallet")
+
+
+def _wallet_price_u(p: dict) -> int | None:
+    """Цена «по карте/кошельку» (копейки), если WB реально вернула такое поле."""
+    containers = [p]
+    for sz in p.get("sizes") or []:
+        if not isinstance(sz, dict):
+            continue
+        for key in ("price", "priceInfo"):
+            if isinstance(sz.get(key), dict):
+                containers.append(sz[key])
+    for container in containers:
+        for key in _WALLET_KEYS:
+            v = container.get(key)
+            if isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0:
+                return int(v)
+    return None
+
+
 def _normalize_price(p: dict) -> dict:
-    """Привести к salePriceU/priceU (копейки). Новый формат: sizes[].price{basic,product}."""
+    """Привести к salePriceU/priceU (копейки). Новый формат: sizes[].price{basic,product}.
+
+    Волна 33 — только добавочные ключи (старые salePriceU/priceU не трогаем):
+    price_kind / price_source — откуда реально взята цена; wallet_price_u —
+    цена «по карте», только если поле реально присутствует в ответе.
+    """
     if p.get("salePriceU"):
+        p.setdefault("price_kind", "salePriceU")
+        p.setdefault("price_source", "salePriceU")
+        p.setdefault("wallet_price_u", _wallet_price_u(p))
         return p
     best = None
+    best_kind: str | None = None
+    best_source: str | None = None
     for sz in p.get("sizes") or []:
         if not isinstance(sz, dict):
             continue
@@ -193,6 +237,8 @@ def _normalize_price(p: dict) -> dict:
             cand = (int(pr["product"]), int(pr.get("basic") or pr["product"]))
             if best is None or cand < best:
                 best = cand
+                best_kind = "sizes.product"
+                best_source = "sizes[].price.product"
             continue
         pi = sz.get("priceInfo") or {}
         if isinstance(pi, dict) and (pi.get("discountedPrice") or pi.get("price")):
@@ -201,8 +247,23 @@ def _normalize_price(p: dict) -> dict:
             cand = (int(sale), int(basic))
             if best is None or cand < best:
                 best = cand
+                best_kind = ("priceInfo.discounted" if pi.get("discountedPrice")
+                             else "priceInfo.price")
+                best_source = "sizes[].priceInfo"
     if best:
         p["salePriceU"], p["priceU"] = best[0], best[1]
+        p["price_kind"], p["price_source"] = best_kind, best_source
+    p.setdefault("price_kind", None)
+    p.setdefault("price_source", None)
+    p.setdefault("wallet_price_u", _wallet_price_u(p))
+    return p
+
+
+def _ensure_price_keys(p: dict) -> dict:
+    """Старые записи кэша могут не содержать новых полей — добавляем честно."""
+    p.setdefault("price_kind", None)
+    p.setdefault("price_source", None)
+    p.setdefault("wallet_price_u", None)
     return p
 
 
@@ -238,7 +299,9 @@ async def search(query: str, force: bool = False,
     if not force:
         hit = store.cache_get("search_cache", "query_hash", qh, config.SEARCH_TTL)
         if hit:
-            return hit[1].get("products", []), hit[0]
+            return ([_ensure_price_keys(p)
+                     for p in hit[1].get("products", [])
+                     if isinstance(p, dict)], hit[0])
     price_q = ""
     if price_min_u is not None or price_max_u is not None:
         _lo = int(price_min_u or 0)
@@ -305,6 +368,9 @@ async def card(nm: int, force: bool = False) -> tuple[dict | None, float | None]
             "supplierId": f("supplierId"), "matchId": f("matchId"),
             "root": f("root"), "rating": f("rating"), "feedbacks": f("feedbacks"),
             "reviewRating": f("reviewRating"), "weight": f("weight"),
+            # Волна 33: у card-эндпоинта цен в ответе НЕТ — честно None,
+            # а не выдуманная цена/скидка.
+            "price_kind": None, "price_source": None, "wallet_price_u": None,
         }
     else:
         prods = _extract_products(data)

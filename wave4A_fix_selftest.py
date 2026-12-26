@@ -49,9 +49,19 @@ _module("aiogram.client.session.aiohttp", {"AiohttpSession": type("AiohttpSessio
 _module("aiogram.enums", {"ParseMode": type("ParseMode", (), {"HTML": "HTML"})})
 _module("aiogram.exceptions", {"TelegramNetworkError": type("TelegramNetworkError", (Exception,), {})})
 _module("aiogram.filters", {"Command": object, "CommandObject": object})
+class _FakeIKB:
+    def __init__(self, **kw):
+        self.__dict__.update(kw)
+
+
+class _FakeIKM:
+    def __init__(self, inline_keyboard=None, **kw):
+        self.inline_keyboard = inline_keyboard or []
+
+
 _module("aiogram.types", {
     "BotCommand": object, "BufferedInputFile": object, "CallbackQuery": object,
-    "InlineKeyboardButton": object, "InlineKeyboardMarkup": object,
+    "InlineKeyboardButton": _FakeIKB, "InlineKeyboardMarkup": _FakeIKM,
     "LabeledPrice": object, "Message": object, "PreCheckoutQuery": object,
 })
 
@@ -183,6 +193,7 @@ store.event_log = lambda *a, **kw: _log_calls.append((a, kw))
 
 try:
     msg = _Msg()
+    bot._trace_reset()
     asyncio.run(bot._send_compare(msg, "Чехол для iPhone 15"))
     check("event_log вызван на аксессуарном отказе", len(_log_calls) == 1,
           f"calls={len(_log_calls)}")

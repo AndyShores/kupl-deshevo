@@ -342,7 +342,8 @@ def buy_watch_kb(nm, subscribed: bool = False) -> InlineKeyboardMarkup:
                                       callback_data=f"w:{nm}"))
     return InlineKeyboardMarkup(inline_keyboard=[
         [watch_btn,
-         InlineKeyboardButton(text="🛒 Купить на WB", url=catalog_url(nm))]])
+         InlineKeyboardButton(text="🛒 Купить на WB", url=catalog_url(nm))],
+        _nav_row("s:home")])
 
 
 def ozon_url(sku) -> str:
@@ -360,7 +361,8 @@ def ozon_kb(sku, subscribed: bool = False) -> InlineKeyboardMarkup:
                                       callback_data=f"oz:{sku}"))
     return InlineKeyboardMarkup(inline_keyboard=[
         [watch_btn,
-         InlineKeyboardButton(text="🛒 Купить на Ozon", url=ozon_url(sku))]])
+         InlineKeyboardButton(text="🛒 Купить на Ozon", url=ozon_url(sku))],
+        _nav_row("s:home")])
 
 
 def avito_kb(url: str, item_id: int | None = None,
@@ -375,6 +377,7 @@ def avito_kb(url: str, item_id: int | None = None,
                                           callback_data=f"av:{item_id}"))
         rows.append([watch_btn])
     rows.append([InlineKeyboardButton(text="🛒 Открыть на Авито", url=url)])
+    rows.append(_nav_row("s:home"))
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
@@ -390,6 +393,7 @@ def yandex_kb(url: str, item_id: str | None = None,
                                           callback_data=f"ym:{item_id}"))
         rows.append([watch_btn])
     rows.append([InlineKeyboardButton(text="🛒 Открыть", url=url)])
+    rows.append(_nav_row("s:home"))
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
@@ -632,7 +636,8 @@ async def find_live_price(nm: int, name: str | None) -> int | None:
 
 
 async def scenario_item(message: Message, nm: int) -> None:
-    await message.answer("🔎 Смотрю товар и ищу, где дешевле…")
+    await message.answer("🔎 Смотрю товар и ищу, где дешевле…",
+                         reply_markup=_nav_kb("s:home"))
     card_data, card_ts = None, None
     err = None
     try:
@@ -640,7 +645,8 @@ async def scenario_item(message: Message, nm: int) -> None:
     except wb_api.WbNotFound:
         await message.answer(
             "😕 Этот товар не найден на Wildberries — возможно, снят с "
-            "продажи или ссылка устарела. Сравнивать не с чем.")
+            "продажи или ссылка устарела. Сравнивать не с чем.",
+            reply_markup=_nav_kb("s:home"))
         return
     except wb_api.WbError as e:
         err = e
@@ -654,7 +660,7 @@ async def scenario_item(message: Message, nm: int) -> None:
             "😕 Не удалось получить карточку. Попробуй через пару минут — "
             "данные обновляются автоматически. "
             f"Карточка: {catalog_url(nm)}",
-            disable_web_page_preview=True)
+            disable_web_page_preview=True, reply_markup=_nav_kb("s:home"))
         return
 
     name = card_data.get("name") or f"Товар {nm}"
@@ -784,14 +790,14 @@ async def scenario_item(message: Message, nm: int) -> None:
     _trace_card("wb", name, brand, wb_params, price_u or min_price_u)
     subscribed = bool(store.watch_get(message.from_user.id, nm))
     await message.answer("\n".join(head), parse_mode=ParseMode.HTML,
-                         reply_markup=None if config.AUTO_COMPARE
-                         else buy_watch_kb(nm, subscribed))
+                         reply_markup=buy_watch_kb(nm, subscribed))
     store.event_log(message.from_user.id, "card", platform="wb")
     text = await verdict.item_verdict(name, brand, rating, feedbacks, price_u,
                                       min_price_u, history, rv_list, flags,
                                       params_text=wb_params)
     await message.answer("📋 <b>О товаре</b>\n" + md_safe(text),
-                         parse_mode=ParseMode.HTML)
+                         parse_mode=ParseMode.HTML,
+                         reply_markup=_nav_kb("s:home"))
     own_dup = None
     if price_u and min_price_u and min_price_u < price_u:
         own_dup = {"label": "Wildberries", "platform": "wb",
@@ -804,14 +810,15 @@ async def scenario_item(message: Message, nm: int) -> None:
 # ---------------- сценарий «карточка Ozon» ----------------
 
 async def scenario_ozon_item(message: Message, sku: int) -> None:
-    await message.answer("🔎 Смотрю товар на Ozon…")
+    await message.answer("🔎 Смотрю товар на Ozon…",
+                         reply_markup=_nav_kb("s:home"))
     try:
         card_data = await ozon_api.card(sku)
     except ozon_api.OzonError as first_err:
         if ozon_api.is_unavailable_error(first_err):
             await message.answer(
                 "😕 Этот товар сейчас недоступен на Ozon — снят с продажи или нет в наличии. "
-                "Сравнивать не с чем.")
+                "Сравнивать не с чем.", reply_markup=_nav_kb("s:home"))
             return
         # Транзиент: релей мог перезапускать Edge (тяжёлая страница/зависший
         # рендерер). Даём ему 4 секунды и пробуем ещё раз — обычно проходит.
@@ -821,7 +828,8 @@ async def scenario_ozon_item(message: Message, sku: int) -> None:
         except ozon_api.OzonError:
             log.warning("ozon card %s: %s", sku, first_err)
             await message.answer(
-                "😕 Ozon сейчас не отвечает. Попробуй через пару минут.")
+                "😕 Ozon сейчас не отвечает. Попробуй через пару минут.",
+                reply_markup=_nav_kb("s:home"))
             return
 
     name = card_data.get("name") or f"Товар {sku}"
@@ -890,8 +898,7 @@ async def scenario_ozon_item(message: Message, sku: int) -> None:
 
     subscribed = bool(store.ozon_watch_get(message.from_user.id, sku))
     await message.answer("\n".join(head), parse_mode=ParseMode.HTML,
-                         reply_markup=None if config.AUTO_COMPARE
-                         else ozon_kb(sku, subscribed))
+                         reply_markup=ozon_kb(sku, subscribed))
     store.event_log(message.from_user.id, "card", platform="ozon")
     specs_text = card_data.get("characteristics") or ""
     _trace_card("ozon", name, brand, specs_text, eff_u)
@@ -899,7 +906,8 @@ async def scenario_ozon_item(message: Message, sku: int) -> None:
                                       min_u, [], rv, flags,
                                       params_text=specs_text)
     await message.answer("📋 <b>О товаре</b>\n" + md_safe(text),
-                         parse_mode=ParseMode.HTML)
+                         parse_mode=ParseMode.HTML,
+                         reply_markup=_nav_kb("s:home"))
     own_dup = None
     if eff_u and min_u and min_u < eff_u:
         own_dup = {"label": "Ozon", "platform": "ozon",
@@ -911,7 +919,8 @@ async def scenario_ozon_item(message: Message, sku: int) -> None:
 # ---------------- сценарий «карточка Яндекс Маркета» ----------------
 
 async def scenario_yandex_item(message: Message, url: str) -> None:
-    await message.answer("🔎 Смотрю товар на Яндекс Маркете…")
+    await message.answer("🔎 Смотрю товар на Яндекс Маркете…",
+                         reply_markup=_nav_kb("s:home"))
     try:
         it = await yandex_api.item(url)
     except yandex_api.YandexError as e:
@@ -919,21 +928,24 @@ async def scenario_yandex_item(message: Message, url: str) -> None:
         if "капча" in err.lower():
             await message.answer(
                 "😕 Яндекс Маркет сейчас просит подтвердить, что я не робот. "
-                "Пришли ссылку чуть позже — попробую снова.")
+                "Пришли ссылку чуть позже — попробую снова.",
+                reply_markup=_nav_kb("s:home"))
         elif "снят с продажи" in err or "товар недоступен" in err:
             await message.answer(
                 "😕 Этот товар сейчас недоступен на Яндекс Маркете — снят "
-                "с продажи или нет в наличии. Сравнивать не с чем.")
+                "с продажи или нет в наличии. Сравнивать не с чем.",
+                reply_markup=_nav_kb("s:home"))
         elif "18+" in err:
             await message.answer(
                 "🔞 Карточка Яндекс Маркета помечена 18+: Маркет просит "
                 "подтвердить возраст, поэтому цену и характеристики не вижу. "
-                "Открой ссылку в браузере.")
+                "Открой ссылку в браузере.", reply_markup=_nav_kb("s:home"))
         else:
             log.warning("yandex card: %s", err)
             await message.answer(
                 "😕 Не смог разобрать карточку Яндекс Маркета. "
-                "Попробуй позже или пришли ссылку ещё раз.")
+                "Попробуй позже или пришли ссылку ещё раз.",
+                reply_markup=_nav_kb("s:home"))
         return
 
     name = it["title"]
@@ -977,12 +989,11 @@ async def scenario_yandex_item(message: Message, url: str) -> None:
 
     # 23.12.2026: ссылка на Яндекс Маркете — реферальная (ym_partner);
     # при ошибке API — исходная ссылка; маркировку в текст не выводим.
-    kb = None
-    if not config.AUTO_COMPARE:
-        ym_href, ym_ad = await _ym_link(it["url"], name, log_event=True)
-        if ym_ad:
-            head.append(f"<i>{esc(ym_ad)}</i>")
-        kb = yandex_kb(ym_href or it["url"], it.get("id"), subscribed)
+    # 26.12.2026: кнопки карточки (слежка/открыть/в меню) есть всегда.
+    ym_href, ym_ad = await _ym_link(it["url"], name, log_event=True)
+    if ym_ad:
+        head.append(f"<i>{esc(ym_ad)}</i>")
+    kb = yandex_kb(ym_href or it["url"], it.get("id"), subscribed)
     await message.answer("\n".join(head), parse_mode=ParseMode.HTML,
                          reply_markup=kb)
     store.event_log(message.from_user.id, "card", platform="yandex")
@@ -990,7 +1001,8 @@ async def scenario_yandex_item(message: Message, url: str) -> None:
                                       price_u, None, [], [], flags,
                                       params_text=specs_text)
     await message.answer("📋 <b>О товаре</b>\n" + md_safe(text),
-                         parse_mode=ParseMode.HTML)
+                         parse_mode=ParseMode.HTML,
+                         reply_markup=_nav_kb("s:home"))
     await _auto_compare(message, name, "yandex", price_u, url, specs_text,
                         f"ym:{it['id']}" if it.get("id") else None)
 
@@ -998,14 +1010,16 @@ async def scenario_yandex_item(message: Message, url: str) -> None:
 # ---------------- сценарий «карточка Авито» ----------------
 
 async def scenario_avito_item(message: Message, url: str) -> None:
-    await message.answer("🔎 Разбираю объявление на Авито…")
+    await message.answer("🔎 Разбираю объявление на Авито…",
+                         reply_markup=_nav_kb("s:home"))
     try:
         it = await avito_api.item(url)
     except avito_api.AvitoError as e:
         log.warning("avito item %s: %s", url, e)
         await message.answer(
             "😕 Не смог разобрать объявление. "
-            "Попробуй через пару минут или пришли ссылку ещё раз.")
+            "Попробуй через пару минут или пришли ссылку ещё раз.",
+            reply_markup=_nav_kb("s:home"))
         return
 
     has_photo = await _answer_card_photo(message, it.get("photo"), it["title"],
@@ -1095,15 +1109,15 @@ async def scenario_avito_item(message: Message, url: str) -> None:
     verdict_flags = flags + ([] if it.get("has_delivery")
                              else ["нет Авито Доставки"])
     await message.answer("\n".join(head), parse_mode=ParseMode.HTML,
-                         reply_markup=None if config.AUTO_COMPARE
-                         else avito_kb(it["url"], aid, subscribed))
+                         reply_markup=avito_kb(it["url"], aid, subscribed))
     store.event_log(message.from_user.id, "card", platform="avito")
     text = await verdict.avito_verdict(it["title"], price_u, med, mn, cnt,
                                        verdict_flags,
                                        it.get("params") or "",
                                        it.get("desc") or "")
     await message.answer("📋 <b>О товаре</b>\n" + md_safe(text),
-                         parse_mode=ParseMode.HTML)
+                         parse_mode=ParseMode.HTML,
+                         reply_markup=_nav_kb("s:home"))
     avito_params = " ".join(x for x in (it.get("params") or "",
                                         it.get("desc") or "") if x)
     await _auto_compare(message, it["title"], "avito", price_u, it["url"],
@@ -1265,69 +1279,126 @@ def _no_reviews(r: dict) -> bool:
     return (r.get("feedbacks") or 0) < 10 or not (r.get("rating") or 0)
 
 
-async def _other_market_search(query: str, lo_rub: int | None,
-                               hi_rub: int | None) -> list[dict]:
-    """23.12.2026 (жалоба владельца): если WB не отдал выдачу — ищем по
-    Ozon и Яндекс Маркету, чтобы пользователь не оставался с ошибкой.
-    Возвращает [{platform,title,price_u,url}] в бюджете, дешевле первыми.
-    """
-    async def _fetch(platform: str, coro) -> tuple[str, list]:
-        try:
-            items = await asyncio.wait_for(coro, 25)
-            return platform, list(items or [])
-        except Exception as e:  # noqa: BLE001
-            log.info("fallback %s: %s", platform, type(e).__name__)
-            return platform, []
+# 26.12.2026: текстовый запрос ищется сразу на ВСЕХ 4 площадках (WB, Ozon,
+# Авито, Яндекс Маркет): параллельный gather, детерминированный «лучший
+# вариант», сводка «по площадкам» и кнопки прямых поисков по площадкам.
 
-    oz, ym = await asyncio.gather(
-        _fetch("ozon", ozon_api.search(query)),
-        _fetch("ym", yandex_api.search(query)))
-    rows: list[dict] = []
+_PLATFORM_ORDER = ("wb", "ozon", "avito", "yandex")
+_PLATFORM_LABELS = {"wb": "WB", "ozon": "Ozon",
+                    "avito": "Авито", "yandex": "Яндекс Маркет"}
+
+
+def _platform_label(platform: str) -> str:
+    return _PLATFORM_LABELS.get(platform, str(platform or ""))
+
+
+def _row_key(r: dict) -> str:
+    """Ключ дедупа/исключения строк: url, иначе нижний title[:80]."""
+    url = str(r.get("url") or "").strip()
+    if url:
+        return url.lower()
+    return str(r.get("name") or "").lower()[:80]
+
+
+def _norm_platform_rows(platform: str, items) -> list[dict]:
+    """Выдача площадки (Ozon/Авито/Яндекс) → единый вид строк поиска.
+
+    Ключи: platform, platform_label, name/title, brand, price_u, rating,
+    feedbacks, disc, url, nm (sku). Дедуп внутри площадки по url или
+    нижнему названию; строки без цены/ссылки отбрасываются.
+    """
+    out: list[dict] = []
     seen: set[str] = set()
-    for platform, items in (oz, ym):
-        for it in items:
-            title = str(it.get("title") or "").strip()
-            url = str(it.get("url") or "").strip()
-            try:
-                price_u = int(it.get("price_u") or 0)
-            except (TypeError, ValueError):
-                continue
-            if not title or not url or price_u <= 0:
-                continue
-            if not _search_relevant(query, title):
-                continue
-            key = title.lower()[:80]
-            if key in seen:
-                continue
-            seen.add(key)
-            rows.append({"platform": platform, "title": title,
-                         "price_u": price_u, "url": url})
-    if hi_rub:
-        hi_u = int(hi_rub) * 100
-        rows = [r for r in rows if r["price_u"] <= hi_u]
-    if lo_rub:
-        lo_u = int(lo_rub) * 100
-        band = [r for r in rows if r["price_u"] >= lo_u]
-        if band:
-            rows = band
-    rows.sort(key=lambda r: r["price_u"])
-    return rows
+    for it in items or []:
+        title = str(it.get("title") or "").strip()
+        url = str(it.get("url") or "").strip()
+        try:
+            price_u = int(it.get("price_u") or 0)
+        except (TypeError, ValueError):
+            continue
+        if not title or not url or price_u <= 0:
+            continue
+        key = url.lower() if url else title.lower()[:80]
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append({
+            "platform": platform,
+            "platform_label": _platform_label(platform),
+            "name": title,
+            "brand": str(it.get("brand") or "").strip(),
+            "price_u": price_u,
+            "rating": it.get("rating") or 0,
+            "feedbacks": it.get("feedbacks") or 0,
+            "disc": int(it.get("disc") or 0),
+            "url": url,
+            "nm": str(it.get("sku") or ""),
+        })
+    return out
+
+
+def _fmt_search_url(tpl: str, **kw) -> str:
+    """Безопасно подставить параметры в URL-шаблон; битый env → пустая
+    ссылка (кнопка площадки пропускается, сценарий поиска не падает)."""
+    try:
+        return str(tpl or "").format(**kw).strip()
+    except (KeyError, IndexError, ValueError):
+        return ""
+
+
+def _search_result_kb(query: str,
+                      city: str | None = None) -> InlineKeyboardMarkup:
+    """Кнопки прямых поисков по 4 площадкам (2 в ряд) + «В меню».
+
+    Ссылки — из env-шаблонов config.SEARCH_URL_*; {region} Авито — слаг
+    города пользователя (фолбэк: DEFAULT_CITY → moskva).
+    """
+    q = quote(query.strip(), safe="")
+    region = avito_api.city_slug(city or config.DEFAULT_CITY) or "moskva"
+    btn = {
+        "wb": ("🔎 WB", _fmt_search_url(
+            getattr(config, "SEARCH_URL_WB", ""), q=q)),
+        "ozon": ("🔎 Ozon", _fmt_search_url(
+            getattr(config, "SEARCH_URL_OZON", ""), q=q)),
+        "avito": ("🔎 Авито", _fmt_search_url(
+            getattr(config, "SEARCH_URL_AVITO", ""), region=region, q=q)),
+        "yandex": ("🔎 Яндекс Маркет", _fmt_search_url(
+            getattr(config, "SEARCH_URL_YANDEX", ""), q=q)),
+    }
+    rows = []
+    for i in range(0, len(_PLATFORM_ORDER), 2):
+        row = [InlineKeyboardButton(text=btn[p][0], url=btn[p][1])
+               for p in _PLATFORM_ORDER[i:i + 2] if btn[p][1]]
+        if row:
+            rows.append(row)
+    rows.append(_nav_row("s:home"))
+    return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
 async def scenario_search(message: Message, query: str) -> None:
-    # 22.12.2026 (wave F1/F8): бюджет «до N» отделяем от запроса; статус —
-    # честный: поиск по WB, кросс-сравнение по 4 площадкам — по ссылке/карточке.
+    # 22.12.2026 (wave F1/F8): бюджет «до N» отделяем от запроса.
+    # 26.12.2026: поиск идёт сразу по всем 4 площадкам параллельно;
+    # кросс-сравнение по ссылке/карточке больше не отдельная оговорка.
     q_clean, price_cap = _split_price_cap(query)
     # 22.12.2026 (review round 2): запрос был только бюджетом («до 15000») —
     # не ищем по мусору, честно просим название товара.
     if price_cap and not q_clean:
         await message.answer(
-            "😕 Укажите, какой товар искать — например, «наушники до 3000».")
+            "😕 Напиши, какой товар искать — например, «наушники до 3000».",
+            reply_markup=_nav_kb("s:home"))
         return
     search_q = q_clean or query
     band = _budget_band(price_cap)
     lo_rub = band[0] if band else None
     hi_rub = band[1] if band else price_cap
+
+    # uid для города Авито: тестовые фейки message могут не иметь from_user.
+    uid = None
+    try:
+        uid = message.from_user.id
+    except Exception:  # noqa: BLE001
+        uid = None
+    city = store.user_city_get(uid) if uid else None
 
     async def _wb_fetch(force: bool = False, with_floor: bool = True):
         """23.12.2026 (wave F7): поиск WB в ценовом диапазоне бюджета."""
@@ -1336,7 +1407,11 @@ async def scenario_search(message: Message, query: str) -> None:
             kw["price_max_u"] = int(hi_rub) * 100
             if with_floor and lo_rub:
                 kw["price_min_u"] = int(lo_rub) * 100
-        return await wb_api.search(search_q, force=force, **kw)
+        res = await wb_api.search(search_q, force=force, **kw)
+        # 26.12.2026: прод отдаёт (товары, ts); тестовые заглушки — список.
+        if isinstance(res, tuple):
+            return res
+        return res, None
 
     def _norm_rows(prods) -> list[dict]:
         return [norm_product(p) for p in prods
@@ -1345,11 +1420,13 @@ async def scenario_search(message: Message, query: str) -> None:
     def _rel(rs: list[dict]) -> list[dict]:
         return [r for r in rs if _search_relevant(search_q, r["name"])]
 
-    status = f"🔎 Ищу на WB: «{esc(search_q)}»…"
+    # Кнопки поисков по площадкам доступны сразу, ещё до готовности выдачи.
+    kb = _search_result_kb(search_q, city)
+    status = f"🔎 Ищу на WB, Ozon, Авито и Яндекс Маркете: «{esc(search_q)}»…"
     if price_cap:
         status += f"\n💰 Бюджет: до {money(price_cap * 100)}"
-    status += ("\nКросс-сравнение по 4 площадкам — пришли ссылку или карточку.")
-    status_msg = await message.answer(status)
+    status_msg = await message.answer(status, parse_mode=ParseMode.HTML,
+                                      reply_markup=kb)
 
     async def _edit(text: str, **kw) -> None:
         # 22.12.2026 (wave F6): статусное сообщение переиспользуется —
@@ -1362,127 +1439,155 @@ async def scenario_search(message: Message, query: str) -> None:
             pass
         await message.answer(text, **kw)
 
-    try:
-        products, src_ts = await _wb_fetch()
-    except wb_api.WbError as e:
-        store.signal_refresh()
-        # деградация к любому закешированному ответу по этому запросу
-        # (сначала с тем же ценовым диапазоном, затем шире)
-        cached = None
-        attempts: list[tuple[int | None, int | None]] = []
-        if price_cap:
-            attempts.append((lo_rub, hi_rub))
-            attempts.append((None, hi_rub))
-        attempts.append((None, None))
-        for _lo, _cap in attempts:
-            kw: dict = {}
-            if _cap is not None:
-                kw["price_max_u"] = int(_cap) * 100
-            if _lo:
-                kw["price_min_u"] = int(_lo) * 100
-            cached = store.cache_get_any(
-                "search_cache", "query_hash",
-                wb_api.cache_key(search_q, **kw))
-            if cached:
-                break
-        if cached:
-            products, src_ts = cached[1].get("products", []), cached[0]
-        else:
-            # 23.12.2026: технические подробности — только в лог; пользователю
-            # показываем реальные предложения Ozon/Яндекс Маркета, а если и там
-            # пусто — короткий человеческий текст без «демон не отдал пару».
-            log.warning("WB-поиск недоступен: %s", e)
-            try:
-                other = await _other_market_search(search_q, lo_rub, hi_rub)
-            except Exception as ex:  # noqa: BLE001
-                log.info("fallback search: %s", type(ex).__name__)
-                other = []
-            if not other:
-                await _edit("😕 Не получилось получить цены прямо сейчас. "
-                            "Попробуй ещё раз через пару минут или пришли "
-                            "ссылку на товар — сравню цены по площадкам.")
-                return
-            labels = {"ozon": "Ozon", "ym": "Яндекс Маркет"}
-            head = "🔎 Поиск по площадкам"
+    # ---------------- все 4 площадки параллельно ----------------------
+    async def _wb_first():
+        """WB: первый запрос + кэш-фолбэк при ошибке (деградация как раньше)."""
+        try:
+            prods, ts = await _wb_fetch()
+            return prods, ts, False
+        except wb_api.WbError as e:
+            store.signal_refresh()
+            # деградация к любому закешированному ответу по этому запросу
+            # (сначала с тем же ценовым диапазоном, затем шире)
+            cached = None
+            attempts: list[tuple[int | None, int | None]] = []
             if price_cap:
-                head += f"\n💰 Бюджет: до {money(price_cap * 100)}"
-            lines = [head, "<b>💸 Топ-5 по цене</b>"]
-            for r in other[:5]:
-                label = (f"{labels.get(r['platform'], r['platform'])} — "
-                         f"{esc(_short(r['title'], 64))}")
-                lines.append(f"<a href=\"{esc(r['url'])}\">{label}</a> | "
-                             f"{money(r['price_u'])}")
-            lines.append("\nКросс-сравнение по 4 площадкам — пришли ссылку "
-                         "или карточку.")
-            await _edit("\n".join(lines), parse_mode=ParseMode.HTML,
-                        disable_web_page_preview=True)
-            return
-    rows = _norm_rows(products)
-    rel = _rel(rows)
-    if rows and not rel:
+                attempts.append((lo_rub, hi_rub))
+                attempts.append((None, hi_rub))
+            attempts.append((None, None))
+            for _lo, _cap in attempts:
+                kw: dict = {}
+                if _cap is not None:
+                    kw["price_max_u"] = int(_cap) * 100
+                if _lo:
+                    kw["price_min_u"] = int(_lo) * 100
+                cached = store.cache_get_any(
+                    "search_cache", "query_hash",
+                    wb_api.cache_key(search_q, **kw))
+                if cached:
+                    break
+            if cached:
+                return cached[1].get("products", []), cached[0], False
+            # 23.12.2026: технические подробности — только в лог.
+            log.warning("WB-поиск недоступен: %s", e)
+            return [], None, True
+        except Exception as e:  # noqa: BLE001
+            # 26.12.2026: любая техническая ошибка WB — деградация, не крах
+            # сценария (остальные площадки работают параллельно).
+            store.signal_refresh()
+            log.warning("WB-поиск недоступен: %s: %s", type(e).__name__, e)
+            return [], None, True
+
+    async def _fetch_platform(platform: str, coro):
+        """Одна площадка под таймаутом; ошибка → деградация (пусто + флаг).
+
+        Возвращает (platform, items, failed): пустая выдача — НЕ деградация
+        («ничего не нашлось»), деградация — только ошибка/таймаут.
+        """
+        try:
+            items = await asyncio.wait_for(
+                coro, timeout=float(getattr(config, "PLATFORM_TIMEOUT_S", 25)))
+            return platform, list(items or []), False
+        except Exception as e:  # noqa: BLE001
+            log.info("search %s: %s", platform, type(e).__name__)
+            return platform, [], True
+
+    wb_result, *fetched = await asyncio.gather(
+        _wb_first(),
+        _fetch_platform("ozon", ozon_api.search(search_q)),
+        _fetch_platform("avito", avito_api.search(
+            search_q, region=city or config.DEFAULT_CITY)),
+        _fetch_platform("yandex", yandex_api.search(search_q)))
+    products, src_ts, wb_degraded = wb_result
+    other_results = {p: items for p, items, _failed in fetched}
+    degraded = {p: failed for p, _items, failed in fetched}
+
+    rows_wb = _norm_rows(products)
+    rel_wb = _rel(rows_wb)
+    if rows_wb and not rel_wb:
         # WB вернул мусор (1 нерелевантный товар из кэша/выдачи) — пробуем
         # живой запрос в обход кэша, затем честный отказ.
         try:
             products, src_ts = await _wb_fetch(force=True)
-            rows = _norm_rows(products)
-            rel = _rel(rows)
-        except wb_api.WbError:
+            rows_wb = _norm_rows(products)
+            rel_wb = _rel(rows_wb)
+        except Exception:  # noqa: BLE001
             pass
-    if price_cap and lo_rub and not rel:
+    if price_cap and lo_rub and not rel_wb:
         # 23.12.2026 (wave F7): в бюджетной полосе пусто (товар дешевле
         # полосы, напр. «чехол до 15000») — ищем по всему бюджету.
         try:
             products, src_ts = await _wb_fetch(with_floor=False)
-            rows = _norm_rows(products)
-            rel = _rel(rows)
-        except wb_api.WbError:
+            rows_wb = _norm_rows(products)
+            rel_wb = _rel(rows_wb)
+        except Exception:  # noqa: BLE001
             pass
-    if rows:
-        # 22.12.2026 (wave F3): вердикт релевантности ДО рендера топов —
-        # мусор не показываем, только отказ с уточнением.
-        if not rel:
-            sample = rows[0]["name"][:60]
+
+    plat_rows = {p: _norm_platform_rows(p, other_results.get(p))
+                 for p in ("ozon", "avito", "yandex")}
+    wb_rows = [dict(r, platform="wb", platform_label="WB", url="",
+                    nm=r.get("nm")) for r in rows_wb]
+    all_raw = (wb_rows
+               + [r for p in ("ozon", "avito", "yandex") for r in plat_rows[p]])
+    any_raw = bool(all_raw)
+    all_rel = [r for r in all_raw if _search_relevant(search_q, r["name"])]
+    any_rel = bool(all_rel)
+
+    # ---------------- пустые случаи ------------------------------------
+    if not any_rel:
+        if any_raw:
+            # 22.12.2026 (wave F3): вердикт релевантности ДО рендера топов —
+            # мусор не показываем, только отказ с уточнением.
             await _edit(
-                f"😕 WB по запросу «{esc(search_q)}» вернул только неподходящие "
-                f"товары (например, «{esc(sample)}») — попробуй другие слова "
-                f"или пришли ссылку на карточку.",
-                parse_mode=ParseMode.HTML)
-            return
-        rows = rel
-    if not rows:
-        await _edit("Ничего не нашлось по этому запросу. "
-                    "Попробуй другими словами.")
+                f"😕 По запросу «{esc(search_q)}» на площадках вернулись "
+                f"только неподходящие товары — попробуй другие слова или "
+                f"пришли ссылку на карточку.",
+                parse_mode=ParseMode.HTML, reply_markup=_nav_kb("s:home"))
+        elif wb_degraded or any(degraded.values()):
+            await _edit("😕 Не получилось получить цены прямо сейчас. "
+                        "Попробуй ещё раз через пару минут или пришли "
+                        "ссылку на товар — сравню цены по площадкам.",
+                        reply_markup=_nav_kb("s:home"))
+        else:
+            await _edit("Ничего не нашлось по этому запросу. "
+                        "Попробуй другими словами.",
+                        reply_markup=_nav_kb("s:home"))
         return
-    # 22.12.2026 (wave F1): фильтр по бюджету — лоты дороже верхней границы
-    # полосы (cap * 1.0333 при заданной полосе) не показываем.
-    if price_cap:
-        cap_hi_u = int(hi_rub) * 100
-        under = [r for r in rows if (r["price_u"] or 0) <= cap_hi_u]
-        if not under:
-            await _edit(
-                f"😕 В бюджете до {money(price_cap * 100)} по запросу "
-                f"«{esc(search_q)}» ничего нет — попробуй другие слова, "
-                f"пришли ссылку на карточку или посмотри варианты дороже.")
-            return
-        rows = under
+
+    # ---------------- бюджет и чистка ----------------------------------
+    hi_u = int(hi_rub) * 100 if price_cap else None
+    lo_u = int(lo_rub) * 100 if lo_rub else None
+    in_budget = [r for r in all_rel
+                 if not hi_u or (r["price_u"] or 0) <= hi_u]
+    if not in_budget:
+        await _edit(
+            f"😕 В бюджете до {money(price_cap * 100)} по запросу "
+            f"«{esc(search_q)}» ничего нет — попробуй другие слова или "
+            f"пришли ссылку на карточку.",
+            parse_mode=ParseMode.HTML, reply_markup=_nav_kb("s:home"))
+        return
+    # 23.12.2026: не-WB preferring ≥ lo_rub при наличии таких (как раньше
+    # в _other_market_search); WB уже отфильтрован серверным priceU.
+    if lo_u:
+        pref = [r for r in in_budget
+                if r["platform"] == "wb" or r["price_u"] >= lo_u]
+        if pref:
+            in_budget = pref
+
     # 17.12.2026: отсекаем мусорные «скидки −80%» и подозрительно дешёвые
-    # лоты (цена ниже 40% медианы выдачи) из обоих топов.
-    prices = sorted(r["price_u"] for r in rows if r["price_u"])
-    med_p = prices[len(prices) // 2] if prices else 0
-    clean = [r for r in rows
-             if r["disc"] < 70 and (not med_p or r["price_u"] * 5 >= med_p * 2)]
-    clean = clean or rows
+    # лоты (цена ниже 40% медианы выдачи) — только для WB-строк.
+    wb_prices = sorted(r["price_u"] for r in in_budget if r["platform"] == "wb")
+    med_p = wb_prices[len(wb_prices) // 2] if wb_prices else 0
+    clean = [r for r in in_budget
+             if r["platform"] != "wb"
+             or (r["disc"] < 70 and (not med_p or r["price_u"] * 5 >= med_p * 2))]
+    clean = clean or in_budget
     # 22.12.2026 (wave F7): лоты без отзывов идут после оценённых, с пометкой.
-    by_price = sorted(clean, key=lambda r: (_no_reviews(r), r["price_u"]))[:5]
-    good = [r for r in clean if r["feedbacks"] >= 50 and (r["rating"] or 0) > 0]
-    # «Лучшее качество» — брендовые лоты (без no-name реплик), затем рейтинг
-    branded = [r for r in good if (r.get("brand") or "").strip()]
-    by_rating = sorted(branded or good,
-                       key=lambda r: (-r["rating"], -r["feedbacks"]))[:3]
-    # 22.12.2026 (wave F6): не дублируем в топе по рейтингу лоты,
-    # уже показанные в топе по цене.
-    price_nms = {r["nm"] for r in by_price}
-    by_rating = [r for r in by_rating if r["nm"] not in price_nms]
+    ordered = sorted(clean,
+                     key=lambda r: (1 if r["platform"] == "wb"
+                                    and _no_reviews(r) else 0, r["price_u"]))
+    best = ordered[0]
+    rest = ordered[1:6]
 
     def _row_line(r: dict) -> str:
         # 22.12.2026 (wave F5): в ссылке — бренд+модель человеческим текстом,
@@ -1496,22 +1601,84 @@ async def scenario_search(message: Message, query: str) -> None:
                 f"{money(r['price_u'])} | −{r['disc']}% | ⭐{r['rating']} | "
                 f"{r['feedbacks']} отв.{mark}")
 
+    def _plat_line(r: dict) -> str:
+        """Строка не-WB лота: label: <a>title</a> | цена."""
+        return (f"{esc(r['platform_label'])}: "
+                f"<a href=\"{esc(r['url'])}\">"
+                f"{esc(_short(r['name'], 64))}</a> | "
+                f"{money(r['price_u'])}")
+
+    # Топ-3 по рейтингу — только WB (рейтинг/отзывы есть у WB-строк).
+    good = [r for r in clean
+            if r["platform"] == "wb" and r["feedbacks"] >= 50
+            and (r["rating"] or 0) > 0]
+    # «Лучшее качество» — брендовые лоты (без no-name реплик), затем рейтинг
+    branded = [r for r in good if (r.get("brand") or "").strip()]
+    by_rating = sorted(branded or good,
+                       key=lambda r: (-r["rating"], -r["feedbacks"]))[:3]
+    # 22.12.2026 (wave F6): не дублируем в топе по рейтингу лоты,
+    # уже показанные как лучший вариант или в топе по цене.
+    shown = {_row_key(best)} | {_row_key(r) for r in rest}
+    by_rating = [r for r in by_rating if _row_key(r) not in shown]
+
     def _render(verdict_html: str | None) -> str:
-        # 23.12.2026: статус-сообщение переиспользуется правкой, поэтому
-        # бюджет и честная сноска перенесены в финальный текст выдачи.
-        head = "🔎 WB-поиск"
+        head = "🔎 Поиск по всем площадкам"
         if price_cap:
             head += f"\n💰 Бюджет: до {money(price_cap * 100)}"
-        head += "\nКросс-сравнение по 4 площадкам — пришли ссылку или карточку."
-        # 23.12.2026 (wave F7): в бюджете — честная подпись «в бюджете»
-        price_title = "💸 Топ-5 по цене" + (" в бюджете" if price_cap else "")
-        lines = [head, f"<b>{price_title}</b>"]
-        for r in by_price:
-            lines.append(_row_line(r))
+        lines = [head]
+        # 🏆 Лучший вариант — детерминированный первый по цене.
+        if best["platform"] == "wb":
+            label = esc(_short(best["name"], 64))
+            brand = (best.get("brand") or "").strip()
+            if brand:
+                label = f"{esc(_short(brand, 24))} — {label}"
+            mark = " ⚠️ нет отзывов" if _no_reviews(best) else ""
+            extras = (f" | −{best['disc']}% | ⭐{best['rating']} | "
+                      f"{best['feedbacks']} отв.{mark}")
+            lines.append("\n<b>🏆 Лучший вариант</b>")
+            lines.append(
+                f"<a href=\"{catalog_url(best['nm'])}\">{label}</a>"
+                f"{extras} | <b>{money(best['price_u'])}</b>")
+        else:
+            lines.append("\n<b>🏆 Лучший вариант</b>")
+            lines.append(
+                f"{esc(best['platform_label'])} — "
+                f"<a href=\"{esc(best['url'])}\">"
+                f"{esc(_short(best['name'], 64))}</a> | "
+                f"<b>{money(best['price_u'])}</b>")
+        if rest:
+            # 23.12.2026 (wave F7): в бюджете — честная подпись «в бюджете»
+            price_title = "💸 Топ-5 по цене" + (" в бюджете" if price_cap else "")
+            lines.append(f"\n<b>{price_title}</b>")
+            for r in rest:
+                if r["platform"] == "wb":
+                    lines.append(_row_line(r))
+                else:
+                    lines.append(_plat_line(r))
         if by_rating:
             lines.append("\n<b>⭐ Топ-3 по рейтингу (≥50 отзывов)</b>")
             for r in by_rating:
                 lines.append(_row_line(r))
+        lines.append("\n<b>🌐 По площадкам</b>")
+        plat_all = {"wb": wb_rows, **plat_rows}
+        # «от …» — минимальная цена релевантных строк площадки В БЮДЖЕТЕ
+        # (то, что реально показано); N — вся выдача площадки. Пусто в
+        # бюджете, но не деград → «ничего не нашлось».
+        inb = {p: [r for r in in_budget if r["platform"] == p]
+               for p in _PLATFORM_ORDER}
+        for p in _PLATFORM_ORDER:
+            label = _platform_label(p)
+            rows_p = plat_all[p]
+            if p == "wb" and wb_degraded and not rows_p:
+                lines.append(f"• {label}: не ответил")
+            elif inb[p]:
+                mn = min(r["price_u"] for r in inb[p])
+                lines.append(f"• {label}: от {money(mn)} "
+                             f"(найдено {len(inb[p])})")
+            elif degraded.get(p):
+                lines.append(f"• {label}: не ответил")
+            else:
+                lines.append(f"• {label}: ничего не нашлось")
         note = cache_note(src_ts)
         if note:
             lines.append(note)
@@ -1520,22 +1687,29 @@ async def scenario_search(message: Message, query: str) -> None:
         return "\n".join(lines)
 
     # 22.12.2026 (wave F6): одно сообщение — топы с плейсхолдером вердикта,
-    # затем правка готовым вердиктом.
+    # затем правка готовым вердиктом. Кнопки поисков — только в финальной
+    # правке (26.12.2026).
     await _edit(_render(None), parse_mode=ParseMode.HTML,
                 disable_web_page_preview=True)
 
-    # 22.12.2026 (wave F4): при дрейфе выдачи от категории запроса вердикт
-    # запрещает рекомендовать «чужие» товары (только уточнение). Если rel
-    # пуст — отказ выше, до search_verdict дело не доходит.
     # 25.12.2026: до вердикта доходят только строки, прошедшие фильтр
     # явных конфликтов атрибутов (_search_relevant + search_spec), поэтому
     # mismatch=False: старый drift-флаг заставлял LLM отказывать («ни один
     # не соответствует») на уже отфильтрованной релевантной выдаче.
-    combined = list({r["nm"]: r for r in by_price + by_rating}.values())
-    vtext = await verdict.search_verdict(search_q, combined, mismatch=False,
+    vrows: list[dict] = []
+    vkeys: set[str] = set()
+    for r in [best] + rest + by_rating:
+        k = _row_key(r)
+        if k in vkeys:
+            continue
+        vkeys.add(k)
+        vrows.append(r)
+    vrows = vrows[:8]
+    vtext = await verdict.search_verdict(search_q, vrows, mismatch=False,
                                          price_cap=price_cap)
     await _edit(_render(md_safe(vtext)),
-                parse_mode=ParseMode.HTML, disable_web_page_preview=True)
+                parse_mode=ParseMode.HTML, disable_web_page_preview=True,
+                reply_markup=kb)
 
 
 # ---------------- команды ----------------
@@ -1653,7 +1827,7 @@ async def cmd_start(message: Message,
         plus = int(getattr(config, "REF_BONUS_SLOTS", 1))
         await message.answer(
             "🎁 Тебя пригласил друг. Сравни первый товар — и вы оба получите "
-            f"+{plus} слот отслеживания.")
+            f"+{plus} слот отслеживания.", reply_markup=_nav_kb("s:home"))
     # Знакомство: спрашиваем город один раз (решение владельца 12.12.2026) —
     # он понадобится для сравнения доставки и сроков. Не пристаём повторно.
     if not store.user_city_get(uid) and not store.user_city_asked(uid):
@@ -1662,7 +1836,8 @@ async def cmd_start(message: Message,
             "📍 И вопрос при знакомстве: в каком городе сравнивать доставку "
             "и сроки? Ответь просто названием города одним сообщением. "
             f"Пока город неизвестен, буду считать «{config.DEFAULT_CITY}»;"
-            " поменять можно кнопкой «📍 Город» в меню.")
+            " поменять можно кнопкой «📍 Город» в меню.",
+            reply_markup=_nav_kb("s:home"))
 
 
 async def cmd_city(message: Message, command: CommandObject) -> None:
@@ -1675,7 +1850,7 @@ async def cmd_city(message: Message, command: CommandObject) -> None:
     if not _looks_like_city(arg):
         await message.answer(
             "Похоже, это не название города — нужно короткое имя без ссылок "
-            "и цифр, например: Казань")
+            "и цифр, например: Казань", reply_markup=_nav_kb("s:city"))
         return
     store.user_city_set(uid, arg)
     await message.answer(f"📍 Запомнил город: {esc(arg)}.",
@@ -2801,20 +2976,22 @@ async def on_photo(message: Message) -> None:
     if not title:
         await message.answer(
             "😕 Не смог распознать товар на фото. Пришли ссылку на товар "
-            "или название текстом — сравню цены.")
+            "или название текстом — сравню цены.",
+            reply_markup=_nav_kb("s:home"))
         return
     try:
         store.event_log(uid, "vision", payload=title[:100])
     except Exception:  # noqa: BLE001
         pass
     await message.answer(f"📷 На фото похоже на: «{esc(title[:80])}». "
-                         "Сравниваю цены…")
+                         "Сравниваю цены…", reply_markup=_nav_kb("s:home"))
     try:
         await _send_compare(message, title)
     except Exception as e:  # noqa: BLE001
         log.warning("vision compare: %s", e)
         await message.answer("Не получилось сравнить — попробуй прислать "
-                             "название текстом.")
+                             "название текстом.",
+                             reply_markup=_nav_kb("s:home"))
 
 
 async def cmd_price(message: Message, command: CommandObject) -> None:
@@ -2822,7 +2999,7 @@ async def cmd_price(message: Message, command: CommandObject) -> None:
     if not arg.isdigit():
         await message.answer(
             "Пришли артикул WB числом, например 734458915 — или ссылку на "
-            "товар.")
+            "товар.", reply_markup=_nav_kb("s:home"))
         return
     nm = int(arg)
     card_data, _ = None, None
@@ -2848,7 +3025,8 @@ async def cmd_price(message: Message, command: CommandObject) -> None:
         store.signal_refresh()
         await message.answer(
             f"Не вижу сейчас цену артикула {nm} — не могу взять её за базу. "
-            "Попробуй через пару минут или сначала пришли ссылку на товар.")
+            "Попробуй через пару минут или сначала пришли ссылку на товар.",
+            reply_markup=_nav_kb("s:home"))
         return
     ok_add, used, limit = _tariff_gate(message.from_user.id)
     if not ok_add:
@@ -3077,7 +3255,8 @@ def _compare_kb(offers: list[dict], best: dict | None,
     if ch_url:
         rows.append([InlineKeyboardButton(text="📣 Канал с находками",
                                           url=ch_url)])
-    return InlineKeyboardMarkup(inline_keyboard=rows) if rows else None
+    rows.append(_nav_row("s:home"))
+    return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
 async def _ym_link(url: str, title: str = "",
@@ -3206,7 +3385,8 @@ async def _send_compare(message, name: str,
         store.event_log(uid, "compare", platform=src_key)
         await message.answer(
             f"😕 «{esc(name[:70])}» — это не сам товар (аксессуар, запчасть, "
-            "картина или значок). Сравниваю только целые товары.")
+            "картина или значок). Сравниваю только целые товары.",
+            reply_markup=_nav_kb("s:home"))
         return
     if rule_rep:
         _trace_reject("replica", source="rule", rule_rep=True, sem_rep=False,
@@ -3220,7 +3400,7 @@ async def _send_compare(message, name: str,
             f"😕 «{esc(name[:70])}» — реплика или «по мотивам»: это не оригинал. "
             "Сравниваю только оригинальные товары — у копий другая цена, "
             "комплектация и качество, подбирать к ним аналоги оригинала "
-            "некорректно.")
+            "некорректно.", reply_markup=_nav_kb("s:home"))
         return
     if conflict:
         get_trace()["conflict"] = {
@@ -3230,12 +3410,12 @@ async def _send_compare(message, name: str,
     if echo_name:
         await message.answer(
             f"🔀 Ищу «{esc(name[:70])}» на WB, Ozon, Авито и Яндекс Маркете. "
-            "Это займёт до минуты…")
+            "Это займёт до минуты…", reply_markup=_nav_kb("s:home"))
     else:
         # После карточки название уже показано под фото — не дублируем его.
         await message.answer(
             "🔀 Сравниваю цены на WB, Ozon, Авито и Яндекс Маркете. "
-            "Это займёт до минуты…")
+            "Это займёт до минуты…", reply_markup=_nav_kb("s:home"))
     source = None
     if src_key and source_price_u:
         source = {"platform": src_key, "price_u": source_price_u,
@@ -3289,7 +3469,8 @@ async def _send_compare(message, name: str,
         _trace_stage("total", time.monotonic() - t_all)
         _timing_save(uid)
         store.event_log(uid, "compare", platform=src_key)
-        await message.answer(f"😕 «{esc(name[:70])}» — {offers_res}")
+        await message.answer(f"😕 «{esc(name[:70])}» — {offers_res}",
+                             reply_markup=_nav_kb("s:home"))
         return
     if isinstance(offers_res, BaseException):
         raise offers_res
@@ -3330,7 +3511,8 @@ async def _send_compare(message, name: str,
         store.event_log(uid, "compare", platform=src_key)
         await message.answer(
             f"😕 «{esc(name[:70])}» — это не сам товар (аксессуар, запчасть, "
-            "картина или значок). Сравниваю только целые товары.")
+            "картина или значок). Сравниваю только целые товары.",
+            reply_markup=_nav_kb("s:home"))
         return
     if is_rep:
         _trace_reject(
@@ -3346,7 +3528,7 @@ async def _send_compare(message, name: str,
             f"😕 «{esc(name[:70])}» — реплика или «по мотивам»: это не оригинал. "
             "Сравниваю только оригинальные товары — у копий другая цена, "
             "комплектация и качество, подбирать к ним аналоги оригинала "
-            "некорректно.")
+            "некорректно.", reply_markup=_nav_kb("s:home"))
         return
     head: list[str] = ["🔍 " + cross.spec_line(name, specs_text or "",
                                                  cross.matching_warnings())]
@@ -3698,7 +3880,8 @@ async def _send_compare(message, name: str,
         try:
             await message.answer(
                 "🎁 Первое сравнение засчитано: тебе начислено "
-                f"+{plus} слот отслеживания.")
+                f"+{plus} слот отслеживания.",
+                reply_markup=_nav_kb("s:home"))
         except Exception:  # noqa: BLE001
             pass
     _trace_stage("total", time.monotonic() - t_all)
@@ -3729,7 +3912,7 @@ async def cmd_compare(message: Message, command: CommandObject) -> None:
     if not arg:
         await message.answer(
             "Пришли название товара, например: наушники AirPods Pro 3 — или "
-            "ссылку на товар.")
+            "ссылку на товар.", reply_markup=_nav_kb("s:home"))
         return
     await _send_compare(message, arg[:120], echo_name=True)
 
@@ -4427,12 +4610,12 @@ async def on_text(message: Message) -> None:
         store.pay_pending_clear(uid)
         if pp["pending_method"] == "card":
             await message.answer("📧 Записал — готовлю ссылку на оплату "
-                                 "картой…")
+                                 "картой…", reply_markup=_nav_kb("s:tariff"))
             await _start_card_payment(message.bot, message.chat.id, uid,
                                       plan, text)
         else:
             await message.answer("📧 Записал — готовлю QR для оплаты через "
-                                 "СБП…")
+                                 "СБП…", reply_markup=_nav_kb("s:tariff"))
             await _start_sbp_payment(message.bot, message.chat.id, uid,
                                      plan, text)
         return
@@ -4475,7 +4658,8 @@ async def on_text(message: Message) -> None:
         u = osm.group(0)
         if not u.lower().startswith("http"):
             u = "https://" + u
-        await message.answer("🔎 Открываю короткую ссылку Ozon…")
+        await message.answer("🔎 Открываю короткую ссылку Ozon…",
+                             reply_markup=_nav_kb("s:home"))
         sku = None
         try:
             sku = await ozon_api.resolve_short(u)
@@ -4487,12 +4671,14 @@ async def on_text(message: Message) -> None:
                 log.warning("ozon resolve_short %s: %s", u, e)
                 await message.answer(
                     "😕 Ozon не открылся. "
-                    "Попробуй прислать полную ссылку на товар.")
+                    "Попробуй прислать полную ссылку на товар.",
+                    reply_markup=_nav_kb("s:home"))
                 return
         if not sku:
             await message.answer(
                 "По этой короткой ссылке не нашёл товар Ozon. Пришли "
-                "полную ссылку вида ozon.ru/product/… — разберу карточку.")
+                "полную ссылку вида ozon.ru/product/… — разберу карточку.",
+                reply_markup=_nav_kb("s:home"))
             return
         await scenario_ozon_item(message, sku)
         return
@@ -4504,7 +4690,8 @@ async def on_text(message: Message) -> None:
         if not yandex_api.url_id(u):
             await message.answer(
                 "Это ссылка Яндекс Маркета, но не на товар. Пришли ссылку "
-                "вида market.yandex.ru/card/…/<id> — разберу цену и продавца.")
+                "вида market.yandex.ru/card/…/<id> — разберу цену и продавца.",
+                reply_markup=_nav_kb("s:home"))
             return
         await scenario_yandex_item(message, u)
         return
@@ -4516,14 +4703,16 @@ async def on_text(message: Message) -> None:
         if not re.search(r"_\d{6,}", u):
             await message.answer(
                 "Это ссылка Авито, но не на объявление. Пришли ссылку "
-                "вида avito.ru/moskva/..._1234567890 — разберу цену и продавца.")
+                "вида avito.ru/moskva/..._1234567890 — разберу цену и продавца.",
+                reply_markup=_nav_kb("s:home"))
             return
         await scenario_avito_item(message, u)
         return
     if URL_RE.search(text):
         await message.answer(
             "Ссылки я понимаю с WB, Ozon, Авито и Яндекс Маркета — "
-            "пришли ссылку на товар или объявление (или артикул WB).")
+            "пришли ссылку на товар или объявление (или артикул WB).",
+            reply_markup=_nav_kb("s:home"))
         return
     if not _search_query_ok(text):
         await message.answer(
@@ -5144,7 +5333,9 @@ async def main() -> None:
     dp.pre_checkout_query.register(on_pre_checkout)
     dp.message.register(on_photo, F.photo)
     dp.message.register(on_text, F.text)
-    dp.message.register(lambda m: m.answer("Пришли текст или ссылку 🙂"), ~F.text)
+    dp.message.register(
+        lambda m: m.answer("Пришли текст или ссылку 🙂",
+                           reply_markup=_nav_kb("s:home")), ~F.text)
     dp.callback_query.register(on_watch_cb, F.data.startswith("w:"))
     dp.callback_query.register(
         # Волна C1 (P2-9): новые кнопки «✅ В подписке» шлют s:unsub;

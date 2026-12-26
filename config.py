@@ -538,6 +538,18 @@ CATALOG_URL_WB = os.getenv(
     "CATALOG_URL_WB", "https://www.wildberries.ru/catalog/{nm}/detail.aspx")
 CATALOG_URL_OZON = os.getenv(
     "CATALOG_URL_OZON", "https://www.ozon.ru/product/{sku}/")
+# 26.12.2026: URL-шаблоны поисковых страниц площадок — кнопки «🔎 …» под
+# выдачей текстового поиска по всем 4 площадкам. Плейсхолдеры: {q} —
+# quote(query); у Авито дополнительно {region} — слаг города.
+SEARCH_URL_WB = os.getenv(
+    "SEARCH_URL_WB",
+    "https://www.wildberries.ru/catalog/0/search.aspx?search={q}")
+SEARCH_URL_OZON = os.getenv(
+    "SEARCH_URL_OZON", "https://www.ozon.ru/search/?text={q}")
+SEARCH_URL_AVITO = os.getenv(
+    "SEARCH_URL_AVITO", "https://www.avito.ru/{region}?q={q}")
+SEARCH_URL_YANDEX = os.getenv(
+    "SEARCH_URL_YANDEX", "https://market.yandex.ru/search?text={q}")
 ADS_ENABLED = os.getenv("ADS_ENABLED", "0").strip().lower() in (
     "1", "true", "yes", "on")
 ADS_MONTHLY_CAP_U = int(os.getenv("ADS_MONTHLY_CAP_U", "0"))

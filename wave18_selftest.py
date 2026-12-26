@@ -30,10 +30,13 @@ sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8",
 REPO = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, REPO)
 
+import avito_api  # noqa: E402
 import bot  # noqa: E402
 import config  # noqa: E402
+import ozon_api  # noqa: E402
 import store  # noqa: E402
 import verdict  # noqa: E402
+import yandex_api  # noqa: E402
 
 CHECKS = 0
 FAILS = []
@@ -87,6 +90,9 @@ class _Mocks:
         self.search_calls = []
         self.verdict_calls = []
         self._orig_wb = bot.wb_api.search
+        self._orig_oz = ozon_api.search
+        self._orig_av = avito_api.search
+        self._orig_ym = yandex_api.search
         self._orig_v = verdict.search_verdict
 
     def __enter__(self):
@@ -94,16 +100,25 @@ class _Mocks:
             self.search_calls.append((query, force))
             return self.products, None
 
+        async def fake_empty(*a, **kw):
+            return []
+
         async def fake_verdict(query, rows, mismatch=False, **kw):
             self.verdict_calls.append((query, rows, mismatch))
             return self.verdict_text
 
         bot.wb_api.search = fake_search
+        ozon_api.search = fake_empty
+        avito_api.search = fake_empty
+        yandex_api.search = fake_empty
         verdict.search_verdict = fake_verdict
         return self
 
     def __exit__(self, *a):
         bot.wb_api.search = self._orig_wb
+        ozon_api.search = self._orig_oz
+        avito_api.search = self._orig_av
+        yandex_api.search = self._orig_ym
         verdict.search_verdict = self._orig_v
 
 
@@ -271,10 +286,9 @@ try:
     with m8:
         run(bot.scenario_search(msg8, "чехол"))
     st8 = msg8.sent[0][0]
-    check("F8: статус — WB-поиск + заметка про кросс-сравнение по ссылке",
-          "Ищу на WB" in st8
-          and "кросс-сравнение по 4 площадкам — пришли ссылку или карточку"
-          in st8.lower(), st8)
+    check("F8: статус — поиск по всем 4 площадкам",
+          "Ищу на WB, Ozon, Авито и Яндекс Маркете" in st8
+          and "кросс-сравнение по 4 площадкам" not in st8.lower(), st8)
 
 finally:
     config.DB_FILE = orig_db

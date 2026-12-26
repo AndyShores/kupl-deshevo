@@ -730,14 +730,18 @@ async def item_verdict(name, brand, rating, feedbacks, price_u, min_price_u,
 def build_search_prompt(query: str, rows: list[dict],
                         mismatch: bool = False,
                         price_cap: int | None = None) -> str:
-    lines = [f"Запрос покупателя: «{query}». Варианты с WB:"]
+    lines = [f"Запрос покупателя: «{query}». "
+             "Варианты с площадок (WB, Ozon, Авито, Яндекс Маркет):"]
     if price_cap:
         lines.append(f"Бюджет покупателя: до {int(price_cap)} ₽; все варианты "
                      "уже в этом бюджете.")
     for r in rows:
+        plat = str(r.get("platform_label") or "").strip()
+        prefix = f"[{plat}] " if plat else ""
         lines.append(
-            f"- {r['name'][:60]} ({r['brand'] or 'no-name'}): {money(r['price_u'])}, "
-            f"рейтинг {r.get('rating')}, отзывов {r.get('feedbacks')}")
+            f"- {prefix}{r['name'][:60]} ({r['brand'] or 'no-name'}): "
+            f"{money(r['price_u'])}, рейтинг {r.get('rating')}, "
+            f"отзывов {r.get('feedbacks')}")
     lines.append("Посоветуй 1-2 лучших варианта под типичную задачу и объясни выбор "
                  "по цифрам. Кратко. Не выдумывай бренд, не объясняй происхождение "
                  "запроса и не делай выводов, которых нет в списке товаров.")
@@ -770,13 +774,27 @@ def fallback_search_verdict(query: str, rows: list[dict],
              and (r.get("rating") or 0) > 0]
     btxt = f" в бюджете до {int(price_cap)} ₽" if price_cap else ""
     lines = [f"🧭 По запросу «{query}»{btxt} (без LLM, по цифрам):"]
-    lines.append(f"💸 Дешевле всех: {best_price['name'][:50]} — "
-                 f"{money(best_price['price_u'])} (арт. {best_price['nm']}).")
+
+    def _plat(r: dict) -> str:
+        """26.12.2026: метка площадки, если строка из не-WB источника."""
+        plat = str(r.get("platform_label") or "").strip()
+        return f" ({plat})" if plat else ""
+
+    def _art(r: dict) -> str:
+        # 26.12.2026: строки площадок не содержат «nm» — .get без KeyError;
+        # пустой артикул (Авито/Яндекс) не показываем.
+        nm = r.get("nm")
+        return f" (арт. {nm})" if nm else ""
+
+    lines.append(f"💸 Дешевле всех: {best_price['name'][:50]}"
+                 f"{_plat(best_price)} — {money(best_price['price_u'])}"
+                 f"{_art(best_price)}.")
     if rated:
         top = max(rated, key=lambda r: (r.get("rating") or 0, r.get("feedbacks") or 0))
-        lines.append(f"⭐ Лучшее качество: {top['name'][:50]} — рейтинг "
+        lines.append(f"⭐ Лучшее качество: {top['name'][:50]}"
+                     f"{_plat(top)} — рейтинг "
                      f"{top.get('rating')}, {top.get('feedbacks')} отв., "
-                     f"{money(top['price_u'])} (арт. {top['nm']}).")
+                     f"{money(top['price_u'])}{_art(top)}.")
     return "\n".join(lines)
 
 

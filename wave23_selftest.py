@@ -184,13 +184,13 @@ try:
                          source_label="", src_key="yandex",
                          url_map={MARKET_URL: SHORT_URL})
     urls = [b.url for row in kb.inline_keyboard for b in row
-            if "kupl_deshevo" not in (b.url or "")]
+            if b.url and "kupl_deshevo" not in b.url]
     check("Y6 _compare_kb: кнопка «Купить» на короткой реферальной ссылке",
           urls == [SHORT_URL], urls)
     kb2 = bot._compare_kb(offers, offers[0], None, source_url="",
                           source_label="", src_key="yandex")
     urls2 = [b.url for row in kb2.inline_keyboard for b in row
-             if "kupl_deshevo" not in (b.url or "")]
+             if b.url and "kupl_deshevo" not in b.url]
     check("Y6 _compare_kb без url_map: исходный URL (совместимость)",
           urls2 == [MARKET_URL], urls2)
 
@@ -231,6 +231,7 @@ try:
     verdict.item_verdict = fake_item_verdict
     msg = _Msg()
     try:
+        bot._trace_reset()
         run(bot.scenario_yandex_item(msg, MARKET_URL))
     finally:
         bot.yandex_api.item = orig_item

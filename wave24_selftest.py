@@ -24,6 +24,7 @@ sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8",
 REPO = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, REPO)
 
+import avito_api  # noqa: E402
 import bot  # noqa: E402
 import config  # noqa: E402
 import ozon_api  # noqa: E402
@@ -76,9 +77,9 @@ def _last_text(msg):
 
 orig_db = config.DB_FILE
 tmpdir = tempfile.mkdtemp(prefix="wave24_")
-orig = (bot.wb_api.search, ozon_api.search, yandex_api.search,
-        verdict.search_verdict, token_daemon.EDGE_PID_FILE,
-        token_daemon.subprocess.run)
+orig = (bot.wb_api.search, ozon_api.search, avito_api.search,
+        yandex_api.search, verdict.search_verdict,
+        token_daemon.EDGE_PID_FILE, token_daemon.subprocess.run)
 try:
     config.DB_FILE = Path(tmpdir) / "test.db"
     store.init_db()
@@ -108,8 +109,12 @@ try:
              "url": "https://market.yandex.ru/card/ym/2"},
         ]
 
+    async def av_empty(*a, **kw):
+        return []
+
     bot.wb_api.search = wb_dead
     ozon_api.search = oz_ok
+    avito_api.search = av_empty
     yandex_api.search = ym_ok
     verdict.search_verdict = verdict_stub
     msg = _Msg()
@@ -123,12 +128,16 @@ try:
     check("F1 fallback: в тексте пользователю нет технических подробностей",
           "демон" not in txt.lower() and "куки" not in txt.lower()
           and "WB сейчас недоступна" not in txt, txt[:500])
+    check("F1 сводка: WB не ответил, Ozon и Яндекс найдены",
+          "WB: не ответил" in txt and "Ozon: от 35 000 ₽" in txt
+          and "Яндекс Маркет: от 40 000 ₽" in txt, txt[:700])
 
     # ---------------- F2: всё недоступно → человеческий текст -------
     async def both_fail(*a, **kw):
         raise RuntimeError("relay недоступен")
 
     ozon_api.search = both_fail
+    avito_api.search = both_fail
     yandex_api.search = both_fail
     msg2 = _Msg()
     run(bot.scenario_search(msg2, "Ноутбук до 50000"))
@@ -162,9 +171,9 @@ try:
           (config.LLM_MODEL, config.LLM_ENDPOINTS["tesla4070"]["model"]))
 
 finally:
-    (bot.wb_api.search, ozon_api.search, yandex_api.search,
-     verdict.search_verdict, token_daemon.EDGE_PID_FILE,
-     token_daemon.subprocess.run) = orig
+    (bot.wb_api.search, ozon_api.search, avito_api.search,
+     yandex_api.search, verdict.search_verdict,
+     token_daemon.EDGE_PID_FILE, token_daemon.subprocess.run) = orig
     config.DB_FILE = orig_db
     shutil.rmtree(tmpdir, ignore_errors=True)
 

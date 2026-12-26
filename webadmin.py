@@ -1481,6 +1481,96 @@ _PUBLIC_CSS = (
 )
 
 
+# Блок партнёров «Наши проекты» — единый дизайн экосистемы (тёмная лента + карточки).
+# СОТКА — featured-карточка с оригинальным wordmark-логотипом сайта (инлайн-SVG).
+_PUBLIC_BAND_CARDS = [
+    ("https://pravoiraschet.ru", "Право и Расчёт",
+     "Калькуляторы по закону: неустойка, налоги, сроки — и платные документы за минуту."),
+    ("https://pravoiraschet.ru/meteo", "Метео и самочувствие",
+     "Магнитные бури, давление и погода по городам + Telegram-бот с дневником самочувствия."),
+    ("https://gorit-chek.ru", "Горит чек?",
+     "Расшифровка кодов OBD2: что значит ошибка на панели и можно ли ехать."),
+    ("https://help-hub.ru", "HelpHub",
+     "Генераторы претензий и жалоб в ведомства: от расчёта суммы до готового документа."),
+    ("https://complient.ru", "Комплаент",
+     "152-ФЗ, техсбор и самозанятые: чек-листы, калькуляторы и автоскан сайта."),
+    ("https://metalcure.ru", "MetalCure",
+     "Металл-портал: инструменты, баунти и монеты Cure Coins для мастеров."),
+    ("https://www.rustore.ru", "AndyShores · RuStore",
+     "Девять полезных Android-приложений: счётчики, растяжка, топливо, метроном."),
+]
+_PUBLIC_BAND_ARROW = (
+    '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">'
+    '<path d="M4 12L12 4M6 4h6v6" stroke="currentColor" stroke-width="1.6" '
+    'stroke-linecap="round" stroke-linejoin="round"/></svg>')
+
+
+def _public_band(source: str = "kupl") -> str:
+    utm = ("?utm_source=" + source + "&utm_medium=crosspromo"
+           "&utm_campaign=helper-network-2026-12&utm_content=partners-band")
+    cards = "".join(
+        '<li><a class="pb-card" href="' + href + utm + '" rel="noopener">'
+        '<span class="pb-cardname">' + name + _PUBLIC_BAND_ARROW + "</span>"
+        '<span class="pb-carddesc">' + desc + "</span></a></li>"
+        for href, name, desc in _PUBLIC_BAND_CARDS)
+    logo = (
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 3239.63 562" '
+        'width="132" height="23" role="img" aria-label="сотка. — логотип СОТКА">'
+        '<title>сотка.</title>'
+        '<g transform="translate(-34,550)" fill="#EDEEF2">'
+        '<path transform="translate(0.00,0) scale(1,-1)" d="M317 -12Q231 -12 168 23Q105 58 69.5 121Q34 184 34 269Q34 354 69.5 416.5Q105 479 168 514.5Q231 550 317 550Q391 550 450 523.5Q509 497 546 448.5Q583 400 590 332L414 324Q407 373 381 397.5Q355 422 317 422Q266 422 238.5 382Q211 342 211 269Q211 195 238.5 155Q266 115 317 115Q356 115 382.5 140Q409 165 414 218L590 212Q584 143 548 92.5Q512 42 453 15Q394 -12 317 -12Z"/>'
+        '<path transform="translate(584.17,0) scale(1,-1)" d="M317 -12Q232 -12 168.5 23Q105 58 69.5 121Q34 184 34 269Q34 354 69.5 417Q105 480 168.5 515Q232 550 317 550Q402 550 465 515Q528 480 563.5 417Q599 354 599 269Q599 184 563.5 121Q528 58 465 23Q402 -12 317 -12ZM317 115Q367 115 394.5 155Q422 195 422 269Q422 342 394.5 382.5Q367 423 317 423Q266 423 238.5 382.5Q211 342 211 269Q211 195 238.5 155Q266 115 317 115Z"/>'
+        '<path transform="translate(1171.13,0) scale(1,-1)" d="M208 0L208 411L34 411L34 538L554 538L554 411L380 411L380 0Z"/>'
+        '<path transform="translate(1715.30,0) scale(1,-1)" d="M429 0L217 264L425 538L625 538L404 265L629 0ZM61 0L61 538L234 538L234 0Z"/>'
+        '<path transform="translate(2309.47,0) scale(1,-1)" d="M226 -12Q142 -12 88 27Q34 66 34 135Q34 206 80 245Q126 284 214 302L381 336Q381 383 360.5 407.5Q340 432 302 432Q264 432 242.5 413.5Q221 395 215 361L43 367Q59 460 126 505Q193 550 302 550Q428 550 490.5 493Q553 436 553 323L553 153Q553 128 561.5 120Q570 112 585 112L598 112L598 0Q590 -3 572 -5Q554 -7 537 -7Q506 -7 477 3.5Q448 14 429 41.5Q410 69 410 121L423 108Q413 72 387.5 44.5Q362 17 322 2.5Q282 -12 226 -12ZM271 100Q303 100 328 113Q353 126 367 151Q381 176 381 213L381 235L277 211Q246 204 228.5 189.5Q211 175 211 151Q211 127 226 113.5Q241 100 271 100Z"/>'
+        '<rect fill="#C6F135" x="3113.63" y="-160.00" width="160.00" height="160.00"/></g></svg>')
+    return (
+        '<section class="pb-band" aria-label="Наши проекты — партнёры экосистемы">'
+        '<style>'
+        '.pb-band{background:linear-gradient(135deg,#0d1117 0%,#131a24 55%,#0f1620 100%);'
+        'color:#edeef2;padding:40px 16px 44px}'
+        '.pb-inner{max-width:1080px;margin:0 auto}'
+        '.pb-head{display:flex;flex-wrap:wrap;align-items:baseline;gap:8px 16px;margin:0 0 6px}'
+        '.pb-title{margin:0;font-size:clamp(20px,3vw,28px);font-weight:800;letter-spacing:-.02em}'
+        '.pb-sub{margin:0 0 22px;font-size:14px;line-height:1.5;color:rgba(237,238,242,.62);max-width:640px}'
+        '.pb-feature{display:flex;align-items:center;gap:18px;flex-wrap:wrap;text-decoration:none;'
+        'color:inherit;background:rgba(198,241,53,.07);border:1px solid rgba(198,241,53,.35);'
+        'border-radius:18px;padding:18px 20px;margin:0 0 18px;transition:border-color .2s,background .2s,transform .2s}'
+        '.pb-feature:hover{border-color:#c6f135;background:rgba(198,241,53,.11);transform:translateY(-1px)}'
+        '.pb-logo{display:flex;align-items:center;justify-content:center;background:#0b0d12;'
+        'border:1px solid #262a35;border-radius:14px;padding:12px 18px;flex:0 0 auto}'
+        '.pb-logo svg{display:block;width:132px;height:auto}'
+        '.pb-powered{display:block;font-size:11px;font-weight:700;letter-spacing:.14em;'
+        'text-transform:uppercase;color:#c6f135;margin:0 0 4px}'
+        '.pb-featname{display:block;font-size:17px;font-weight:800;margin:0 0 4px}'
+        '.pb-featdesc{display:block;font-size:13px;line-height:1.5;color:rgba(237,238,242,.66);max-width:560px}'
+        '.pb-grid{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));'
+        'list-style:none;margin:0;padding:0}'
+        '.pb-card{display:flex;flex-direction:column;gap:6px;text-decoration:none;color:inherit;'
+        'background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.12);border-radius:16px;'
+        'padding:14px 16px;transition:border-color .2s,background .2s,transform .2s}'
+        '.pb-card:hover{border-color:rgba(198,241,53,.7);background:rgba(255,255,255,.08);transform:translateY(-2px)}'
+        '.pb-cardname{display:flex;align-items:center;justify-content:space-between;gap:8px;'
+        'font-size:15px;font-weight:700}'
+        '.pb-cardname svg{flex:0 0 auto;opacity:.55}'
+        '.pb-carddesc{font-size:12.5px;line-height:1.5;color:rgba(237,238,242,.62)}'
+        '@media (max-width:560px){.pb-logo svg{width:104px}.pb-feature{padding:14px}}'
+        '</style>'
+        '<div class="pb-inner">'
+        '<div class="pb-head"><h2 class="pb-title">Наши проекты</h2></div>'
+        '<p class="pb-sub">Экосистема сервисов вокруг СОТКИ: считайте, проверяйте, сравнивайте '
+        'и генерируйте документы — всё в одном месте, с одним балансом и без лишних регистраций.</p>'
+        '<a class="pb-feature" href="https://sotka.ai/' + utm + '" rel="noopener">'
+        '<span class="pb-logo">' + logo + '</span>'
+        '<span><span class="pb-powered">Powered by</span>'
+        '<span class="pb-featname">СОТКА — все нейросети в одном месте</span>'
+        '<span class="pb-featdesc">Чат, видеостудия, картинки и код: 100+ моделей, честные цены '
+        'до генерации и возврат, если не вышло. Экосистема проектов работает на этой платформе.'
+        '</span></span></a>'
+        '<ul class="pb-grid">' + cards + '</ul>'
+        '</div></section>')
+
+
 def _public_page(title: str, desc: str, body: str, url: str = "",
                  image: str = "") -> str:
     base = (getattr(config, "PUBLIC_BASE_URL", "") or "").rstrip("/")
@@ -1504,7 +1594,7 @@ def _public_page(title: str, desc: str, body: str, url: str = "",
         + (f"<link rel=\"canonical\" href=\"{html.escape(og_url)}\">"
            if og_url else "")
         + "<style>" + _PUBLIC_CSS + "</style></head><body>"
-        + body + "</body></html>"
+        + body + _public_band() + "</body></html>"
     )
 
 

@@ -28,6 +28,7 @@ import subprocess
 import sys
 import time
 import urllib.parse
+import urllib.request
 import zlib
 
 from aiohttp import web
@@ -1544,14 +1545,22 @@ _METRICS_RE = re.compile(
 
 
 def _relay_health() -> dict | None:
-    """Снимок relay_stats() или None, если релей/метод недоступен."""
+    """Снимок /stats релея по HTTP или None, если релей недоступен.
+
+    Релей — ОТДЕЛЬНЫЙ процесс (aiohttp на 127.0.0.1:RELAY_PORT): in-process
+    `import relay` в процессе бота всегда возвращает локальные нули, поэтому
+    метрики снимаем GET'ом config.RELAY_URL + "/stats" (таймаут 3 с).
+    """
     try:
-        import relay  # noqa: PLC0415
-        fn = getattr(relay, "relay_stats", None)
-        if fn is None:
+        req = urllib.request.Request(config.RELAY_URL.rstrip("/") + "/stats")
+        with urllib.request.urlopen(req, timeout=3) as resp:
+            snap = json.loads(resp.read().decode("utf-8"))
+        if not isinstance(snap, dict) or not snap:
             return None
-        snap = fn()
-        return snap if isinstance(snap, dict) else None
+        # ожидаемая форма: "_meta" и/или per-site словари статистики
+        if "_meta" in snap or any(isinstance(v, dict) for v in snap.values()):
+            return snap
+        return None
     except Exception:  # noqa: BLE001
         return None
 

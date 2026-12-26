@@ -710,6 +710,11 @@ async def handle_fetch(request: web.Request) -> web.Response:
     return web.json_response(res)
 
 
+async def handle_stats(request: web.Request) -> web.Response:
+    """Снимок метрик релея для панели: GET /stats → relay_stats()."""
+    return web.json_response(relay_stats())
+
+
 async def _supervisor() -> None:
     last_jar = 0.0
     while True:
@@ -728,13 +733,20 @@ async def _supervisor() -> None:
         await asyncio.sleep(60)
 
 
-async def main() -> None:
-    global _SUPERVISOR_TASK
-    PID_FILE.write_text(str(os.getpid()), encoding="ascii")
+def _build_app() -> web.Application:
+    """HTTP-роуты релея (вынесено из main для selftest'ов; поведение то же)."""
     app = web.Application()
     app.router.add_get("/healthz", handle_health)
     app.router.add_get("/fetch", handle_fetch)
+    app.router.add_get("/stats", handle_stats)
     app.router.add_post("/dom", handle_dom)
+    return app
+
+
+async def main() -> None:
+    global _SUPERVISOR_TASK
+    PID_FILE.write_text(str(os.getpid()), encoding="ascii")
+    app = _build_app()
     runner = web.AppRunner(app)
     await runner.setup()
     site = web.TCPSite(runner, "127.0.0.1", config.RELAY_PORT)

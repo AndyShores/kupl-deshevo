@@ -141,10 +141,10 @@ for name, text in (("how", bot.START_HOW_TEXT),
 check("how: упомянуты 4 площадки, слежка и кнопки подписок",
       all(w in bot.START_HOW_TEXT for w in ("WB", "Ozon", "Авито",
                                             "Яндекс Маркет", "10%",
-                                            "Подписки и пороги")))
+                                            "Мои подписки")))
 check("ex: упомянуты примеры и подписки",
       "734458915" in bot.START_EXAMPLES_TEXT
-      and "Подписки и пороги" in bot.START_EXAMPLES_TEXT)
+      and "Мои подписки" in bot.START_EXAMPLES_TEXT)
 
 
 class _User:
@@ -286,8 +286,8 @@ def main():
         txt, kw = q.message.edited[-1]
         btns = flat_buttons(kw["reply_markup"])
         cbs = [b.callback_data for b in btns]
-        check("s:pct (старая кнопка): открывает «Подписки и пороги»",
-              "Подписки и пороги" in txt)
+        check("s:pct (старая кнопка): открывает «Мои подписки»",
+              "Мои подписки" in txt)
         check("s:subs: кнопка общего порога + 4 подписки + отписка",
               "s:pctg" in cbs
               and all(c in cbs for c in (
@@ -580,12 +580,12 @@ def main():
         m = _Msg(U)
         run(bot.cmd_threshold(m, SimpleNamespace(args=None)))
         check("cmd_threshold (устар.): кнопочный экран подписок",
-              len(m.sent) == 1 and "Подписки и пороги" in m.sent[0][0]
+              len(m.sent) == 1 and "Мои подписки" in m.sent[0][0]
               and m.sent[0][1].get("reply_markup") is not None)
         m = _Msg(U)
         run(bot.cmd_mysubs(m))
         check("cmd_mysubs (устар.): кнопочный экран подписок",
-              len(m.sent) == 1 and "Подписки и пороги" in m.sent[0][0])
+              len(m.sent) == 1 and "Мои подписки" in m.sent[0][0])
         m = _Msg(U)
         run(bot.cmd_help(m))
         check("cmd_help: START_TEXT + меню",

@@ -2086,7 +2086,7 @@ START_HOW_TEXT = (
     f"когда цена упадёт на выбранный порог. Порог — это скидка в процентах, "
     f"по умолчанию {_DEFAULT_PCT_TXT}%. Например, при цене 1 000 ₽ и пороге "
     "10% сообщу, когда товар подешевеет до 900 ₽ или ниже. Порог общий и "
-    "порог для одной подписки меняются в «🔔 Подписки и пороги».\n"
+    "порог для одной подписки меняются в «🔔 Мои подписки».\n"
     "⚙️ Всё считаю по живым ценам, отзывам и нашей истории наблюдений."
 )
 
@@ -2103,7 +2103,7 @@ START_EXAMPLES_TEXT = (
     "🔔 <b>Следить за ценой</b>\n"
     "Нажми кнопку под карточкой товара, и я напишу, когда цена упадёт на "
     f"твой порог (по умолчанию {_DEFAULT_PCT_TXT}%). Свой порог для одного "
-    "товара можно задать в «🔔 Подписки и пороги»."
+    "товара можно задать в «🔔 Мои подписки»."
 )
 
 
@@ -2112,7 +2112,7 @@ def start_kb() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[
         [InlineKeyboardButton(text="🔎 Как это работает", callback_data="s:how"),
          InlineKeyboardButton(text="💡 Примеры", callback_data="s:ex")],
-        [InlineKeyboardButton(text="🔔 Подписки и пороги", callback_data="s:subs"),
+        [InlineKeyboardButton(text="🔔 Мои подписки", callback_data="s:subs"),
          InlineKeyboardButton(text="📍 Город", callback_data="s:city")],
         [InlineKeyboardButton(text="💳 Тариф и оплата", callback_data="s:tariff")],
         [InlineKeyboardButton(text="📣 Канал с находками", url=_channel_url())],
@@ -2439,14 +2439,14 @@ def _remove_all_watches(uid: int) -> int:
 
 
 def _screen_subs(uid: int, notice: str = "") -> tuple[str, InlineKeyboardMarkup]:
-    """Экран «Подписки и пороги»: общий порог + список подписок кнопками."""
+    """Экран «Мои подписки»: общий порог + список подписок кнопками."""
     refs = _user_watch_refs(uid)
     cur = _drop_threshold_pct(uid)
     lines: list[str] = []
     if notice:
         lines += [notice, ""]
     lines += [
-        "🔔 <b>Подписки и пороги</b>",
+        "🔔 <b>Мои подписки</b>",
         "",
         f"Общий порог: <b>{esc(_fmt_pct(cur))}%</b> "
         f"(стандарт {esc(_fmt_pct(config.WATCH_DROP_PCT))}%).",
@@ -2619,7 +2619,7 @@ async def _render_cb(query: CallbackQuery, text: str,
 
 
 async def cmd_threshold(message: Message, command: CommandObject) -> None:
-    """Старая команда: открывает кнопочный экран «Подписки и пороги»."""
+    """Старая команда: открывает кнопочный экран «Мои подписки»."""
     text, kb = _screen_subs(message.from_user.id)
     await message.answer(text, parse_mode=ParseMode.HTML, reply_markup=kb)
 
@@ -4968,7 +4968,7 @@ async def on_successful_payment(message: Message) -> None:
 
 
 async def cmd_mysubs(message: Message) -> None:
-    """Устаревшая команда: открывает кнопочный экран «Подписки и пороги»."""
+    """Устаревшая команда: открывает кнопочный экран «Мои подписки»."""
     text, kb = _screen_subs(message.from_user.id)
     await message.answer(text, parse_mode=ParseMode.HTML, reply_markup=kb)
 
@@ -5551,9 +5551,9 @@ async def digest_loop(bot: Bot) -> None:
                             f"• {esc(title)}: {money(last)} (−{drop}%)")
             for uid, items in lines.items():
                 text = ("📊 <b>Дайджест подписок</b>\n" + "\n".join(items[:20])
-                        + "\n\nОткрыть подписки — кнопка «🔔 Подписки и пороги».")
+                        + "\n\nОткрыть подписки — кнопка «🔔 Мои подписки».")
                 digest_kb = InlineKeyboardMarkup(inline_keyboard=[[
-                    InlineKeyboardButton(text="🔔 Подписки и пороги",
+                    InlineKeyboardButton(text="🔔 Мои подписки",
                                          callback_data="s:subs")]])
                 try:
                     await bot.send_message(uid, text,

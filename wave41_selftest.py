@@ -287,7 +287,7 @@ def main():
               and "(общий, 10%)" not in txt, txt)
         txt, _ = bot._screen_subs(Q)
         check("экран подписок: пояснение порога",
-              "скидка" in txt and "Подписки и пороги" in txt)
+              "скидка" in txt and "Мои подписки" in txt)
         ttxt = bot._tariff_text(Q)
         check("тариф: 5 подписок, звёзды Telegram, лимит бесплатного",
               "5 подписок" in ttxt and "звёзды Telegram" in ttxt
